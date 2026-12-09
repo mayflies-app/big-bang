@@ -704,7 +704,8 @@ import CryptoKit
                 var observations: [[String: Any]] = []
                 var report: [String: Any] = ["ready": true, "expectedSHA256": digest(expected), "modelRequests": 0]
                 do {
-                    let text = try await SelectionReader.read(copyFallback: true, triggerKeyCode: 25, onCopiedClipboard: { copy in
+                    let text = try await SelectionReader.read(copyFallback: !CommandLine.arguments.contains("--no-copy-fallback"),
+                                                             triggerKeyCode: 25, onCopiedClipboard: { copy in
                         var observation: [String: Any] = ["types": copy.types, "textMatchesFixture": copy.text == expected,
                             "dataBytes": copy.customData.mapValues(\.count)]
                         // Only save metadata produced while copying our exact known fixture.

@@ -25,6 +25,8 @@ import BigBangCore
     }
 
     func selection(pid: Int32) async -> AccessibilitySelection {
+        let bundleIdentifier = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        let isSafari = bundleIdentifier == "com.apple.Safari" || bundleIdentifier == "com.apple.SafariTechnologyPreview"
         // AX messaging can block on an unresponsive source app. Keep only those C
         // calls off the main actor so the note can appear while capture finishes.
         let (selection, focus) = await Task.detached(priority: .userInitiated) {
@@ -32,7 +34,8 @@ import BigBangCore
             guard let focus = Self.resolveFocus(workspacePID: pid, deadline: deadline) else {
                 return (AccessibilitySelection(isSecureCheckUncertain: true), Optional<FocusSnapshot>.none)
             }
-            var selection = Self.accessibilitySelection(focus: focus, deadline: deadline)
+            var selection = Self.accessibilitySelection(focus: focus, readTextMarkers: isSafari && focus.target.pid == pid,
+                                                        deadline: deadline)
             selection.target = focus.target
             return (selection, Optional(focus))
         }.value
@@ -88,7 +91,7 @@ import BigBangCore
                              workspacePID: workspacePID, origin: origin, element: element)
     }
 
-    private nonisolated static func accessibilitySelection(focus: FocusSnapshot,
+    private nonisolated static func accessibilitySelection(focus: FocusSnapshot, readTextMarkers: Bool,
                                                           deadline: ContinuousClock.Instant) -> AccessibilitySelection {
         // If the budget expires before editor classification, retain its metadata
         // grace period rather than accepting a possible whole-line editor copy.
@@ -125,6 +128,18 @@ import BigBangCore
             result.isEditorInput = isEditorInput(classes: classes as? [String] ?? [])
         } else if classesStatus == .attributeUnsupported || classesStatus == .noValue {
             result.isEditorInput = false
+        }
+        // Safari's WebKit exposes page selections on the focused web element,
+        // including groups that do not expose the standard text attributes.
+        if readTextMarkers, !result.isEditorInput, (result.rangeLength ?? 0) == 0 {
+            let (status, markers) = attribute(element, "AXSelectedTextMarkerRange", deadline: deadline)
+            if status == .success, let markers, setMessageTimeout(element, deadline: deadline) {
+                var textValue: CFTypeRef?
+                if AXUIElementCopyParameterizedAttributeValue(element, "AXStringForTextMarkerRange" as CFString,
+                                                               markers, &textValue) == .success {
+                    result.text = textValue as? String
+                }
+            }
         }
         return result
     }
