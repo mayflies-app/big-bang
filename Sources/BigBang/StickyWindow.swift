@@ -36,8 +36,9 @@ import BigBangNetworking
     var displayedError: String? { error.map { RuntimeTranslations.message($0, language: language) } }
     var displayedPresetName: String {
         guard let builtIn = preset.builtIn else { return preset.name }
-        let defaults = Preset.defaults(for: .simplifiedChinese) + Preset.defaults(for: .english)
-        guard defaults.contains(where: { $0.builtIn == builtIn && $0.name == preset.name }) else { return preset.name }
+        guard AppLanguage.allCases.contains(where: { language in
+            Preset.defaults(for: language).contains { $0.builtIn == builtIn && $0.name == preset.name }
+        }) else { return preset.name }
         return Preset.defaults(for: language).first(where: { $0.builtIn == builtIn })?.name ?? preset.name
     }
     let service = ModelStream()
@@ -274,13 +275,13 @@ struct StickyView: View {
             .onDisappear { copyFeedback?.cancel() }
     }
     private func icon(_ name: String, help: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let label = L10n.string(help, language: model.language)
+        return Button(action: action) {
             Image(systemName: name).font(.system(size: 12, weight: .medium))
                 .frame(width: 14, height: 14)
                 .frame(width: MacAppDesignTokens.symbolButtonExtent, height: MacAppDesignTokens.symbolButtonExtent).contentShape(RoundedRectangle(cornerRadius: MacAppDesignTokens.controlRadius))
         }.buttonStyle(StickyActionStyle(selected: selected))
-            .help(L10n.string(help, language: model.language))
-            .accessibilityLabel(L10n.string(help, language: model.language))
+            .help(label).accessibilityLabel(label)
             .accessibilityIdentifier("sticky." + (name.hasPrefix("pin") ? "pin" :
                 (name == "checkmark" || name == "doc.on.doc" ? "copy" : name)))
     }

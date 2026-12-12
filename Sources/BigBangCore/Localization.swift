@@ -30,8 +30,14 @@ public enum L10n {
         set { lock.lock(); defer { lock.unlock() }; language = newValue }
     }
 
+    // Bundle resources do not change while the app is running. Keep lookups independent
+    // of the current language so open notes can switch immediately.
+    private static let catalogs = Dictionary(uniqueKeysWithValues: AppLanguage.allCases.map {
+        ($0, LocalizationResources.catalog(language: $0.rawValue, bundle: resourceBundle))
+    })
+
     public static func string(_ key: String, language: AppLanguage) -> String {
-        LocalizationResources.string(key, language: language.rawValue, bundle: resourceBundle)
+        catalogs[language]?[key] ?? LocalizationResources.string(key, language: language.rawValue, bundle: resourceBundle)
     }
 
     public static func string(_ key: String) -> String { string(key, language: currentLanguage) }

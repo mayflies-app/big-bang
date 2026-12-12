@@ -34,31 +34,30 @@ public struct Preset: Codable, Identifiable, Equatable {
                       builtIn: values.decodeIfPresent(BuiltIn.self, forKey: .builtIn),
                       directInput: values.decodeIfPresent(Bool.self, forKey: .directInput))
     }
-    public static let defaults: [Preset] = defaults(for: .simplifiedChinese)
+    public static let defaults = makeDefaults(for: .simplifiedChinese)
+    private static let englishDefaults = makeDefaults(for: .english)
 
     public static func defaults(for language: AppLanguage) -> [Preset] {
-        let singleTurn = L10n.string("preset.singleTurn", language: language)
+        switch language {
+        case .simplifiedChinese: defaults
+        case .english: englishDefaults
+        }
+    }
+
+    private static func makeDefaults(for language: AppLanguage) -> [Preset] {
+        let prefix = L10n.string("preset.singleTurn", language: language) + "\n\n"
+        func preset(_ kind: BuiltIn, _ id: String, _ code: UInt32, _ label: String) -> Preset {
+            let key = "preset.\(kind.rawValue)"
+            return Preset(id: UUID(uuidString: id)!, name: L10n.string(key + ".name", language: language),
+                          prompt: (kind == .assistant ? "" : prefix) + L10n.string(key + ".instructions", language: language),
+                          shortcut: .init(keyCode: code, modifiers: 6144, label: label), builtIn: kind)
+        }
         return [
-            Preset(id: UUID(uuidString: "B16BA900-0000-4000-8000-000000000001")!,
-                   name: L10n.string("preset.translate.name", language: language),
-                   prompt: singleTurn + "\n\n" + L10n.string("preset.translate.instructions", language: language),
-                   shortcut: .init(keyCode: 18, modifiers: 6144, label: "⌃⌥1"), builtIn: .translate),
-            Preset(id: UUID(uuidString: "B16BA900-0000-4000-8000-000000000002")!,
-                   name: L10n.string("preset.explain.name", language: language),
-                   prompt: singleTurn + "\n\n" + L10n.string("preset.explain.instructions", language: language),
-                   shortcut: .init(keyCode: 19, modifiers: 6144, label: "⌃⌥2"), builtIn: .explain),
-            Preset(id: UUID(uuidString: "B16BA900-0000-4000-8000-000000000003")!,
-                   name: L10n.string("preset.summarize.name", language: language),
-                   prompt: singleTurn + "\n\n" + L10n.string("preset.summarize.instructions", language: language),
-                   shortcut: .init(keyCode: 20, modifiers: 6144, label: "⌃⌥3"), builtIn: .summarize),
-            Preset(id: UUID(uuidString: "B16BA900-0000-4000-8000-000000000004")!,
-                   name: L10n.string("preset.visualize.name", language: language),
-                   prompt: singleTurn + "\n\n" + L10n.string("preset.visualize.instructions", language: language),
-                   shortcut: .init(keyCode: 21, modifiers: 6144, label: "⌃⌥4"), builtIn: .visualize),
-            Preset(id: UUID(uuidString: "B16BA900-0000-4000-8000-000000000005")!,
-                   name: L10n.string("preset.assistant.name", language: language),
-                   prompt: L10n.string("preset.assistant.instructions", language: language),
-                   shortcut: .init(keyCode: 23, modifiers: 6144, label: "⌃⌥5"), builtIn: .assistant)
+            preset(.translate, "B16BA900-0000-4000-8000-000000000001", 18, "⌃⌥1"),
+            preset(.explain,   "B16BA900-0000-4000-8000-000000000002", 19, "⌃⌥2"),
+            preset(.summarize, "B16BA900-0000-4000-8000-000000000003", 20, "⌃⌥3"),
+            preset(.visualize, "B16BA900-0000-4000-8000-000000000004", 21, "⌃⌥4"),
+            preset(.assistant, "B16BA900-0000-4000-8000-000000000005", 23, "⌃⌥5")
         ]
     }
 }
