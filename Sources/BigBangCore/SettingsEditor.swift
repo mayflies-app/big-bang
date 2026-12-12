@@ -5,7 +5,7 @@ import Combine
 @MainActor public final class SettingsEditor: ObservableObject {
     @Published public var draft: Configuration {
         didSet {
-            guard !suppressDraftSave, oldValue != draft else { return }
+            guard !savingPresetTransaction, oldValue != draft else { return }
             let immediate = oldValue.copyFallback != draft.copyFallback || oldValue.apiMode != draft.apiMode || oldValue.language != draft.language ||
                 oldValue.presets.map(\.shortcut) != draft.presets.map(\.shortcut) || oldValue.presets.map(\.id) != draft.presets.map(\.id) ||
                 oldValue.presets.map(\.directInput) != draft.presets.map(\.directInput)
@@ -23,7 +23,6 @@ import Combine
     private var saved: Configuration
     private var savedKeyInput = ""
     private var deletingKey = false
-    private var suppressDraftSave = false
     private var savingPresetTransaction = false
     private var deletedPresetIndex: Int?
     /// Only this exact, unedited default may be replaced when undoing the pending deletion.
@@ -116,21 +115,16 @@ import Combine
     private func persistPresetTransaction(_ candidate: Configuration) -> Bool {
         do { try candidate.validate() } catch { self.error = error.localizedDescription; return false }
         let previousDraft = draft
+        savingPresetTransaction = true
         defer {
+            savingPresetTransaction = false
             // A preset save must leave credential text to its own debounce, including after rollback.
             let pendingKey = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
             if !pendingKey.isEmpty && pendingKey != savedKeyInput { scheduleSave() }
         }
-        savingPresetTransaction = true
-        suppressDraftSave = true
         draft = candidate
-        suppressDraftSave = false
         flush() // Content-only replacements also require one synchronous, rollback-capable save.
-        savingPresetTransaction = false
-        guard error == nil else {
-            suppressDraftSave = true; draft = previousDraft; suppressDraftSave = false
-            return false
-        }
+        guard error == nil else { draft = previousDraft; return false }
         return true
     }
     private static let presetShortcutCandidates: [Shortcut] = {
@@ -145,9 +139,8 @@ import Combine
     /// Updates only untouched default content; identity, order, shortcuts, and custom edits survive.
     @discardableResult public func changeLanguage(to language: AppLanguage) -> Bool {
         guard language != draft.language else { return true }
-        let previousDraft = draft
-        var candidate = previousDraft
-        let previousDefaults = Preset.defaults(for: previousDraft.language)
+        var candidate = draft
+        let previousDefaults = Preset.defaults(for: draft.language)
         let nextDefaults = Preset.defaults(for: language)
         for index in candidate.presets.indices {
             guard let builtIn = candidate.presets[index].builtIn,
@@ -157,19 +150,7 @@ import Combine
             if candidate.presets[index].prompt == oldDefault.prompt { candidate.presets[index].prompt = newDefault.prompt }
         }
         candidate.language = language
-        do { try candidate.validate() } catch { self.error = error.localizedDescription; return false }
-        defer {
-            // The configuration transaction must not consume credential text awaiting its own debounce.
-            let pendingKey = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !pendingKey.isEmpty && pendingKey != savedKeyInput { scheduleSave() }
-        }
-        savingPresetTransaction = true
-        draft = candidate
-        savingPresetTransaction = false
-        guard error == nil else {
-            suppressDraftSave = true; draft = previousDraft; suppressDraftSave = false
-            return false
-        }
+        guard persistPresetTransaction(candidate) else { return false }
         L10n.currentLanguage = language
         return true
     }
@@ -203,23 +184,9 @@ import Combine
               let index = draft.presets.firstIndex(where: { $0.id == id }) else { return false }
         let destination = index + distance
         guard draft.presets.indices.contains(destination) else { return false }
-        let previousDraft = draft
-        var candidate = previousDraft
+        var candidate = draft
         candidate.presets.swapAt(index, destination)
-        do { try candidate.validate() } catch { self.error = error.localizedDescription; return false }
-        defer {
-            // The immediate order save cancels the previous debounce; resume unrelated credential typing.
-            let pendingKey = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !pendingKey.isEmpty && pendingKey != savedKeyInput { scheduleSave() }
-        }
-        savingPresetTransaction = true
-        draft = candidate
-        savingPresetTransaction = false
-        guard error == nil else {
-            suppressDraftSave = true; draft = previousDraft; suppressDraftSave = false
-            return false
-        }
-        return true
+        return persistPresetTransaction(candidate)
     }
     public func deleteCredential() {
         pending?.cancel(); pending = nil
