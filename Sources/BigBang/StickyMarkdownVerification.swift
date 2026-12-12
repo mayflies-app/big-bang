@@ -208,6 +208,24 @@ import BigBangCore
             checks["shorteningClearsObsoleteSelection"] = text.selectedText.isEmpty
             observations["final"] = ["nativeHeight": text.bounds.height, "measuredHeight": text.contentHeight, "windowFrame": NSStringFromRect(window.frame), "source": text.renderedSource]
 
+            // Hold the last layout so a fast stream cannot pass by showing only its final height.
+            _ = try await text.evaluate("""
+                const renderNow = window.sticky.render;
+                window.sticky.render = p => {
+                    if (p.text.endsWith("BURST_END")) window.resumeBurst = () => renderNow(p);
+                    else renderNow(p);
+                }; true
+                """)
+            let prefix = String(repeating: "追加段落 🌍\n\n", count: 6)
+            let previousHeight = text.contentHeight
+            text.update(text: prefix, dark: true, language: note.model.language)
+            note.model.output = prefix + "BURST_END"
+            text.update(text: note.model.output, dark: true, language: note.model.language)
+            let held = await waitJS(text, "typeof window.resumeBurst === 'function'")
+            checks["burstGrowsBeforeFinalLayout"] = held && text.renderedSource == prefix && text.contentHeight > previousHeight
+            _ = try await text.evaluate("window.sticky.render = renderNow; window.resumeBurst?.(); true")
+            checks["burstShowsCompleteOutput"] = await rendered(text, source: note.model.output)
+
             // Simulate a genuine bundled renderer failure through its public JS seam.
             // The recovery document must preserve plain source and remain selectable.
             _ = try await text.evaluate("delete window.sticky.render; true")

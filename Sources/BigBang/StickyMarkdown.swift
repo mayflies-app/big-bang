@@ -51,9 +51,8 @@ struct StickyMarkdownView: NSViewRepresentable {
     private var source = ""
     private var dark = false
     private var language = L10n.currentLanguage
-    private var initialized = false
     private var disposed = false
-    private var pendingRender = false
+    private var inFlight: (revision: Int, text: String)?
     private var wheelMonitor: Any?
     private var clipboardMonitor: Any?
     private var cachedRange = NSRange(location: 0, length: 0)
@@ -143,18 +142,13 @@ struct StickyMarkdownView: NSViewRepresentable {
     }
     func update(text: String, dark: Bool, language: AppLanguage) {
         guard !disposed else { return }
-        setAccessibilityLabel(L10n.string("输出内容", language: language))
-        guard !initialized || source != text || self.dark != dark || self.language != language else { return }
-        initialized = true
+        guard revision == 0 || source != text || self.dark != dark || self.language != language else { return }
+        if revision == 0 || self.language != language {
+            setAccessibilityLabel(L10n.string("输出内容", language: language))
+        }
         source = text; self.dark = dark; self.language = language; revision += 1
         readingLayoutReady = false
-        // Coalesce changes in one run-loop turn. JS also rejects obsolete diagram results.
-        guard !pendingRender else { return }
-        pendingRender = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.pendingRender = false; self.renderLatest()
-        }
+        renderLatest()
     }
     private func loadRenderer() {
         plainTextFallback = false
@@ -167,14 +161,16 @@ struct StickyMarkdownView: NSViewRepresentable {
         loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
     }
     private func renderLatest() {
-        guard ready, !disposed else { return }
+        // Send the latest document once per WebKit layout, even under a burst of deltas.
+        guard ready, !disposed, revision > 0, inFlight == nil else { return }
+        inFlight = (revision, source)
         let payload: [String: Any] = ["text": source, "dark": dark,
                                      "language": language == .english ? "en" : "zh-CN", "revision": revision]
-        callAsyncJavaScript("window.sticky.render(payload);", arguments: ["payload": payload], in: nil, in: .page) { [weak self] result in
-            if case .failure(let error) = result {
-                self?.rendererErrors.append("Rendering failed: " + error.localizedDescription)
-                self?.showFailure()
-            }
+        callAsyncJavaScript("window.sticky.render(payload);", arguments: ["payload": payload], in: nil, in: .page) { [weak self, sent = revision] result in
+            guard case .failure(let error) = result, let self, self.inFlight?.revision == sent else { return }
+            self.inFlight = nil
+            self.rendererErrors.append("Rendering failed: " + error.localizedDescription)
+            self.showFailure()
         }
     }
     func evaluate(_ script: String) async throws -> Any { try await evaluateJavaScript(script) ?? NSNull() }
@@ -258,8 +254,18 @@ struct StickyMarkdownView: NSViewRepresentable {
         case "error":
             if rendererErrors.count < 20 { rendererErrors.append(body["message"] as? String ?? "Renderer error") }
         case "layout":
-            guard incoming == revision, let height = body["height"] as? Double, height.isFinite, height >= 0 else { return }
-            renderedRevision = incoming; renderedSource = source
+            guard let height = body["height"] as? Double, height.isFinite, height >= 0 else { return }
+            if let sent = inFlight, incoming == sent.revision {
+                inFlight = nil
+                if incoming != revision {
+                    renderLatest()
+                    // Let a growing note follow visible text without accepting obsolete
+                    // layouts from replacements, retries or late diagram callbacks.
+                    guard source.utf8.count > sent.text.utf8.count, source.utf8.starts(with: sent.text.utf8) else { return }
+                }
+                renderedSource = sent.text
+            } else if incoming != revision { return }
+            renderedRevision = incoming
             readingLayoutReady = body["settled"] as? Bool == true
             renderedText = body["text"] as? String ?? renderedText
             contentWidth = CGFloat(body["width"] as? Double ?? Double(bounds.width))
@@ -360,12 +366,13 @@ struct StickyMarkdownView: NSViewRepresentable {
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard !disposed else { return }
+        inFlight = nil; revision += 1
         ready = false; renderedRevision = -1; selectedText = ""; cachedRange = NSRange(location: 0, length: 0)
         loadRenderer()
     }
     private func showFailure() {
         guard !disposed, !plainTextFallback else { return }
-        ready = false; plainTextFallback = true
+        ready = false; inFlight = nil; plainTextFallback = true
         let escaped = source.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
         // A self-contained fallback preserves the response, sizing, selection and
