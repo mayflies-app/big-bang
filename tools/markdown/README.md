@@ -18,10 +18,13 @@ The shipped resource files are committed, so ordinary Swift builds do not need
 Node.js or npm. `package-lock.json` locks the full dependency graph. Direct versions
 are markdown-it 15.0.2, task-lists 2.1.1, footnote 4.0.0, KaTeX 0.19.0,
 highlight.js 11.12.0, Mermaid 12.1.0, DOMPurify 3.4.16, and CSS Tree 3.2.1;
-esbuild 0.28.2 builds the browser IIFE. jsdom 30.1.2 provides the sanitizer's
+esbuild 0.28.2 builds two classic browser scripts. jsdom 30.1.2 provides the sanitizer's
 Node DOM regression environment.
 The KaTeX override also upgrades Mermaid's indirect math dependency to 0.19.0.
-`THIRD-PARTY-LICENSES.txt` and `sticky.js.LEGAL.txt` accompany the bundled resources.
+`sticky.js` loads the local `diagrams.js` only for a closed Mermaid fence.
+The scripts share one KaTeX instance. KaTeX and highlight.js initialize on first use. If loading fails, the diagram
+source stays readable. Both scripts ship with their `.LEGAL.txt` notices and
+`THIRD-PARTY-LICENSES.txt`.
 
 Supported syntax: CommonMark headings, paragraphs, escapes, emphasis, hard/soft
 breaks, nested lists, quotes, rules, links/images, indented/fenced code; GFM tables,

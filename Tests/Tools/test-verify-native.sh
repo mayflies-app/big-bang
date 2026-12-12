@@ -75,6 +75,7 @@ sys.exit(17 if mode == "nonzero" else 0)
         icon_bytes = b"fixture-icon"
         (resources / "AppIcon.icns").write_bytes(icon_bytes)
         (resources / "Markdown/sticky.js").write_text("// fixture\n")
+        (resources / "Markdown/diagrams.js").write_text("// fixture\n")
         (resources / "Markdown/index.html").write_text("<!doctype html><script src=\"sticky.js\"></script>\n")
         for language in ("zh-Hans", "en"):
             (resources / f"{language}.lproj/InfoPlist.strings").write_text('"CFBundleName" = "Fixture";\n')
@@ -189,6 +190,7 @@ with tempfile.TemporaryDirectory(prefix="big bang native consumer ") as temporar
     executable.chmod(0o755)
     (resources / "AppIcon.icns").write_bytes(b"fixture-icon")
     (resources / "Markdown/sticky.js").write_text("// fixture\n")
+    (resources / "Markdown/diagrams.js").write_text("// fixture\n")
     (resources / "Markdown/index.html").write_text("<!doctype html><script src=\"sticky.js\"></script>\n")
     for language in ("zh-Hans", "en"):
         (resources / f"{language}.lproj/InfoPlist.strings").write_text('"CFBundleName" = "Fixture";\n')
@@ -325,7 +327,7 @@ with tempfile.TemporaryDirectory(prefix="big bang native consumer ") as temporar
     executable.chmod(0o644)
     check("nonexecutable app rejected")
     executable.chmod(0o755)
-    for path in (resources / "AppIcon.icns", resources / "Markdown/sticky.js", resources / "Markdown/index.html",
+    for path in (resources / "AppIcon.icns", resources / "Markdown/sticky.js", resources / "Markdown/diagrams.js", resources / "Markdown/index.html",
                  resources / "zh-Hans.lproj/InfoPlist.strings", resources / "en.lproj/InfoPlist.strings"):
         backup = path.with_name(path.name + ".backup")
         path.rename(backup)

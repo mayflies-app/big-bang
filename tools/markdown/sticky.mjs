@@ -1,10 +1,9 @@
 import {createRenderer, safeLink} from './renderer.mjs';
-import mermaid from 'mermaid';
-import {createDiagramSanitizer} from './diagram-sanitizer.mjs';
+import libraries from './libraries.cjs';
 
 const root = document.getElementById('markdown-root');
 const parse = createRenderer();
-const cleanDiagram = createDiagramSanitizer(window);
+window.stickyLibraries = libraries;
 let revision = 0, source = '', diagramQueue = Promise.resolve(), layoutPending = false, settledRevision = -1;
 let restoredSelection = null;
 const blockTags = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'LI', 'BLOCKQUOTE', 'TR', 'SECTION']);
@@ -84,6 +83,17 @@ function layout() {
 }
 async function renderDiagrams(diagrams, expected, dark) {
   if (expected !== revision) return;
+  // A classic local script works under WKWebView's file URL and existing CSP.
+  if (!libraries.diagrams) {
+    await new Promise(resolve => {
+      const script = document.createElement('script');
+      script.src = 'diagrams.js';
+      script.onload = script.onerror = () => { script.remove(); resolve(); };
+      document.head.append(script);
+    });
+    if (expected !== revision || !libraries.diagrams) return;
+  }
+  const {mermaid, cleanDiagram} = libraries.diagrams;
   mermaid.initialize({startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default', suppressErrorRendering: true, htmlLabels: false, maxTextSize: 100000, maxEdges: 1000, secure: ['securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'htmlLabels', 'themeCSS', 'fontFamily', 'dompurifyConfig', 'secure'], flowchart: {htmlLabels: false}});
   for (let index = 0; index < diagrams.length; index++) {
     if (expected !== revision) return;
@@ -105,7 +115,7 @@ function render(input = {}) {
   settledRevision = -1;
   document.documentElement.dataset.theme = input.dark ? 'dark' : 'light'; document.documentElement.lang = input.language || 'zh-Hans';
   const result = parse(source); root.innerHTML = result.html; restoreSelection(saved);
-  const imagesReady = [...root.querySelectorAll('img')].map(image => new Promise(resolve => {
+  const pending = [...root.querySelectorAll('img')].map(image => new Promise(resolve => {
     const finish = () => {
       if (image.isConnected) {
         if (!image.naturalWidth) { const alt = document.createElement('span'); alt.className = 'image-fallback'; alt.textContent = image.alt || '[image]'; image.replaceWith(alt); }
@@ -118,9 +128,11 @@ function render(input = {}) {
   }));
   layout();
   const expected = revision; const dark = !!input.dark;
-  diagramQueue = diagramQueue.catch(() => {}).then(() => renderDiagrams(result.diagrams, expected, dark));
-  // A slow image in an obsolete revision must not hold up later diagram rendering.
-  Promise.all([diagramQueue, ...imagesReady]).then(async () => {
+  if (result.diagrams.some(diagram => diagram.closed)) {
+    diagramQueue = diagramQueue.then(() => renderDiagrams(result.diagrams, expected, dark)).catch(() => {});
+    pending.push(diagramQueue);
+  }
+  Promise.all(pending).then(async () => {
     await document.fonts?.ready;
     if (expected === revision) { settledRevision = expected; layout(); }
   });

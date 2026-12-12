@@ -90,7 +90,7 @@ BB_PACKAGE_TYPE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundlePackageType' "$BB_
 [[ "$BB_PACKAGE_TYPE" == APPL ]] || fail "App package type must be APPL."
 BB_BINARY="$BB_APP/Contents/MacOS/BigBang"
 [[ -f "$BB_BINARY" && -x "$BB_BINARY" ]] || fail "BigBang executable is missing or not executable."
-for BB_RESOURCE in AppIcon.icns Markdown/index.html Markdown/sticky.js zh-Hans.lproj/InfoPlist.strings en.lproj/InfoPlist.strings; do
+for BB_RESOURCE in AppIcon.icns Markdown/index.html Markdown/sticky.js Markdown/diagrams.js zh-Hans.lproj/InfoPlist.strings en.lproj/InfoPlist.strings; do
     [[ -s "$BB_APP/Contents/Resources/$BB_RESOURCE" ]] || fail "App resource missing: $BB_RESOURCE."
 done
 

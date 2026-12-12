@@ -4,7 +4,9 @@ import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '../..');
 const output = path.join(root, 'Resources/Markdown');
 await fs.mkdir(output, {recursive: true});
-await build({entryPoints: [path.join(import.meta.dirname, 'sticky.mjs')], outfile: path.join(output, 'sticky.js'), bundle: true, format: 'iife', target: 'safari16', minify: true, legalComments: 'external'});
+const options = {absWorkingDir: import.meta.dirname, outdir: output, bundle: true, format: 'iife', target: 'safari16', minify: true, legalComments: 'external'};
+await build({...options, entryPoints: ['sticky.mjs']});
+await build({...options, entryPoints: ['diagrams.mjs'], alias: {katex: './shared-katex.mjs'}});
 await fs.copyFile(path.join(import.meta.dirname, 'node_modules/katex/dist/katex.min.css'), path.join(output, 'katex.min.css'));
 await fs.cp(path.join(import.meta.dirname, 'node_modules/katex/dist/fonts'), path.join(output, 'fonts'), {recursive: true});
 // Ship all installed production dependency licenses, including the Mermaid dependency graph.
@@ -27,5 +29,5 @@ async function visit(directory) {
   }
 }
 await visit(path.join(import.meta.dirname, 'node_modules'));
-await fs.writeFile(path.join(output, 'THIRD-PARTY-LICENSES.txt'), licenses.join('\n'));
+await fs.writeFile(path.join(output, 'THIRD-PARTY-LICENSES.txt'), licenses.join('\n').replaceAll('\r\n', '\n'));
 console.log(`Built ${output}`);

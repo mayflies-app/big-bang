@@ -1,8 +1,7 @@
 import MarkdownIt from 'markdown-it';
 import footnote from 'markdown-it-footnote';
 import taskLists from 'markdown-it-task-lists';
-import katex from 'katex';
-import hljs from 'highlight.js';
+import libraries from './libraries.cjs';
 
 export function safeLink(value, image = false) {
   if (!value || /[\u0000-\u0020\u007f]/.test(value)) return false;
@@ -14,7 +13,7 @@ export function safeLink(value, image = false) {
 
 function mathPlugin(md) {
   function emitMath(token, display) {
-    try { return `<${display ? 'div' : 'span'} class="math${display ? ' math-display' : ''}">${katex.renderToString(token.content, {displayMode: display, throwOnError: true, trust: false, strict: 'warn', maxExpand: 1000, maxSize: 20, output: 'htmlAndMathml'})}</${display ? 'div' : 'span'}>`; }
+    try { return `<${display ? 'div' : 'span'} class="math${display ? ' math-display' : ''}">${libraries.katex.renderToString(token.content, {displayMode: display, throwOnError: true, trust: false, strict: 'warn', maxExpand: 1000, maxSize: 20, output: 'htmlAndMathml'})}</${display ? 'div' : 'span'}>`; }
     catch { return `<${display ? 'pre' : 'code'} class="math-source">${md.utils.escapeHtml(token.meta?.source || token.content)}</${display ? 'pre' : 'code'}>`; }
   }
   md.inline.ruler.before('escape', 'sticky_math', (state, silent) => {
@@ -140,7 +139,8 @@ export function createRenderer() {
       return `<div class="diagram" data-diagram="${diagramIndex}"><pre><code class="language-mermaid">${md.utils.escapeHtml(token.content)}</code></pre></div>`;
     }
     let code = md.utils.escapeHtml(token.content);
-    if (language && hljs.getLanguage(language)) { try { code = hljs.highlight(token.content, {language, ignoreIllegals: true}).value; } catch {} }
+    const hljs = language && libraries.highlight;
+    if (hljs && hljs.getLanguage(language)) { try { code = hljs.highlight(token.content, {language, ignoreIllegals: true}).value; } catch {} }
     return `<pre><code class="hljs${language ? ` language-${md.utils.escapeHtml(language)}` : ''}">${code}</code></pre>`;
   };
   md.core.ruler.push('sticky_heading_ids', state => {
