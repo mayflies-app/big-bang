@@ -117,7 +117,9 @@ import BigBangNetworking
             try service.start(.init(text: source, instructions: preset.prompt, configuration: configuration, apiKey: key)) { [weak self] event in
                 guard let self, self.running else { return }
                 switch event {
-                case .delta(let text): self.output += text; self.state = "正在生成"
+                case .delta(let text):
+                    if self.output.isEmpty { self.state = "正在生成" }
+                    self.output += text
                 case .completed: self.running = false; self.state = "已完成"
                 case .failed(let message): self.running = false; self.state = "请求失败"; self.error = message
                 }
@@ -234,8 +236,8 @@ struct StickyView: View {
                     proxy.scrollTo("end", anchor: .bottom)
                 })
                 .contextMenu { Toggle(L10n.string("跟随输出", language: model.language), isOn: $model.autoScroll) }
-                .onChange(of: model.running) { _, running in if running { model.autoScroll = true } }
                 .onChange(of: model.output) { _, _ in
+                    if copied { copyFeedback?.cancel(); copied = false }
                     if model.autoScroll && model.contentOverflows { proxy.scrollTo("end", anchor: .bottom) }
                 }
                 .onChange(of: errorRevealRequest) { _, _ in
@@ -265,10 +267,9 @@ struct StickyView: View {
             }
         }.foregroundStyle(.primary)
             .onChange(of: model.running) { _, running in
-                if running { copyFeedback?.cancel(); copied = false }
+                if running { model.autoScroll = true; copyFeedback?.cancel(); copied = false }
             }
             .onChange(of: model.preset.id) { _, _ in copyFeedback?.cancel(); copied = false }
-            .onChange(of: model.output) { _, _ in copyFeedback?.cancel(); copied = false }
             .onChange(of: model.awaitingInput) { _, editing in
                 if editing { copyFeedback?.cancel(); copied = false }
             }
@@ -355,6 +356,7 @@ private struct StickyPresetPicker: NSViewRepresentable {
     func makeNSView(context: Context) -> NSPopUpButton {
         let button = NSPopUpButton(frame: .zero, pullsDown: false)
         button.isBordered = false
+        button.menu?.autoenablesItems = false
         button.font = .systemFont(ofSize: 12, weight: .semibold)
         button.alignment = .left
         button.lineBreakMode = .byTruncatingTail
@@ -366,28 +368,32 @@ private struct StickyPresetPicker: NSViewRepresentable {
         return button
     }
     func updateNSView(_ button: NSPopUpButton, context: Context) {
+        let coordinator = context.coordinator
+        let editing = model.awaitingInput || model.capturingSelection
+        let enabled = model.selectPreset != nil && !model.availablePresets.isEmpty
+        // Streaming output does not change the popup. Compare Swift values before
+        // bridging menu items, titles and UUIDs through AppKit.
+        guard coordinator.presets != model.availablePresets || coordinator.current != model.preset ||
+              coordinator.language != model.language || coordinator.editing != editing || button.isEnabled != enabled else { return }
+        coordinator.presets = model.availablePresets
+        coordinator.current = model.preset
+        coordinator.language = model.language
+        coordinator.editing = editing
+        let index = model.availablePresets.firstIndex { $0.id == model.preset.id }
         // Keep a deleted current preset visible until the user chooses another one.
-        let missing = !model.availablePresets.contains { $0.id == model.preset.id }
-        let presets = missing ? [model.preset] + model.availablePresets : model.availablePresets
-        let names = presets.map { $0.id == model.preset.id ? model.displayedPresetName : $0.name }
-        if button.itemArray.map({ $0.representedObject as? UUID }) != presets.map({ Optional($0.id) }) ||
-            button.itemTitles != names {
-            button.removeAllItems()
-            for (preset, name) in zip(presets, names) {
-                let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
-                item.representedObject = preset.id
-                button.menu?.addItem(item)
-            }
+        let presets = index == nil ? [model.preset] + model.availablePresets : model.availablePresets
+        button.removeAllItems()
+        for preset in presets {
+            let current = preset.id == model.preset.id
+            let item = NSMenuItem(title: current ? model.displayedPresetName : preset.name, action: nil, keyEquivalent: "")
+            item.representedObject = preset.id
+            item.isEnabled = !current || index != nil
+            button.menu?.addItem(item)
         }
-        button.menu?.autoenablesItems = false
-        for item in button.itemArray {
-            item.isEnabled = !(missing && item.representedObject as? UUID == model.preset.id)
-        }
-        button.selectItem(at: presets.firstIndex { $0.id == model.preset.id } ?? 0)
-        button.isEnabled = model.selectPreset != nil && !model.availablePresets.isEmpty
-        let label = L10n.string("切换预设", language: model.language)
-        button.setAccessibilityLabel(label)
-        button.toolTip = L10n.string(model.awaitingInput || model.capturingSelection ? "选择用于处理输入文本的预设" : "使用其他预设重新处理原始输入", language: model.language)
+        button.selectItem(at: index ?? 0)
+        button.isEnabled = enabled
+        button.setAccessibilityLabel(L10n.string("切换预设", language: model.language))
+        button.toolTip = L10n.string(editing ? "选择用于处理输入文本的预设" : "使用其他预设重新处理原始输入", language: model.language)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
         // With left-aligned text, the extra width separates the title from the native arrow.
@@ -396,6 +402,10 @@ private struct StickyPresetPicker: NSViewRepresentable {
     }
     @MainActor final class Coordinator: NSObject {
         let model: StickyModel
+        var presets: [Preset] = []
+        var current: Preset?
+        var language: AppLanguage?
+        var editing = false
         init(model: StickyModel) { self.model = model }
         @objc func choose(_ sender: NSPopUpButton) {
             guard let id = sender.selectedItem?.representedObject as? UUID else { return }
