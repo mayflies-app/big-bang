@@ -144,89 +144,63 @@ private final class SSETransportDelegate: NSObject, URLSessionDataDelegate, @unc
     }
 }
 
-/// Iterate each incoming chunk once; buffers never shift their contents one byte at a time.
 private struct SSEFrameParser {
-    private static let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
-    private static let dataPrefix: [UInt8] = [100, 97, 116, 97, 58] // data:
-    private var line = Data()
+    private var line: [UInt8] = []
     private var data = Data()
     private var eventName = "message"
     private var hasData = false
     private var firstLine = true
     private var skipLF = false
-    private var dataValueOffset: Int?
 
     mutating func append(_ chunk: Data, receive: (SSEEvent) throws -> Bool) throws -> Bool {
-        for byte in chunk {
-            if skipLF {
-                skipLF = false
-                if byte == 10 { continue }
-            }
-            if byte == 10 || byte == 13 {
-                skipLF = byte == 13
-                if let event = try finishLine(), try receive(event) { return true }
-                continue
-            }
-            guard line.count < SSETransport.maxLineBytes else { throw SSETransportFailure.invalidEvent }
-            line.append(byte)
-            if line.count == 5 || (firstLine && line.count == 8) {
-                let prefixSize = firstLine && line.starts(with: Self.bom) ? 3 : 0
-                if line.count == prefixSize + 5, line.suffix(5).elementsEqual(Self.dataPrefix) {
-                    dataValueOffset = line.count
+        try chunk.withUnsafeBytes { bytes in
+            var start = 0
+            while start < bytes.count {
+                if skipLF {
+                    skipLF = false
+                    if bytes[start] == 10 { start += 1; continue }
                 }
+                let remaining = SSETransport.maxLineBytes - line.count
+                let end = bytes[start...].prefix(remaining + 1).firstIndex { $0 == 10 || $0 == 13 } ?? bytes.count
+                guard end - start <= remaining else { throw SSETransportFailure.invalidEvent }
+                line.append(contentsOf: bytes[start..<end])
+                if let event = try parseLine(complete: end < bytes.count), try receive(event) { return true }
+                guard end < bytes.count else { break }
+                firstLine = false
+                skipLF = bytes[end] == 13
+                line.removeAll(keepingCapacity: true)
+                start = end + 1
             }
-            if let offset = dataValueOffset {
-                let valueOffset = line.count > offset && line[offset] == 32 ? offset + 1 : offset
-                let pendingCount = line.count - valueOffset
-                // Count a pending data line before its newline or event's blank line arrives.
-                guard data.count + (hasData ? 1 : 0) + pendingCount <= SSETransport.maxEventBytes else {
-                    throw SSETransportFailure.invalidEvent
-                }
-            }
+            return false
         }
-        return false
     }
 
-    private mutating func finishLine() throws -> SSEEvent? {
-        let start = firstLine && line.starts(with: Self.bom) ? 3 : 0
-        firstLine = false
-        defer {
-            line.removeAll(keepingCapacity: true)
-            dataValueOffset = nil
-        }
-        if line.count == start { return try dispatch() }
-        if line[start] == 58 { return nil } // Comment.
-        let separator = line[start...].firstIndex(of: 58)
-        let fieldEnd = separator ?? line.endIndex
-        var valueStart = separator.map { $0 + 1 } ?? line.endIndex
-        if valueStart < line.endIndex, line[valueStart] == 32 { valueStart += 1 }
-        let field = line[start..<fieldEnd]
-        if field.elementsEqual([100, 97, 116, 97]) { // data
-            let value = line[valueStart...]
+    private mutating func parseLine(complete: Bool) throws -> SSEEvent? {
+        let bytes = line.dropFirst(firstLine && line.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0)
+        // A pending field only affects the budget once its data: prefix is unambiguous.
+        if !complete && !bytes.starts(with: "data:".utf8) { return nil }
+        let separator = bytes.firstIndex(of: 58) ?? bytes.endIndex
+        let field = bytes[..<separator]
+        var value = bytes[separator...].dropFirst()
+        if value.first == 32 { value = value.dropFirst() }
+        if field.elementsEqual("data".utf8) {
+            // Reject an oversized event even if the provider withholds its newline.
             guard data.count + (hasData ? 1 : 0) + value.count <= SSETransport.maxEventBytes else {
                 throw SSETransportFailure.invalidEvent
             }
+            guard complete else { return nil }
             if hasData { data.append(10) }
             data.append(contentsOf: value)
             hasData = true
-        } else if field.elementsEqual([101, 118, 101, 110, 116]) { // event
-            guard let name = String(data: line[valueStart...], encoding: .utf8) else {
-                throw SSETransportFailure.invalidEvent
-            }
+        } else if field.elementsEqual("event".utf8) {
+            guard let name = String(bytes: value, encoding: .utf8) else { throw SSETransportFailure.invalidEvent }
             eventName = name
+        } else if bytes.isEmpty {
+            defer { eventName = "message"; data = Data(); hasData = false }
+            guard hasData else { return nil }
+            guard String(data: data, encoding: .utf8) != nil else { throw SSETransportFailure.invalidEvent }
+            return SSEEvent(name: eventName.isEmpty ? "message" : eventName, data: data)
         }
-        // id, retry and unknown metadata are intentionally ignored.
         return nil
-    }
-
-    private mutating func dispatch() throws -> SSEEvent? {
-        let name = eventName.isEmpty ? "message" : eventName
-        eventName = "message"
-        guard hasData else { return nil }
-        guard String(data: data, encoding: .utf8) != nil else { throw SSETransportFailure.invalidEvent }
-        let event = SSEEvent(name: name, data: data)
-        data = Data()
-        hasData = false
-        return event
     }
 }
