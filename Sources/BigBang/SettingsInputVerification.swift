@@ -881,10 +881,13 @@ import BigBangCore
         }
 
         func sendTab(backwards: Bool) {
+            // AppKit preserves Shift in charactersIgnoringModifiers. A plain tab
+            // there sends insertTab: to the prompt even for a Shift-Tab event.
+            let characters = backwards ? "\u{19}" : "\t"
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
                 modifierFlags: backwards ? .shift : [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, characters: backwards ? "\u{19}" : "\t",
-                charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48) else { return }
+                windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 48) else { return }
             NSApp.sendEvent(event)
         }
 
