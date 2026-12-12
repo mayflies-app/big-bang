@@ -34,15 +34,6 @@ import CryptoKit
         statusItem.button?.title = ""
         statusItem.button?.imagePosition = .imageOnly
         hotKeys.onTrigger = { [weak self] preset in self?.trigger(preset) }
-        let testing = CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--integration-test") ||
-            CommandLine.arguments.contains("--selection-test") || CommandLine.arguments.contains("--sticky-selection-test") ||
-            CommandLine.arguments.contains("--preferences-test") || CommandLine.arguments.contains("--preset-switch-test") ||
-            CommandLine.arguments.contains("--preset-layout-test") || CommandLine.arguments.contains("--sticky-streaming-test") ||
-            CommandLine.arguments.contains("--settings-input-test") || CommandLine.arguments.contains("--sticky-markdown-test") ||
-            CommandLine.arguments.contains("--sticky-markdown-preview") || CommandLine.arguments.contains("--sticky-input-test")
-        if !testing {
-            do { try hotKeys.register(store.configuration.presets) } catch { notify(error.localizedDescription) }
-        }
         rebuildMenu()
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53, let window = NSApp.keyWindow,
@@ -52,88 +43,49 @@ import CryptoKit
             }
             return event
         }
-        if CommandLine.arguments.contains("--sticky-input-test") {
-            guard let index = CommandLine.arguments.firstIndex(of: "--report"), CommandLine.arguments.count > index + 1 else {
-                NSApp.terminate(nil); return
-            }
-            Task { @MainActor [self] in
+        let args = CommandLine.arguments
+        if args.contains("--sticky-input-test") {
+            runFixture { [self] url in
                 store.configuration = Configuration(language: .simplifiedChinese)
-                await StickyPresetSwitchVerification.runManualInput(
-                    reportURL: URL(fileURLWithPath: CommandLine.arguments[index + 1]),
-                    open: { preset, selection, readKey, start in
-                        try await self.prepareTriggeredSticky(preset, selection: selection, readKey: readKey, start: start)
-                    })
+                await StickyPresetSwitchVerification.runManualInput(reportURL: url, open: prepareTriggeredSticky)
             }
-        } else if CommandLine.arguments.contains("--sticky-markdown-test") || CommandLine.arguments.contains("--sticky-markdown-preview") {
-            guard let reportIndex = CommandLine.arguments.firstIndex(of: "--report"),
-                  CommandLine.arguments.count > reportIndex + 1 else { NSApp.terminate(nil); return }
-            Task { @MainActor [self] in
-                await StickyMarkdownVerification.run(
-                    reportURL: URL(fileURLWithPath: CommandLine.arguments[reportIndex + 1]),
-                    registerPreview: { [weak self] sticky in
-                        let id = UUID()
-                        self?.stickies[id] = sticky
-                        sticky.onClose = { [weak self] in self?.stickies.removeValue(forKey: id) }
-                    })
-            }
-        } else if CommandLine.arguments.contains("--settings-input-test") {
-            guard let reportIndex = CommandLine.arguments.firstIndex(of: "--report"),
-                  CommandLine.arguments.count > reportIndex + 1 else { NSApp.terminate(nil); return }
-            Task { @MainActor [self] in
-                await SettingsInputVerification.run(
-                    reportURL: URL(fileURLWithPath: CommandLine.arguments[reportIndex + 1]),
-                    verifyHotkeys: { await self.checkPresetKeyboardShortcuts() })
-            }
-        } else if CommandLine.arguments.contains("--sticky-streaming-test") {
-            guard let reportIndex = CommandLine.arguments.firstIndex(of: "--report"),
-                  CommandLine.arguments.count > reportIndex + 1 else { NSApp.terminate(nil); return }
-            Task { @MainActor in
-                await StickyStreamingLayoutVerification.run(
-                    reportURL: URL(fileURLWithPath: CommandLine.arguments[reportIndex + 1]))
-            }
-        } else if CommandLine.arguments.contains("--preset-layout-test") {
-            guard let reportIndex = CommandLine.arguments.firstIndex(of: "--report"),
-                  CommandLine.arguments.count > reportIndex + 1 else { NSApp.terminate(nil); return }
-            Task { @MainActor [weak self] in
-                await StickyPresetLayoutVerification.run(
-                    reportURL: URL(fileURLWithPath: CommandLine.arguments[reportIndex + 1]),
-                    registerPreview: { [weak self] sticky in
-                        let id = UUID()
-                        self?.stickies[id] = sticky
-                        sticky.onClose = { [weak self] in self?.stickies.removeValue(forKey: id) }
-                    })
-            }
-        } else if CommandLine.arguments.contains("--preset-switch-test") {
-            guard let baseIndex = CommandLine.arguments.firstIndex(of: "--test-base-url"),
-                  let reportIndex = CommandLine.arguments.firstIndex(of: "--report"),
-                  CommandLine.arguments.count > max(baseIndex, reportIndex) + 1,
-                  let url = URL(string: CommandLine.arguments[baseIndex + 1]),
-                  url.host == "127.0.0.1", url.scheme == "http" else { NSApp.terminate(nil); return }
-            Task { @MainActor [self] in
-                await StickyPresetSwitchVerification.run(baseURL: url.absoluteString,
-                    reportURL: URL(fileURLWithPath: CommandLine.arguments[reportIndex + 1]),
-                    registerPreview: { [weak self] sticky in
-                        let id = UUID()
-                        self?.stickies[id] = sticky
-                        sticky.onClose = { [weak self] in self?.stickies.removeValue(forKey: id) }
-                    })
-            }
-        } else if CommandLine.arguments.contains("--preferences-test") {
-            runPreferencesTest()
-        } else if CommandLine.arguments.contains("--sticky-selection-test") {
-            runStickySelectionTest()
-        } else if CommandLine.arguments.contains("--selection-test") {
-            runSelectionTest()
-        } else if CommandLine.arguments.contains("--integration-test") {
-            runIntegrationTest()
-        } else if CommandLine.arguments.contains("--smoke-test") {
-            runSmokeTest()
-        } else if CommandLine.arguments.contains("--demo") {
-            showDemo()
-        } else {
+        } else if args.contains("--sticky-markdown-test") || args.contains("--sticky-markdown-preview") {
+            runFixture { [self] in await StickyMarkdownVerification.run(reportURL: $0, registerPreview: track) }
+        } else if args.contains("--settings-input-test") {
+            runFixture { [self] in await SettingsInputVerification.run(reportURL: $0, verifyHotkeys: checkPresetKeyboardShortcuts) }
+        } else if args.contains("--sticky-streaming-test") {
+            runFixture(StickyStreamingLayoutVerification.run)
+        } else if args.contains("--preset-layout-test") {
+            runFixture { [self] in await StickyPresetLayoutVerification.run(reportURL: $0, registerPreview: track) }
+        } else if args.contains("--preset-switch-test") {
+            guard let fixtureBaseURL else { NSApp.terminate(nil); return }
+            runFixture { [self] in await StickyPresetSwitchVerification.run(baseURL: fixtureBaseURL, reportURL: $0, registerPreview: track) }
+        } else if args.contains("--preferences-test") { runPreferencesTest() }
+        else if args.contains("--sticky-selection-test") { runStickySelectionTest() }
+        else if args.contains("--selection-test") { runSelectionTest() }
+        else if args.contains("--integration-test") { runIntegrationTest() }
+        else if args.contains("--smoke-test") { runSmokeTest() }
+        else {
+            do { try hotKeys.register(store.configuration.presets) } catch { notify(error.localizedDescription) }
+            if args.contains("--demo") { showDemo(); return }
             if !launchedAtLogin { showSettings() }
             if let error = store.loadError { notify(error) }
         }
+    }
+    private func argument(_ name: String) -> String? {
+        let args = CommandLine.arguments
+        guard let index = args.firstIndex(of: name), args.count > index + 1 else { return nil }
+        return args[index + 1]
+    }
+    private var reportURL: URL? { argument("--report").map { URL(fileURLWithPath: $0) } }
+    private var fixtureBaseURL: String? {
+        guard let base = argument("--test-base-url"), let url = URL(string: base),
+              url.host == "127.0.0.1", url.scheme == "http" else { return nil }
+        return url.absoluteString
+    }
+    private func runFixture(_ run: @escaping @MainActor (URL) async -> Void) {
+        guard let reportURL else { NSApp.terminate(nil); return }
+        Task { await run(reportURL) }
     }
     private var launchedAtLogin: Bool {
         Self.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
@@ -353,12 +305,15 @@ import CryptoKit
         return sticky
     }
     @discardableResult private func createSticky(preset: Preset, source: String, capturingSelection: Bool = false) -> StickyWindow {
-        let id = UUID()
         let sticky = StickyWindow(preset: preset, source: source, offset: stickies.count, capturingSelection: capturingSelection)
         sticky.updateConfiguration(store.configuration)
+        track(sticky)
+        return sticky
+    }
+    private func track(_ sticky: StickyWindow) {
+        let id = UUID()
         sticky.onClose = { [weak self] in self?.stickies.removeValue(forKey: id) }
         stickies[id] = sticky
-        return sticky
     }
     @objc func closeAll() { for sticky in Array(stickies.values) { sticky.window?.close() } }
     @objc func showDemo() {
@@ -403,10 +358,7 @@ import CryptoKit
     private func runPreferencesTest() {
         // Real native controls and persistent settings, with isolated credentials,
         // login-item operations, and output. Never register a real login item.
-        guard let index = CommandLine.arguments.firstIndex(of: "--report"), CommandLine.arguments.count > index + 1 else {
-            NSApp.terminate(nil); return
-        }
-        let reportURL = URL(fileURLWithPath: CommandLine.arguments[index + 1])
+        guard let reportURL else { NSApp.terminate(nil); return }
         let previouslyFrontmost = NSWorkspace.shared.frontmostApplication
         let environment = ProcessInfo.processInfo.environment
         let mode = environment["MACOS_LOCALIZATION_TEST_MODE"] ?? "normal"
@@ -683,10 +635,6 @@ import CryptoKit
     }
     private func runSelectionTest() {
         // Local cross-app verification: no settings writes, keychain/API access, or sticky creation.
-        func argument(_ name: String) -> String? {
-            guard let index = CommandLine.arguments.firstIndex(of: name), CommandLine.arguments.count > index + 1 else { return nil }
-            return CommandLine.arguments[index + 1]
-        }
         guard let path = argument("--report"), let fixturePath = argument("--selection-fixture"),
               let expected = try? String(contentsOfFile: fixturePath, encoding: .utf8) else { NSApp.terminate(nil); return }
         func digest(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined() }
@@ -733,10 +681,6 @@ import CryptoKit
     }
     private func runStickySelectionTest() {
         // Own two local test processes. No API, keychain, clipboard, TCC, or settings writes.
-        func argument(_ name: String) -> String? {
-            guard let index = CommandLine.arguments.firstIndex(of: name), CommandLine.arguments.count > index + 1 else { return nil }
-            return CommandLine.arguments[index + 1]
-        }
         guard let path = argument("--report"), let fixturePath = argument("--fixture-app") else { NSApp.terminate(nil); return }
         let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
         let ready = folder.appendingPathComponent("external-fixture-ready.json")
@@ -1352,9 +1296,8 @@ import CryptoKit
             report["macOS"] = ProcessInfo.processInfo.operatingSystemVersionString
             report["closeRemovesPanels"] = stickies.isEmpty
             report["passed"] = checks.values.allSatisfy { $0 } && stickies.isEmpty
-            if let pathIndex = CommandLine.arguments.firstIndex(of: "--report"), CommandLine.arguments.count > pathIndex + 1,
-               let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
-                try? data.write(to: URL(fileURLWithPath: CommandLine.arguments[pathIndex + 1]))
+            if let reportURL, let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: reportURL)
             }
             NSApp.terminate(nil)
         }
@@ -1363,10 +1306,10 @@ import CryptoKit
     private func snapshot(_ window: NSWindow?, name: String, includeFrame: Bool = false) {
         guard let view = includeFrame ? window?.contentView?.superview : window?.contentView,
               let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds),
-              let index = CommandLine.arguments.firstIndex(of: "--report"), CommandLine.arguments.count > index + 1 else { return }
+              let reportURL else { return }
         view.cacheDisplay(in: view.bounds, to: bitmap)
         if let data = bitmap.representation(using: .png, properties: [:]) {
-            let url = URL(fileURLWithPath: CommandLine.arguments[index + 1]).deletingLastPathComponent().appendingPathComponent(name)
+            let url = reportURL.deletingLastPathComponent().appendingPathComponent(name)
             try? data.write(to: url)
         }
     }
@@ -1596,10 +1539,8 @@ import CryptoKit
             var checks: [String: Bool] = [:]
             var configuration = Configuration()
             configuration.model = "test-model"
-            if let index = CommandLine.arguments.firstIndex(of: "--test-base-url"), CommandLine.arguments.count > index + 1,
-               let url = URL(string: CommandLine.arguments[index + 1]), url.host == "127.0.0.1", url.scheme == "http" {
-                configuration.apiBaseURL = url.absoluteString
-            } else { NSApp.terminate(nil); return }
+            guard let fixtureBaseURL else { NSApp.terminate(nil); return }
+            configuration.apiBaseURL = fixtureBaseURL
             for mode in APIMode.allCases {
                 configuration.apiMode = mode
                 var modeChecks: [String: Bool] = [:]
@@ -1638,9 +1579,8 @@ import CryptoKit
             var report: [String: Any] = checks
             report["passed"] = checks.values.allSatisfy { $0 }
             report["scope"] = "Native NSPanel + shared model transport + loopback SSE server for Responses and Chat Completions; no live API, system selection, or TCC authorization"
-            if let index = CommandLine.arguments.firstIndex(of: "--report"), CommandLine.arguments.count > index + 1,
-               let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
-                try? data.write(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+            if let reportURL, let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: reportURL)
             }
             NSApp.terminate(nil)
         }
