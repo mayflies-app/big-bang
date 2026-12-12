@@ -249,6 +249,15 @@ document.scripts[0].onerror();
 await tick();
 assert.equal(sticky.inspect().diagramSources, 1);
 assert.match(sticky.inspect().text, /A --> B/);
+check('Streaming selection keeps the same repeated fragment and clears removed content', () => {
+  sticky.render({text: 'A word B word C'});
+  sticky.selectRange(9, 4);
+  sticky.render({text: 'Prefix A word B word C'});
+  assert.equal(sticky.selection().location, 16);
+  assert.equal(sticky.selection().text, 'word');
+  sticky.render({text: 'Removed'});
+  assert.equal(sticky.selection().length, 0);
+});
 window.close();
 passed++;
 console.log('PASS Mermaid loads only on closed fences and preserves source when unavailable');

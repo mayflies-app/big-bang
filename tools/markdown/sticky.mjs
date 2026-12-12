@@ -30,18 +30,19 @@ function positionIn(index, node, offset) {
   if (node?.nodeType === Node.TEXT_NODE) { const entry = index.entries.find(item => item.node === node); if (entry) return entry.start + Math.min(offset, node.nodeValue.length); }
   const positions = index.points.get(node); return positions?.[Math.min(offset, positions.length - 1)] ?? null;
 }
-function selection() {
-  const selected = window.getSelection(); const index = indexText();
+function selection(index) {
+  const selected = window.getSelection();
   if (!selected?.rangeCount) return {revision, location: 0, length: 0, text: ''};
   const range = selected.getRangeAt(0);
   if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return {revision, location: 0, length: 0, text: ''};
+  index ??= indexText();
   const start = positionIn(index, range.startContainer, range.startOffset); const end = positionIn(index, range.endContainer, range.endOffset);
   if (start === null || end === null) return {revision, location: 0, length: 0, text: ''};
   return {revision, location: Math.min(start, end), length: Math.abs(end - start), text: selected.toString()};
 }
-function selectRange(location, length, restoring = false) {
+function selectRange(location, length, restoring = false, index = indexText()) {
   restoredSelection = null;
-  const index = indexText(); const start = Math.max(0, Math.min(index.text.length, Number(location) || 0)); const end = Math.max(start, Math.min(index.text.length, start + (Number(length) || 0)));
+  const start = Math.max(0, Math.min(index.text.length, Number(location) || 0)); const end = Math.max(start, Math.min(index.text.length, start + (Number(length) || 0)));
   function point(offset, isEnd = false) {
     const entry = index.entries.find(item => isEnd ? offset <= item.end : offset < item.end) || index.entries[index.entries.length - 1];
     return entry ? {node: entry.node, offset: Math.max(0, Math.min(entry.node.nodeValue.length, offset - entry.start))} : {node: root, offset: 0};
@@ -49,30 +50,30 @@ function selectRange(location, length, restoring = false) {
   const a = point(start); const b = point(end, true); const range = document.createRange();
   range.setStart(a.node, a.offset); range.setEnd(b.node, b.offset);
   const selected = window.getSelection(); selected.removeAllRanges(); selected.addRange(range);
-  const current = selection();
+  const current = selection(index);
   if (restoring) restoredSelection = current;
   return current;
 }
 function captureSelection() {
-  const current = selection(); if (!current.length) return null;
-  const text = indexText().text;
+  if (window.getSelection()?.isCollapsed) return null;
+  const index = indexText(), current = selection(index); if (!current.length) return null;
+  const text = index.text;
   return {...current, fragment: text.slice(current.location, current.location + current.length), before: text.slice(Math.max(0, current.location - 32), current.location), after: text.slice(current.location + current.length, current.location + current.length + 32)};
 }
 function restoreSelection(saved) {
   restoredSelection = null;
   if (!saved) return;
-  const text = indexText().text; const occurrences = []; let position = -1;
-  while ((position = text.indexOf(saved.fragment, position + 1)) >= 0) occurrences.push(position);
-  if (!occurrences.length) { window.getSelection()?.removeAllRanges(); return; }
-  function affinity(position) {
+  const index = indexText(), {text} = index;
+  let best = -1, highest = -Infinity, position = -1;
+  while ((position = text.indexOf(saved.fragment, position + 1)) >= 0) {
     const before = text.slice(Math.max(0, position - 32), position); const after = text.slice(position + saved.fragment.length, position + saved.fragment.length + 32);
     let score = -Math.abs(position - saved.location) / Math.max(1, text.length);
     for (let i = 1; i <= Math.min(before.length, saved.before.length); i++) { if (before.at(-i) !== saved.before.at(-i)) break; score += 1; }
     for (let i = 0; i < Math.min(after.length, saved.after.length); i++) { if (after[i] !== saved.after[i]) break; score += 1; }
-    return score;
+    if (score > highest) { highest = score; best = position; }
   }
-  const best = occurrences.reduce((a, b) => affinity(b) > affinity(a) ? b : a);
-  restoredSelection = selectRange(best, saved.fragment.length);
+  if (best < 0) window.getSelection()?.removeAllRanges();
+  else selectRange(best, saved.fragment.length, true, index);
 }
 function layout() {
   if (layoutPending) return; layoutPending = true;
