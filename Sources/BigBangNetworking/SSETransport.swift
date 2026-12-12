@@ -18,7 +18,7 @@ enum SSETransport {
 
     static func start(_ request: URLRequest,
                       onEvent: @escaping @Sendable (SSEEvent) throws -> Bool,
-                      onFailure: @escaping @Sendable (Error) -> Void) -> SSETransportRequest {
+                      onFailure: @escaping @Sendable (Error) -> Void) -> URLSessionDataTask {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 60
         configuration.urlCache = nil
@@ -28,36 +28,21 @@ enum SSETransport {
         configuration.httpCookieAcceptPolicy = .never
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
 
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 1
+        // URLSession creates a serial delegate queue when none is supplied.
         let delegate = SSETransportDelegate(onEvent: onEvent, onFailure: onFailure)
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: queue)
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         var isolatedRequest = request
         isolatedRequest.cachePolicy = .reloadIgnoringLocalCacheData
         let task = session.dataTask(with: isolatedRequest)
-        // No cancellation handle escapes until task creation and delegate ownership are complete.
-        delegate.register(session: session, task: task)
-        let handle = SSETransportRequest(task: task)
         task.resume()
-        return handle
+        return task
     }
 }
 
-/// URLSessionTask.cancel is thread safe and never invalidates a session during task creation.
-final class SSETransportRequest: @unchecked Sendable {
-    private let task: URLSessionDataTask
-
-    fileprivate init(task: URLSessionDataTask) { self.task = task }
-
-    func cancel() { task.cancel() }
-}
-
-/// All mutable state after register is confined to this request's serial delegate queue.
+/// Mutable state is confined to this request's serial delegate queue.
 private final class SSETransportDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let onEvent: @Sendable (SSEEvent) throws -> Bool
     private let onFailure: @Sendable (Error) -> Void
-    private var session: URLSession?
-    private var task: URLSessionDataTask?
     private var parser = SSEFrameParser()
     private var status: Int?
     private var errorBody = Data()
@@ -67,11 +52,6 @@ private final class SSETransportDelegate: NSObject, URLSessionDataDelegate, @unc
          onFailure: @escaping @Sendable (Error) -> Void) {
         self.onEvent = onEvent
         self.onFailure = onFailure
-    }
-
-    func register(session: URLSession, task: URLSessionDataTask) {
-        self.session = session
-        self.task = task
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
@@ -92,7 +72,7 @@ private final class SSETransportDelegate: NSObject, URLSessionDataDelegate, @unc
         guard (200..<300).contains(status) else {
             guard data.count <= SSETransport.maxErrorBodyBytes - errorBody.count else {
                 // A truncated error body cannot be trusted for classification; keep only HTTP status.
-                fail(SSETransportFailure.http(status: status, code: nil))
+                fail(SSETransportFailure.http(status: status, code: nil), cancelling: dataTask)
                 return
             }
             errorBody.append(data)
@@ -102,20 +82,15 @@ private final class SSETransportDelegate: NSObject, URLSessionDataDelegate, @unc
             if try parser.append(data, receive: onEvent) {
                 terminal = true
                 // Protocol completion need not wait for a provider to close its connection.
-                task?.cancel()
+                dataTask.cancel()
             }
         } catch {
-            fail(error)
+            fail(error, cancelling: dataTask)
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        defer {
-            // Task creation is already complete. Invalidation here releases the session's delegate.
-            self.session?.finishTasksAndInvalidate()
-            self.task = nil
-            self.session = nil
-        }
+        defer { session.finishTasksAndInvalidate() }
         guard !terminal else { return }
         if let status, !(200..<300).contains(status) {
             fail(SSETransportFailure.http(status: status, code: Self.safeErrorCode(errorBody)))
@@ -125,7 +100,7 @@ private final class SSETransportDelegate: NSObject, URLSessionDataDelegate, @unc
         }
     }
 
-    private func fail(_ error: Error) {
+    private func fail(_ error: Error, cancelling task: URLSessionTask? = nil) {
         guard !terminal else { return }
         terminal = true
         task?.cancel()

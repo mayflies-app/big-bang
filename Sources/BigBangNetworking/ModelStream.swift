@@ -4,9 +4,8 @@ import BigBangCore
 
 /// One request lifecycle and transport policy; protocol adapters only interpret model events.
 @MainActor public final class ModelStream {
-    private var request: SSETransportRequest?
-    private var session = UUID()
-    private var finished = true
+    private var request: URLSessionDataTask?
+    private var session: UUID?
     public init() {}
 
     public func start(_ input: ModelRequest, receive: @escaping @MainActor (StreamEvent) -> Void) throws {
@@ -17,37 +16,32 @@ import BigBangCore
         let endpoint = try APIEndpoint(input.configuration.apiBaseURL)
         let urlRequest = try Self.makeRequest(input, endpoint: endpoint)
         cancel()
-        let token = UUID(); session = token; finished = false
+        let token = UUID()
+        session = token
         let deliver: @Sendable (StreamEvent) -> Void = { [weak self] event in
             DispatchQueue.main.async { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, self.session == token, !self.finished else { return }
-                    switch event {
-                    case .completed, .failed:
-                        self.finished = true
-                        self.request?.cancel(); self.request = nil
-                    case .delta: break
-                    }
-                    receive(event)
+                guard let self, self.session == token else { return }
+                switch event {
+                case .completed, .failed: self.cancel()
+                case .delta: break
                 }
+                receive(event)
             }
         }
         let mode = input.configuration.apiMode
         request = SSETransport.start(urlRequest, onEvent: { event in
-            let updates = try ProtocolStreamDecoder.events(from: event, mode: mode, language: language)
-            var terminal = false
-            for update in updates {
+            for update in try ProtocolStreamDecoder.events(from: event, mode: mode, language: language) {
                 deliver(update)
-                switch update { case .completed, .failed: terminal = true; case .delta: break }
+                switch update { case .completed, .failed: return true; case .delta: break }
             }
-            return terminal
+            return false
         }, onFailure: { error in
             deliver(.failed(Self.safeErrorMessage(error, language: language)))
         })
     }
 
     public func cancel() {
-        session = UUID(); finished = true
+        session = nil
         request?.cancel(); request = nil
     }
     deinit { request?.cancel() }
