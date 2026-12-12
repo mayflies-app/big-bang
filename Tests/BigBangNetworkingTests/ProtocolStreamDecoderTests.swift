@@ -44,9 +44,22 @@ final class ProtocolStreamDecoderTests: XCTestCase {
         }
     }
 
+    func testResponsesDecodeOnlyFieldsRelevantToThisEvent() throws {
+        XCTAssertEqual(try decode(#"{"type":"response.reasoning.delta","delta":{"other":42}}"#, mode: .responses), [])
+        XCTAssertEqual(try decode(#"{"type":"response.completed","response":{"error":null}}"#, mode: .responses), [.completed])
+        for body in ["null", #"{"status":1}"#, #"{"status":"incomplete"}"#, #"{"error":{"message":"private"}}"#] {
+            XCTAssertThrowsError(try decode(#"{"type":"response.completed","response":\#(body)}"#, mode: .responses))
+        }
+    }
+
+    func testChatProviderErrorTakesPrecedenceOverChoices() {
+        XCTAssertThrowsError(try decode(#"{"error":{"type":"api_error","message":"private"},"choices":[]}"#))
+    }
+
     func testEmptyKeepalivesAndDoneAreNeverSuccessfulTerminals() throws {
         for mode in APIMode.allCases {
             XCTAssertEqual(try decode("", mode: mode), [])
+            XCTAssertEqual(try decode("  [DONE]\r\n", mode: mode), [])
             XCTAssertEqual(try decode("[DONE]", mode: mode), [])
         }
     }

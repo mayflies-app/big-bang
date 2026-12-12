@@ -9,34 +9,46 @@ enum ProtocolStreamDecoder {
     static func events(from event: SSEEvent, mode: APIMode, language: AppLanguage) throws -> [StreamEvent] {
         // Preserve empty SSE keepalives; they carry no protocol JSON or completion evidence.
         if event.data.isEmpty { return [] }
-        if String(data: event.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" { return [] }
+        if event.data.first != UInt8(ascii: "{"),
+           String(data: event.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" { return [] }
         switch mode {
-        case .responses: return try responses(event.data)
+        case .responses: return try JSONDecoder().decode(Response.self, from: event.data).events
         case .chatCompletions: return try chat(event, language: language)
         }
     }
 
-    private struct ResponseType: Decodable { let type: String }
-    private struct TextDelta: Decodable { let delta: String }
-
-    private static func responses(_ data: Data) throws -> [StreamEvent] {
-        switch try JSONDecoder().decode(ResponseType.self, from: data).type {
-        case "response.output_text.delta", "response.refusal.delta":
-            let text = try JSONDecoder().decode(TextDelta.self, from: data).delta
-            return text.isEmpty ? [] : [.delta(text)]
-        case "response.completed":
-            guard let event = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let response = event["response"] as? [String: Any] else { throw SSETransportFailure.invalidEvent }
-            if let status = response["status"] as? String, status != "completed" { throw ModelProtocolFailure.failed }
-            if let error = response["error"], !(error is NSNull) { throw ModelProtocolFailure.failed }
-            return [.completed]
-        case "response.failed", "response.incomplete", "error": throw ModelProtocolFailure.failed
-        default: return [] // Lifecycle, reasoning, usage and future extensions carry no displayed text.
+    // Decode the discriminator and only the fields it needs in one pass. Completion
+    // can contain the entire response again, including large output and usage arrays.
+    private struct Response: Decodable {
+        let events: [StreamEvent]
+        private enum Key: CodingKey { case type, delta, response, status, error }
+        init(from decoder: Decoder) throws {
+            let event = try decoder.container(keyedBy: Key.self)
+            switch try event.decode(String.self, forKey: .type) {
+            case "response.output_text.delta", "response.refusal.delta":
+                let text = try event.decode(String.self, forKey: .delta)
+                events = text.isEmpty ? [] : [.delta(text)]
+            case "response.completed":
+                let response = try event.nestedContainer(keyedBy: Key.self, forKey: .response)
+                if let status = try response.decodeIfPresent(String.self, forKey: .status), status != "completed" {
+                    throw ModelProtocolFailure.failed
+                }
+                if response.contains(.error), try !response.decodeNil(forKey: .error) { throw ModelProtocolFailure.failed }
+                events = [.completed]
+            case "response.failed", "response.incomplete", "error": throw ModelProtocolFailure.failed
+            default: events = []
+            }
         }
     }
 
     private struct ChatChunk: Decodable {
         let choices: [Choice]
+        private enum Key: CodingKey { case error, choices }
+        init(from decoder: Decoder) throws {
+            let event = try decoder.container(keyedBy: Key.self)
+            if event.contains(.error), let error = try? APIErrorResponse(from: decoder) { throw error }
+            choices = try event.decode([Choice].self, forKey: .choices)
+        }
         struct Choice: Decodable {
             let index: Int
             let delta: Delta
@@ -48,7 +60,6 @@ enum ProtocolStreamDecoder {
 
     private static func chat(_ event: SSEEvent, language: AppLanguage) throws -> [StreamEvent] {
         guard event.name == "message" else { throw SSETransportFailure.invalidEvent }
-        if let error = try? JSONDecoder().decode(APIErrorResponse.self, from: event.data) { throw error }
         let chunk = try JSONDecoder().decode(ChatChunk.self, from: event.data)
         var events: [StreamEvent] = []
         for choice in chunk.choices where choice.index == 0 {
