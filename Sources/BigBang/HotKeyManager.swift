@@ -24,7 +24,7 @@ import BigBangCore
         }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
     }
     func register(_ newPresets: [Preset]) throws {
-        if paused || (refs.count == newPresets.count && presets.map(\.shortcut) == newPresets.map(\.shortcut)) {
+        if paused || (refs.count == newPresets.count && presets.elementsEqual(newPresets, by: { $0.shortcut == $1.shortcut })) {
             presets = newPresets
             return
         }

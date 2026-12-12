@@ -184,7 +184,7 @@ import CryptoKit
                     if !key.isEmpty { try Keychain.save(key) }
                     try self.store.save(config)
                 } catch { try? self.hotKeys.register(old.presets); throw error }
-                self.refreshLocalization()
+                if old.language != config.language || old.presets != config.presets { self.refreshLocalization() }
             }, deleteKey: { try Keychain.delete() })
         }
         guard let settingsEditor else { return }
