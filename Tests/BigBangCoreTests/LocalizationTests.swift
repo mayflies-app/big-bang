@@ -53,11 +53,57 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(chinese.map(\.id), english.map(\.id))
         XCTAssertEqual(chinese.map(\.builtIn), english.map(\.builtIn))
         XCTAssertEqual(chinese.map(\.shortcut), english.map(\.shortcut))
-        XCTAssertEqual(english.map(\.name), ["🌐 Translate", "💡 Explain", "📝 Summarize", "📊 Visualize", "🤖 Assistant"])
+        XCTAssertEqual(english.map(\.name), ["🌐 Translate", "💡 Explain", "📝 Summarize", "🤖 Assistant"])
         XCTAssertTrue(english[0].prompt.contains("Simplified Chinese"))
         XCTAssertTrue(english[0].prompt.contains("English"))
         XCTAssertTrue(english[1].prompt.contains("in English"))
         XCTAssertTrue(english[2].prompt.contains("in English"))
+    }
+
+    func testSourcePresetsUseOneSharedBoundaryAndOneTask() throws {
+        for language in AppLanguage.allCases {
+            let boundary = L10n.string("preset.singleTurn", language: language)
+            for preset in Preset.defaults(for: language) where preset.builtIn != .assistant {
+                let kind = try XCTUnwrap(preset.builtIn)
+                let task = L10n.string("preset.\(kind.rawValue).instructions", language: language)
+                XCTAssertEqual(preset.prompt, boundary + "\n\n" + task)
+            }
+        }
+    }
+
+    func testUnversionedPromptsUpgradeOnlyExactBuiltInMatches() throws {
+        for language in AppLanguage.allCases {
+            var current = Configuration(language: language)
+            current.presets.reverse()
+            current.presets[0].directInput.toggle()
+            current.presets[1].name = "Edited"
+            current.presets[2].shortcut = .init(keyCode: 28, modifiers: 6144, label: "⌃⌥8")
+            var old = current
+            for index in old.presets.indices {
+                let kind = try XCTUnwrap(old.presets[index].builtIn)
+                let prefix = kind == .assistant ? "" : L10n.string("preset.legacy.singleTurn", language: language) + "\n\n"
+                let legacy = prefix + L10n.string("preset.legacy.\(kind.rawValue).instructions", language: language)
+                XCTAssertNotEqual(legacy, current.presets[index].prompt)
+                old.presets[index].prompt = legacy
+            }
+            // A copied prompt without a built-in identity and even a whitespace-only edit must survive.
+            let custom = Preset(name: "Copy", prompt: old.presets[0].prompt,
+                                shortcut: .init(keyCode: 26, modifiers: 6144, label: "⌃⌥7"))
+            current.presets.append(custom)
+            old.presets.append(custom)
+            func loadLegacy(_ configuration: Configuration) throws -> Configuration {
+                let data = try JSONEncoder().encode(configuration)
+                var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                object.removeValue(forKey: "presetPromptVersion")
+                return try JSONDecoder().decode(Configuration.self, from: JSONSerialization.data(withJSONObject: object))
+            }
+            XCTAssertEqual(try loadLegacy(old), current)
+            // Re-entering a previous prompt in the new app is an intentional edit.
+            XCTAssertEqual(try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(old)), old)
+            old.presets[1].prompt += " "
+            current.presets[1].prompt = old.presets[1].prompt
+            XCTAssertEqual(try loadLegacy(old), current)
+        }
     }
 
     func testAssistantUsesStandaloneInstructionsForDirectRequests() throws {

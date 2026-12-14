@@ -552,29 +552,25 @@ import CryptoKit
                 label(preview, "settings.preset.\(Preset.defaults[0].id).name") == "Preset Name" &&
                     isolatedStore.configuration.presets[0].name == "🌐 Translate"
             }
-            checks["englishVisualizationPresetAvailable"] = await waitFor {
-                label(preview, "settings.preset.\(Preset.defaults[3].id).name") == "Preset Name" &&
-                    isolatedStore.configuration.presets[3].name == "📊 Visualize" &&
-                    statusItem.menu?.items.contains(where: { $0.title == "📊 Visualize    ⌃⌥4" }) == true &&
-                    note.model.availablePresets.contains(where: { $0.id == Preset.defaults[3].id && $0.name == "📊 Visualize" })
-            }
+            checks["fourDefaultPresets"] = isolatedStore.configuration.presets.map(\.builtIn) ==
+                [.translate, .explain, .summarize, .assistant]
             checks["englishAssistantPresetAvailable"] = await waitFor {
-                label(preview, "settings.preset.\(Preset.defaults[4].id).name") == "Preset Name" &&
-                    isolatedStore.configuration.presets[4].name == "🤖 Assistant" &&
-                    statusItem.menu?.items.contains(where: { $0.title == "🤖 Assistant    ⌃⌥5" }) == true &&
-                    note.model.availablePresets.contains(where: { $0.id == Preset.defaults[4].id && $0.name == "🤖 Assistant" })
+                label(preview, "settings.preset.\(Preset.defaults[3].id).name") == "Preset Name" &&
+                    isolatedStore.configuration.presets[3].name == "🤖 Assistant" &&
+                    statusItem.menu?.items.contains(where: { $0.title == "🤖 Assistant    ⌃⌥`" }) == true &&
+                    note.model.availablePresets.contains(where: { $0.id == Preset.defaults[3].id && $0.name == "🤖 Assistant" })
             }
             let translationDirectInput = "settings.preset.\(Preset.defaults[0].id).directInput"
-            let assistantDirectInput = "settings.preset.\(Preset.defaults[4].id).directInput"
+            let assistantDirectInput = "settings.preset.\(Preset.defaults[3].id).directInput"
             checks["englishDirectInputSwitchesRendered"] = await waitFor {
                 label(preview, translationDirectInput) == "Direct Input for 🌐 Translate" &&
                     label(preview, assistantDirectInput) == "Direct Input for 🤖 Assistant"
             }
             checks["nativeDirectInputDefaults"] = !isolatedStore.configuration.presets[0].directInput &&
-                isolatedStore.configuration.presets[4].directInput
+                isolatedStore.configuration.presets[3].directInput
             _ = press(translationDirectInput)
             checks["nativeDirectInputSwitchSavesOnlySelectedPreset"] = await waitFor {
-                isolatedStore.configuration.presets[0].directInput && isolatedStore.configuration.presets[4].directInput
+                isolatedStore.configuration.presets[0].directInput && isolatedStore.configuration.presets[3].directInput
             }
             let translationPrefix = "settings.preset.\(Preset.defaults[0].id)"
             let overrideID = translationPrefix + ".customReasoning"
@@ -610,7 +606,7 @@ import CryptoKit
             let custom = editor.draft.presets.last!
             checks["statusMenuReflectsSavedCustomNameAndShortcutWithoutTooltip"] =
                 statusItem.menu?.items.contains(where: { $0.title == "My Custom Action    ⌃⌥K" }) == true &&
-                statusItem.menu?.items.contains(where: { $0.title == "My Custom Action    ⌃⌥6" }) == false &&
+                statusItem.menu?.items.contains(where: { $0.title == "My Custom Action    ⌃⌥4" }) == false &&
                 statusItem.button != nil && statusItem.button?.toolTip == nil
             _ = press("settings.section.connection")
             checks["englishConnectionLabelsRendered"] = await waitFor { label(preview, "settings.endpoint") == "API URL" }
@@ -643,14 +639,10 @@ import CryptoKit
             checks["languageSwitchBackPreservesCustomPreset"] = press("settings.language.zh-Hans") &&
                 isolatedStore.configuration.language == .simplifiedChinese && isolatedStore.configuration.presets.last == custom &&
                 isolatedStore.configuration.presets.first?.name == "🌐 翻译"
-            checks["chineseVisualizationPresetAvailable"] =
-                isolatedStore.configuration.presets[3].name == "📊 可视化" &&
-                statusItem.menu?.items.contains(where: { $0.title == "📊 可视化    ⌃⌥4" }) == true &&
-                note.model.availablePresets.contains(where: { $0.id == Preset.defaults[3].id && $0.name == "📊 可视化" })
             checks["chineseAssistantPresetAvailable"] =
-                isolatedStore.configuration.presets[4].name == "🤖 助手" &&
-                statusItem.menu?.items.contains(where: { $0.title == "🤖 助手    ⌃⌥5" }) == true &&
-                note.model.availablePresets.contains(where: { $0.id == Preset.defaults[4].id && $0.name == "🤖 助手" })
+                isolatedStore.configuration.presets[3].name == "🤖 助手" &&
+                statusItem.menu?.items.contains(where: { $0.title == "🤖 助手    ⌃⌥`" }) == true &&
+                note.model.availablePresets.contains(where: { $0.id == Preset.defaults[3].id && $0.name == "🤖 助手" })
             checks["chineseApplicationTitleAndNoStatusTooltip"] = preview.title == "大爆炸设置" && note.window?.title == "大爆炸 · 📝 总结" &&
                 statusItem.button != nil && statusItem.button?.toolTip == nil &&
                 statusItem.button?.accessibilityLabel() == "大爆炸"
@@ -660,7 +652,7 @@ import CryptoKit
             checks["chineseDirectInputSwitchesPreserveSavedValues"] = await waitFor {
                 label(preview, translationDirectInput) == "🌐 翻译的直接输入" &&
                     label(preview, assistantDirectInput) == "🤖 助手的直接输入" &&
-                    isolatedStore.configuration.presets[0].directInput && isolatedStore.configuration.presets[4].directInput
+                    isolatedStore.configuration.presets[0].directInput && isolatedStore.configuration.presets[3].directInput
             }
             checks["chineseCustomReasoningLabel"] = label(preview, overrideID) == "🌐 翻译的独立推理设置"
             _ = press(overrideID)
@@ -1506,10 +1498,10 @@ import CryptoKit
     private func checkPresetKeyboardShortcuts() async -> [String: Bool] {
         var checks = checkHotKeyRegistration()
         let defaults = Preset.defaults(for: .english)
-        checks["defaultPresetShortcutMappings"] = defaults.map(\.shortcut.keyCode) == [18, 19, 20, 21, 23] &&
-            defaults.map(\.shortcut.modifiers) == Array(repeating: UInt32(controlKey | optionKey), count: 5) &&
-            defaults.map(\.shortcut.label) == ["⌃⌥1", "⌃⌥2", "⌃⌥3", "⌃⌥4", "⌃⌥5"] &&
-            defaults.map(\.builtIn) == [.translate, .explain, .summarize, .visualize, .assistant]
+        checks["defaultPresetShortcutMappings"] = defaults.map(\.shortcut.keyCode) == [18, 19, 20, UInt32(kVK_ANSI_Grave)] &&
+            defaults.map(\.shortcut.modifiers) == Array(repeating: UInt32(controlKey | optionKey), count: 4) &&
+            defaults.map(\.shortcut.label) == ["⌃⌥1", "⌃⌥2", "⌃⌥3", "⌃⌥`"] &&
+            defaults.map(\.builtIn) == [.translate, .explain, .summarize, .assistant]
         // Keep everyday registrations untouched; only the fixture's modifiers change.
         let probes = defaults.map { preset in
             var probe = preset

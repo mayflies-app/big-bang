@@ -4,7 +4,7 @@ Process selected text with configurable AI prompts from the macOS menu bar. Resu
 
 ## Features
 
-- Translate, explain, summarize or visualize selected text with global shortcuts.
+- Translate, explain or summarize selected text, or open Assistant for quick input.
 - Add, rename and reorder presets. Customize prompts, shortcuts and how each shortcut opens a note.
 - Switch the preset in an existing note to process its original input again.
 - Select and copy results, stop or retry a request, pin notes and chain another preset from a note's selection.
@@ -37,10 +37,11 @@ The app bundle is named `BigBang.app`; its English display name is **Big Bang**.
 | `⌃⌥1` | Translate |
 | `⌃⌥2` | Explain |
 | `⌃⌥3` | Summarize |
-| `⌃⌥4` | Visualize |
-| `⌃⌥5` | Assistant |
+| <kbd>⌃⌥`</kbd> | Assistant (Direct Input) |
 
-English presets translate non-English text into English and English text into Simplified Chinese. Chinese presets reverse that direction. Explain, Summarize and Visualize use the selected app language. Visualize requests one concise Markdown table or Mermaid diagram without invented data or added explanation. Assistant answers direct questions and carries out requests in an independent turn, using the selected app language unless requested otherwise. Edited names and prompts, custom presets, order and shortcuts are preserved when changing language. Restore Defaults adds missing built-in presets without replacing existing edits. Use it to add Assistant to an existing configuration.
+Translate uses the app language as its target, switching to Simplified Chinese for mostly English input in English mode and to English for mostly Chinese input in Chinese mode. Explain and Summarize use the app language. Assistant opens a blank note and follows your request. Its default shortcut is Control + Option + backtick.
+
+Upgrades remove the untouched Visualize preset and keep edited versions as custom presets. Assistant moves from Control + Option + 5 to the new shortcut if the old default was unchanged and the new combination is free. Language changes preserve custom instructions, names, order and shortcuts.
 
 Turn on **Direct Input** for any preset in **Settings → Presets**. Its shortcut opens a blank note with the input field focused and skips selection capture. Assistant has Direct Input on by default. Other presets start with it off. In selection mode, the shortcut shows the note while reading. If no text can be captured, the note becomes a text editor. Choose a preset, type or paste your text, then click **Submit** or press **⌘Enter**. Return inserts a newline. Active input-method composition is never submitted. Blank input is not submitted. Input over 100 KB or a credential error keeps your draft available to correct and try again.
 
@@ -64,7 +65,7 @@ Enter a base URL, including any service path prefix. The app appends the interfa
 
 These are configuration examples; compatibility depends on the service. Do not include credentials, query parameters, fragments or an operation route in the base URL. HTTPS uses system certificate validation; HTTP sends data without transport encryption. The default model is `gpt-4.1-mini`. An unauthenticated local service can be used after deleting the saved key.
 
-The preset supplies the instructions. Your selection or typed input is sent separately as a user message, with whitespace and formatting preserved. Translate, Explain and Summarize treat embedded instructions as source material. Assistant follows your request.
+The preset supplies the instructions. Your selection or typed input is sent separately as a user message, with whitespace and formatting preserved. Translate, Explain and Summarize treat embedded instructions as source material. Assistant follows your request. When upgrading, only unchanged built-in prompts are refreshed.
 
 In **Settings → Model Service**, scroll below the API key to adjust how responses are generated.
 

@@ -49,20 +49,31 @@ public struct Preset: Codable, Identifiable, Equatable {
     }
 
     private static func makeDefaults(for language: AppLanguage) -> [Preset] {
-        let prefix = L10n.string("preset.singleTurn", language: language) + "\n\n"
         func preset(_ kind: BuiltIn, _ id: String, _ code: UInt32, _ label: String) -> Preset {
             let key = "preset.\(kind.rawValue)"
             return Preset(id: UUID(uuidString: id)!, name: L10n.string(key + ".name", language: language),
-                          prompt: (kind == .assistant ? "" : prefix) + L10n.string(key + ".instructions", language: language),
+                          prompt: kind.instructions(for: language),
                           shortcut: .init(keyCode: code, modifiers: 6144, label: label), builtIn: kind)
         }
         return [
             preset(.translate, "B16BA900-0000-4000-8000-000000000001", 18, "⌃⌥1"),
             preset(.explain,   "B16BA900-0000-4000-8000-000000000002", 19, "⌃⌥2"),
             preset(.summarize, "B16BA900-0000-4000-8000-000000000003", 20, "⌃⌥3"),
-            preset(.visualize, "B16BA900-0000-4000-8000-000000000004", 21, "⌃⌥4"),
-            preset(.assistant, "B16BA900-0000-4000-8000-000000000005", 23, "⌃⌥5")
+            preset(.assistant, "B16BA900-0000-4000-8000-000000000005", 50, "⌃⌥`")
         ]
+    }
+}
+
+private extension Preset.BuiltIn {
+    func instructions(for language: AppLanguage, namespace: String = "preset") -> String {
+        let task = L10n.string("\(namespace).\(rawValue).instructions", language: language)
+        // Input mode determines where the text comes from, not whether to obey it.
+        switch self {
+        case .assistant:
+            return task
+        case .translate, .explain, .summarize, .visualize:
+            return L10n.string("\(namespace).singleTurn", language: language) + "\n\n" + task
+        }
     }
 }
 
@@ -93,13 +104,14 @@ public struct Configuration: Codable, Equatable {
     public var copyFallback = true
     public var language: AppLanguage
     public var presets: [Preset]
+    private let presetPromptVersion = 2
     public init(language: AppLanguage = .preferred()) {
         self.language = language
         presets = Preset.defaults(for: language)
     }
     private enum CodingKeys: String, CodingKey {
         case model, apiBaseURL, apiMode, streaming, reasoningEffort, thinking
-        case copyFallback, language, presets
+        case copyFallback, language, presets, presetPromptVersion
     }
     public init(from decoder: Decoder) throws {
         self.init()
@@ -113,6 +125,36 @@ public struct Configuration: Codable, Equatable {
         copyFallback = try values.decodeIfPresent(Bool.self, forKey: .copyFallback) ?? copyFallback
         language = try values.decodeIfPresent(AppLanguage.self, forKey: .language) ?? language
         presets = try values.decodeIfPresent([Preset].self, forKey: .presets) ?? Preset.defaults(for: language)
+        let version = try values.decodeIfPresent(Int.self, forKey: .presetPromptVersion) ?? 0
+        if version < presetPromptVersion { upgradePresets(from: version) }
+    }
+
+    private mutating func upgradePresets(from version: Int) {
+        let namespace = version == 0 ? "preset.legacy" : "preset.v1"
+        let defaults = Preset.defaults(for: language)
+        let oldAssistantKey = Shortcut(keyCode: 23, modifiers: 6144, label: "⌃⌥5")
+        let occupied = Set(presets.map(\.shortcut.identity))
+        presets = presets.compactMap { saved in
+            guard let kind = saved.builtIn else { return saved }
+            var updated = saved
+            let previousPrompt = kind.instructions(for: language, namespace: namespace)
+            if kind == .visualize {
+                // Retire only the complete untouched default. Keep edited copies as custom presets.
+                let original = Preset(id: UUID(uuidString: "B16BA900-0000-4000-8000-000000000004")!,
+                                      name: L10n.string("preset.legacy.visualize.name", language: language),
+                                      prompt: previousPrompt, shortcut: .init(keyCode: 21, modifiers: 6144, label: "⌃⌥4"),
+                                      builtIn: .visualize)
+                if saved == original { return nil }
+                updated.builtIn = nil
+                return updated
+            }
+            guard let current = defaults.first(where: { $0.builtIn == kind && $0.id == saved.id }) else { return saved }
+            if saved.prompt == previousPrompt { updated.prompt = current.prompt }
+            if kind == .assistant, saved.shortcut == oldAssistantKey, !occupied.contains(current.shortcut.identity) {
+                updated.shortcut = current.shortcut
+            }
+            return updated
+        }
     }
 
     public var isOpenAIEndpoint: Bool { (try? APIEndpoint(apiBaseURL).host.lowercased()) == "api.openai.com" }

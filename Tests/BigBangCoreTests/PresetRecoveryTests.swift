@@ -77,10 +77,10 @@ final class PresetRecoveryTests: XCTestCase {
     func testCurrentBuiltInNamesRemainExactlyAsEditedAcrossPersistence() throws {
         var configuration = Configuration(language: .simplifiedChinese)
         for index in configuration.presets.indices {
-            configuration.presets[index].name = ["翻译", "解释", "总结", "可视化", "助手"][index]
+            configuration.presets[index].name = ["翻译", "解释", "总结", "助手"][index]
         }
         let reopened = try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(configuration))
-        XCTAssertEqual(reopened.presets.map(\.name), ["翻译", "解释", "总结", "可视化", "助手"])
+        XCTAssertEqual(reopened.presets.map(\.name), ["翻译", "解释", "总结", "助手"])
         XCTAssertEqual(reopened, configuration)
     }
     func testLegacyDirectInputDefaultFollowsBuiltInIdentity() throws {
@@ -144,14 +144,14 @@ final class PresetRecoveryTests: XCTestCase {
     }
     @MainActor func testRecoveryAvoidsCustomShortcutCollisionsIncludingShiftFallback() {
         var configuration = Configuration(language: .simplifiedChinese); configuration.presets = []
-        let codes: [UInt32] = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
+        let codes: [UInt32] = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29, 50]
         for (index, code) in codes.enumerated() {
             configuration.presets.append(Preset(name: "自定义 \(index)", prompt: "自定义", shortcut: .init(keyCode: code, modifiers: 6144, label: "占用")))
         }
         let sink = PresetRecoverySink(configuration); let form = sink.editor()
         XCTAssertEqual(form.restoreDefaultPresets().count, Preset.defaults.count)
         XCTAssertEqual(Array(form.draft.presets.suffix(Preset.defaults.count)).map(\.shortcut.modifiers), Array(repeating: UInt32(6656), count: Preset.defaults.count))
-        XCTAssertEqual(Array(form.draft.presets.suffix(Preset.defaults.count)).map(\.shortcut.label), ["⌃⌥⇧1", "⌃⌥⇧2", "⌃⌥⇧3", "⌃⌥⇧4", "⌃⌥⇧5"])
+        XCTAssertEqual(Array(form.draft.presets.suffix(Preset.defaults.count)).map(\.shortcut.label), ["⌃⌥⇧1", "⌃⌥⇧2", "⌃⌥⇧3", "⌃⌥⇧4"])
         XCTAssertNoThrow(try form.draft.validate())
     }
     @MainActor func testExhaustedShortcutPoolDoesNotPartiallyRestore() {
@@ -188,16 +188,16 @@ final class PresetRecoveryTests: XCTestCase {
         XCTAssertEqual(sink.keyWrites, 0)
     }
 
-    @MainActor func testExistingFourPresetConfigurationOnlyAddsAssistantOnRestore() throws {
+    @MainActor func testRestoreMissingAssistantPreservesCustomBacktickShortcut() throws {
         for language in AppLanguage.allCases {
             var configuration = Configuration(language: language)
-            configuration.presets = Array(configuration.presets.prefix(4))
+            configuration.presets.removeAll { $0.builtIn == .assistant }
             configuration.presets[0].name = "My name"
             configuration.presets[1].prompt = "My prompt"
             configuration.presets.reverse()
-            let occupiedFifth = Preset(name: "Custom", prompt: "Custom prompt",
-                shortcut: .init(keyCode: 23, modifiers: 6144, label: "⌃⌥5"))
-            configuration.presets.append(occupiedFifth)
+            let occupiedBacktick = Preset(name: "Custom", prompt: "Custom prompt",
+                shortcut: .init(keyCode: 50, modifiers: 6144, label: "⌃⌥`"))
+            configuration.presets.append(occupiedBacktick)
             let decoded = try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(configuration))
             XCTAssertEqual(decoded, configuration)
             let sink = PresetRecoverySink(decoded); let editor = sink.editor()
@@ -207,7 +207,7 @@ final class PresetRecoveryTests: XCTestCase {
             XCTAssertEqual(assistant.builtIn?.rawValue, "assistant")
             XCTAssertEqual(assistant.name, language == .english ? "🤖 Assistant" : "🤖 助手")
             XCTAssertTrue(assistant.directInput)
-            XCTAssertNotEqual(assistant.shortcut.identity, occupiedFifth.shortcut.identity)
+            XCTAssertEqual(assistant.shortcut, .init(keyCode: 21, modifiers: 6144, label: "⌃⌥4"))
             XCTAssertNoThrow(try editor.draft.validate())
             XCTAssertTrue(editor.restoreDefaultPresets().isEmpty)
             XCTAssertEqual(sink.writes, 1)

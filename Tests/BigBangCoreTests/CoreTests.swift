@@ -5,13 +5,16 @@ final class CoreTests: XCTestCase {
     func testDefaultsAndSettingsRoundTrip() throws {
         let settings = Configuration(language: .simplifiedChinese)
         try settings.validate()
-        XCTAssertEqual(settings.presets.map(\.name), ["🌐 翻译", "💡 解释", "📝 总结", "📊 可视化", "🤖 助手"])
-        XCTAssertEqual(settings.presets[3].builtIn, .visualize)
-        XCTAssertEqual(settings.presets[3].id, UUID(uuidString: "B16BA900-0000-4000-8000-000000000004"))
-        XCTAssertEqual(settings.presets[3].shortcut, .init(keyCode: 21, modifiers: 6144, label: "⌃⌥4"))
-        XCTAssertEqual(settings.presets[4].builtIn?.rawValue, "assistant")
-        XCTAssertEqual(settings.presets[4].id, UUID(uuidString: "B16BA900-0000-4000-8000-000000000005"))
-        XCTAssertEqual(settings.presets[4].shortcut, .init(keyCode: 23, modifiers: 6144, label: "⌃⌥5"))
+        XCTAssertEqual(settings.presets.map(\.name), ["🌐 翻译", "💡 解释", "📝 总结", "🤖 助手"])
+        XCTAssertEqual(settings.presets.map(\.builtIn), [.translate, .explain, .summarize, .assistant])
+        XCTAssertEqual(settings.presets.map(\.directInput), [false, false, false, true])
+        XCTAssertEqual(settings.presets.map(\.shortcut), [
+            .init(keyCode: 18, modifiers: 6144, label: "⌃⌥1"),
+            .init(keyCode: 19, modifiers: 6144, label: "⌃⌥2"),
+            .init(keyCode: 20, modifiers: 6144, label: "⌃⌥3"),
+            .init(keyCode: 50, modifiers: 6144, label: "⌃⌥`")
+        ])
+        XCTAssertEqual(settings.presets.last?.id, UUID(uuidString: "B16BA900-0000-4000-8000-000000000005"))
         XCTAssertEqual(try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(settings)), settings)
     }
     func testShortcutCollisionIgnoresDisplayLabel() {

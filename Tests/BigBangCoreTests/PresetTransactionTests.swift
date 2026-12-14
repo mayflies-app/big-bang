@@ -55,7 +55,7 @@ final class PresetTransactionTests: XCTestCase {
         XCTAssertTrue(form.deletePreset(id: deleted.id))
         XCTAssertEqual(form.restoreDefaultPresets(), [deleted.id])
         let restored = try XCTUnwrap(form.draft.presets.first { $0.id == deleted.id })
-        XCTAssertEqual(restored.shortcut.label, "⌃⌥6")
+        XCTAssertEqual(restored.shortcut.label, "⌃⌥4")
         XCTAssertNotEqual(restored.shortcut.identity, deleted.shortcut.identity)
         XCTAssertEqual(form.undoDeletePreset(), deleted.id)
         XCTAssertEqual(form.draft, configuration)
@@ -375,15 +375,15 @@ final class PresetTransactionTests: XCTestCase {
     @MainActor func testConsecutiveAddsChooseUniqueShortcutsUntilPoolExhaustion() throws {
         let sink = PresetTransactionSink(); let form = sink.editor()
         let original = form.draft
-        for _ in 0..<15 {
+        for _ in 0..<17 {
             XCTAssertNotNil(form.addPreset())
             XCTAssertNoThrow(try form.draft.validate())
         }
-        XCTAssertEqual(form.draft.presets.count, 20)
-        XCTAssertEqual(Set(form.draft.presets.map { $0.shortcut.identity }).count, 20)
+        XCTAssertEqual(form.draft.presets.count, 21)
+        XCTAssertEqual(Set(form.draft.presets.map { $0.shortcut.identity }).count, 21)
         XCTAssertEqual(Array(form.draft.presets.prefix(original.presets.count)), original.presets)
-        XCTAssertEqual(form.draft.presets[5].shortcut.label, "⌃⌥6")
-        XCTAssertEqual(form.draft.presets[10].shortcut.label, "⌃⌥⇧1")
+        XCTAssertEqual(form.draft.presets[4].shortcut.label, "⌃⌥4")
+        XCTAssertEqual(form.draft.presets[11].shortcut.label, "⌃⌥⇧1")
         XCTAssertEqual(form.draft.presets.last?.shortcut.label, "⌃⌥⇧0")
         let full = form.draft; let writes = sink.writes
         XCTAssertNil(form.addPreset())
@@ -396,7 +396,7 @@ final class PresetTransactionTests: XCTestCase {
         let sink = PresetTransactionSink(); let form = sink.editor()
         let deleted = form.draft.presets[0]
         XCTAssertTrue(form.deletePreset(id: deleted.id))
-        for _ in 0..<15 {
+        for _ in 0..<17 {
             let id = try XCTUnwrap(form.addPreset())
             XCTAssertNotEqual(form.draft.presets.first { $0.id == id }?.shortcut.identity, deleted.shortcut.identity)
         }

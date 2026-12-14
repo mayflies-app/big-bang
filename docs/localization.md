@@ -8,7 +8,7 @@ The app supports Simplified Chinese (`zh-Hans`) and English (`en`). On first lau
 
 An explicit selection is saved immediately. Existing windows, menus, app-generated notices, errors and accessibility labels update without restarting. macOS-owned permission dialogs use the system language.
 
-Language changes update untouched built-in preset names and prompts. Customized names, prompts, presets, UUIDs, order and shortcuts are preserved. Generated note text remains unchanged.
+Language changes update untouched built-in preset names and prompts. Customized names, prompts, presets, UUIDs, order and shortcuts are preserved. Generated note text remains unchanged. The `preset.legacy.*` and `preset.v1.*` strings identify exact previous defaults during upgrades. Keep their original values intact.
 
 ## Adding UI Copy
 
