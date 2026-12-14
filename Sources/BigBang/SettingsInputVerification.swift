@@ -1356,8 +1356,11 @@ import BigBangCore
                     let after = offsets(inner, outer)
                     let prefix = "nestedScroll.\(device).\(name)"
                     checks[prefix + ".eventsConstructed"] = !events.isEmpty
-                    checks[prefix + ".outerStaysStill"] = abs(after.outer - before.outer) < 1
-                    if expectsMovement {
+                    if !expectsMovement {
+                        checks[prefix + ".outerMoves"] = direction < 0 ? after.outer > before.outer + 1 : after.outer < before.outer - 1
+                        checks[prefix + ".innerStaysStill"] = abs(after.inner - before.inner) < 1
+                    } else {
+                        checks[prefix + ".outerStaysStill"] = abs(after.outer - before.outer) < 1
                         checks[prefix + ".innerMovesInRequestedDirection"] =
                             direction < 0 ? after.inner > before.inner + 1 : after.inner < before.inner - 1
                     }
@@ -1372,10 +1375,61 @@ import BigBangCore
             }
         }
 
+        // The mouse stays still while the page moves the focused editor under it.
+        // Send separate wheel ticks so AppKit performs a fresh hit test each time.
+        if targetsEditor {
+            for direction in [-1, 1] {
+                setOffset(outer, y: outerBaseline.y)
+                setOffset(inner, y: (innerRange.lowerBound + innerRange.upperBound) / 2)
+                await pause(350)
+                let frame = inner.convert(inner.bounds, to: nil)
+                let point = NSPoint(x: frame.midX, y: direction < 0 ? frame.maxY + 12 : frame.minY - 12)
+                func hitsEditor() -> Bool {
+                    guard let hit = root.hitTest(root.convert(point, from: nil)) else { return false }
+                    return hit === inner || hit.isDescendant(of: inner)
+                }
+                let prefix = "nestedScroll.mouse.fixedPointer" + (direction < 0 ? "Down" : "Up")
+                let before = offsets(inner, outer)
+                checks[prefix + ".startsOutside"] = !hitsEditor()
+                for step in 1...2 {
+                    guard let event = wheelEvent(window: window, point: point, delta: Int32(direction * 3),
+                                                 trackpad: false, phase: [], momentum: []) else {
+                        checks[prefix + ".event"] = false
+                        break
+                    }
+                    let prior = offsets(inner, outer)
+                    NSApp.sendEvent(event)
+                    await pause(100)
+                    let after = offsets(inner, outer)
+                    if step == 1 { checks[prefix + ".crossesEditor"] = hitsEditor() }
+                    checks[prefix + ".pageMoves\(step)"] = direction < 0 ? after.outer > prior.outer + 1 : after.outer < prior.outer - 1
+                    checks[prefix + ".editorStill\(step)"] = abs(after.inner - before.inner) < 1
+                    observations.append(["phase": prefix, "step": step, "point": NSStringFromPoint(point),
+                        "innerBefore": prior.inner, "innerAfter": after.inner, "outerBefore": prior.outer, "outerAfter": after.outer])
+                }
+            }
+
+            window.makeFirstResponder(window)
+            await pause(350)
+            for trackpad in [false, true] {
+                setOffset(outer, y: outerBaseline.y)
+                setOffset(inner, y: (innerRange.lowerBound + innerRange.upperBound) / 2)
+                await pause(80)
+                let before = offsets(inner, outer)
+                let events = await dispatch(window: window, point: editorPoint, direction: -1, trackpad: trackpad)
+                let after = offsets(inner, outer)
+                let prefix = "nestedScroll.\(trackpad ? "trackpad" : "mouse").unfocused"
+                checks[prefix + ".pageMoves"] = !events.isEmpty && after.outer > before.outer + 1
+                checks[prefix + ".editorStill"] = abs(after.inner - before.inner) < 1 && window.firstResponder !== text
+            }
+            window.makeFirstResponder(originalResponder)
+            text.setSelectedRange(originalSelection)
+            await pause(100)
+        }
+
         let scrollingPreservedContent = text.string == originalText && text.selectedRange() == originalSelection &&
             window.firstResponder === originalResponder
-        // No-overflow editors must also own the wheel gesture, instead of
-        // unexpectedly moving the settings page under the pointer.
+        // A short prompt never has anything to scroll, even when focused.
         if targetsEditor {
             text.insertText("简短提示词", replacementRange: NSRange(location: 0, length: text.string.utf16.count))
             observations.append(["phase": "nestedScroll.shortTextImmediate",
@@ -1398,7 +1452,7 @@ import BigBangCore
                     let after = offsets(inner, outer)
                     let prefix = "nestedScroll.\(trackpad ? "trackpad" : "mouse").short\(direction < 0 ? "Down" : "Up")"
                     checks[prefix + ".eventsConstructed"] = !events.isEmpty
-                    checks[prefix + ".outerStaysStill"] = abs(after.outer - before.outer) < 1
+                    checks[prefix + ".outerMoves"] = direction < 0 ? after.outer > before.outer + 1 : after.outer < before.outer - 1
                     checks[prefix + ".innerStaysStill"] = abs(after.inner - before.inner) < 1
                     observations.append(["phase": prefix, "innerBefore": before.inner, "innerAfter": after.inner,
                         "outerBefore": before.outer, "outerAfter": after.outer,

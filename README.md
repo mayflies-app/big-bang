@@ -81,6 +81,8 @@ The app does not automatically resend a rejected request. If a provider rejects 
 
 Settings groups General, Model Service, Presets and Text Reading. Choose **简体中文** or **English** to update the interface immediately. Launch at Login reflects the system's actual state and offers a link to Login Items when approval is needed. Login launches stay in the menu bar.
 
+Scroll through **Presets** with the pointer over any unfocused prompt. To scroll inside a long prompt, click it and start scrolling there. At the top or bottom, keep scrolling to move the page. Short prompts always scroll the page.
+
 You can delete the last preset or choose **Clear All** and confirm. An empty list stays empty after relaunch and releases all preset shortcuts. Undo the clear before adding or restoring presets or quitting the app. **Restore Defaults** adds missing built-ins without replacing existing edits.
 
 Deleting a preset shows **Undo Delete**, which restores the most recently deleted preset's content, shortcut and position. The notice stays until dismissed, undone or replaced by another deletion; it is not retained after quitting the app. New presets receive an available Control–Option number shortcut, adding Shift when needed. If all automatic combinations are in use, the app keeps the current list and asks you to free a shortcut.

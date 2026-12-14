@@ -51,13 +51,11 @@ struct SettingsTextEditor: NSViewRepresentable {
     let label: String
     let identifier: String
     var onSubmit: (() -> Void)? = nil
-    var isolatesScrolling = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = SettingsEditorScrollView()
-        scroll.isolatesScrolling = isolatesScrolling
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true
@@ -95,7 +93,6 @@ struct SettingsTextEditor: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
-        (scroll as? SettingsEditorScrollView)?.isolatesScrolling = isolatesScrolling
         guard let view = scroll.documentView as? SettingsEditingTextView else { return }
         view.isEditable = context.environment.isEnabled
         view.isSelectable = context.environment.isEnabled
@@ -180,18 +177,26 @@ struct SettingsTextEditor: NSViewRepresentable {
     }
 }
 
-/// Wheel input over an editor belongs to that editor, including at its limits.
-/// NSScrollView otherwise forwards boundary events to the settings page's scroll view.
+/// Only the focused prompt can take a new gesture. Once the page takes
+/// over, forward the original events, including trackpad momentum.
 final class SettingsEditorScrollView: NSScrollView {
-    var isolatesScrolling = false
     override func scrollWheel(with event: NSEvent) {
-        guard isolatesScrolling else { super.scrollWheel(with: event); return }
-        guard let document = documentView else { return }
+        guard let settings = window as? SettingsWindow, let document = documentView,
+              let page = superview?.enclosingScrollView else {
+            super.scrollWheel(with: event)
+            return
+        }
         let viewport = documentVisibleRect
         let delta = event.scrollingDeltaY
-        if delta > 0, viewport.minY <= document.bounds.minY { return }
-        if delta < 0, viewport.maxY >= document.bounds.maxY { return }
-        super.scrollWheel(with: event)
+        let atLimit = (delta > 0 && viewport.minY <= document.bounds.minY) ||
+            (delta < 0 && viewport.maxY >= document.bounds.maxY)
+        if settings.scrollingPrompt === self, settings.firstResponder === document,
+           document.bounds.height > contentView.bounds.height, !atLimit {
+            super.scrollWheel(with: event)
+        } else {
+            settings.scrollingPrompt = nil
+            page.scrollWheel(with: event)
+        }
     }
 }
 

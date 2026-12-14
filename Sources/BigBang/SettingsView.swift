@@ -643,7 +643,7 @@ private final class RecorderTitleLabel: NSTextField {
                     }
                     SettingsTextEditor(text: presetBinding.prompt, focused: focusBinding(for: .prompt(preset.id)),
                         palette: palette, label: trFormat("%@的处理指令", preset.name),
-                        identifier: "settings.preset.\(preset.id).prompt", isolatesScrolling: true)
+                        identifier: "settings.preset.\(preset.id).prompt")
                         .frame(height: 92).padding(8)
                         .modifier(SettingsFieldOutline(palette: palette, focused: focusedField == .prompt(preset.id)))
                     HStack(spacing: 22) {

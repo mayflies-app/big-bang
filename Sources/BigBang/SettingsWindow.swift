@@ -17,11 +17,40 @@ import BigBangCore
         center()
     }
 
+    // Mouse wheels have no gesture phases. Treat closely spaced ticks as one
+    // scroll, even when the moving page puts a focused prompt under the pointer.
+    private var lastWheelTime: TimeInterval?
+    weak var scrollingPrompt: NSScrollView?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .scrollWheel {
+            let unphased = event.phase.isEmpty && event.momentumPhase.isEmpty
+            // Synthesized wheel events can arrive without a hardware timestamp.
+            let timestamp = event.timestamp > 0 ? event.timestamp : ProcessInfo.processInfo.systemUptime
+            let newBurst = lastWheelTime.map { timestamp - $0 > 0.3 } ?? true
+            if event.phase.contains(.began) || (unphased && newBurst) || lastWheelTime == nil {
+                scrollingPrompt = nil
+                // The SwiftUI host can report a visibleRect larger than the editor.
+                if let text = firstResponder as? SettingsEditingTextView,
+                   let scroll = text.enclosingScrollView,
+                   scroll.bounds.intersection(scroll.visibleRect).contains(scroll.convert(event.locationInWindow, from: nil)) {
+                    scrollingPrompt = scroll
+                }
+            }
+            lastWheelTime = timestamp
+        } else if event.type == .leftMouseDown || event.type == .keyDown {
+            lastWheelTime = nil
+        }
+        super.sendEvent(event)
+    }
+
     override func cancelOperation(_ sender: Any?) {
         performClose(sender)
     }
 
     override func close() {
+        lastWheelTime = nil
+        scrollingPrompt = nil
         textEditorFocus.beginClose()
         defer { textEditorFocus.endClose() }
         super.close()
