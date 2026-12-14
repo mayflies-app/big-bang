@@ -1,13 +1,13 @@
 {
-  "originHash" : "afecbbe786b6a108cbde2a7b67459eb5414198dd9a70f6e5ba353a5567e463df",
+  "originHash" : "43f63ca083cc5b72c7b7ca0fbce063c6576feee2b55b67344db5b9d4b3e71fb0",
   "pins" : [
     {
       "identity" : "openai",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/MacPaw/OpenAI.git",
       "state" : {
-        "revision" : "975fff8a1e1ef92fc7fc04097b0cfe253b840cb7",
-        "version" : "0.5.2"
+        "revision" : "fe89b3ba8793a21fc6c034058c394d4100d419e3",
+        "version" : "0.6.1"
       }
     },
     {

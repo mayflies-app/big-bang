@@ -12,7 +12,7 @@ let package = Package(
         .executable(name: "BigBang", targets: ["BigBang"]),
         .executable(name: "BigBangFixture", targets: ["BigBangFixture"])
     ],
-    dependencies: [.package(url: "https://github.com/MacPaw/OpenAI.git", exact: "0.5.2")],
+    dependencies: [.package(url: "https://github.com/MacPaw/OpenAI.git", exact: "0.6.1")],
     targets: [
         .target(name: "BigBangCore", resources: [.process("Resources")]),
         .target(name: "BigBangSelection", dependencies: ["BigBangCore"]),
