@@ -54,6 +54,36 @@ final class SettingsEditorTests: XCTestCase {
         form.draft.presets[0].shortcut = .init(keyCode: 22, modifiers: 6144, label: "⌃⌥6")
         XCTAssertEqual(sink.configuration.presets[0].shortcut.keyCode, 22)
     }
+    @MainActor func testPresetReasoningPersistsByIdentityAndCanBeTemporarilyDisabled() throws {
+        let sink = SettingsSink()
+        let form = sink.editor()
+        let previousLanguage = L10n.currentLanguage
+        defer { L10n.currentLanguage = previousLanguage }
+        let id = form.draft.presets[0].id
+        XCTAssertTrue(form.draft.presets.allSatisfy { !$0.customReasoning })
+        form.draft.presets[0].customReasoning = true
+        XCTAssertTrue(sink.configuration.presets[0].customReasoning)
+        form.draft.presets[0].reasoning.effort = .high
+        XCTAssertEqual(sink.configuration.presets[0].reasoning.effort, .high)
+        form.draft.presets[0].reasoning.thinking = .enabled
+        XCTAssertEqual(sink.configuration.presets[0].reasoning.thinking, .enabled)
+        form.draft.presets[0].customReasoning = false
+        XCTAssertFalse(sink.configuration.presets[0].customReasoning)
+        XCTAssertTrue(form.changeLanguage(to: .english))
+        XCTAssertTrue(form.movePreset(id: id, by: 1))
+        XCTAssertTrue(form.deletePreset(id: id))
+        XCTAssertEqual(form.undoDeletePreset(), id)
+        form.draft.presets[1].customReasoning = true
+        let saved = try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(sink.configuration))
+        XCTAssertEqual(saved.presets[1].reasoning.effort, .high)
+        XCTAssertEqual(saved.presets[1].reasoning.thinking, .enabled)
+        XCTAssertEqual(saved.presets.filter(\.customReasoning).map(\.id), [id])
+        XCTAssertEqual(saved.reasoningEffort, .automatic)
+        XCTAssertFalse(saved.presets[1].directInput)
+        XCTAssertNotNil(form.addPreset())
+        XCTAssertEqual(sink.configuration.presets.last?.customReasoning, false)
+    }
+
     @MainActor func testDirectInputSwitchSavesImmediatelyAndPreservesOverrides() throws {
         let sink = SettingsSink()
         let form = sink.editor()

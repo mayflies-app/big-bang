@@ -576,7 +576,28 @@ import CryptoKit
             checks["nativeDirectInputSwitchSavesOnlySelectedPreset"] = await waitFor {
                 isolatedStore.configuration.presets[0].directInput && isolatedStore.configuration.presets[4].directInput
             }
+            let translationPrefix = "settings.preset.\(Preset.defaults[0].id)"
+            let overrideID = translationPrefix + ".customReasoning"
+            let effortID = translationPrefix + ".reasoningEffort"
+            checks["presetReasoningDefaultsToGlobal"] = isolatedStore.configuration.presets.allSatisfy { !$0.customReasoning } &&
+                accessibilityElement(in: preview, identifier: effortID) == nil &&
+                label(preview, overrideID) == "Custom Reasoning for 🌐 Translate"
+            await Task.yield()
+            checks["presetReasoningPressed"] = press(overrideID)
+            checks["presetReasoningEnabled"] = isolatedStore.configuration.presets[0].customReasoning
+            checks["presetReasoningTogglePersists"] = await waitFor {
+                isolatedStore.configuration.presets.filter(\.customReasoning).map(\.id) == [Preset.defaults[0].id] &&
+                    accessibilityElement(in: preview, identifier: effortID) != nil
+            }
+            editor.draft.presets[0].reasoning.effort = .none
+            checks["presetReasoningIndependentOfGlobal"] = isolatedStore.configuration.presets[0].reasoning.effort == .none &&
+                isolatedStore.configuration.reasoningEffort == .automatic
             snapshot(preview, name: "settings-presets-en.png", includeFrame: true)
+            checks["presetReasoningPressedAgain"] = press(overrideID)
+            checks["presetReasoningFollowsGlobalAgain"] = await waitFor {
+                !isolatedStore.configuration.presets[0].customReasoning &&
+                    accessibilityElement(in: preview, identifier: effortID) == nil
+            }
             let previousCount = editor.draft.presets.count
             _ = press("settings.preset.add")
             checks["englishNewPresetHasEnglishInstructions"] = await waitFor {
@@ -640,6 +661,13 @@ import CryptoKit
                 label(preview, translationDirectInput) == "🌐 翻译的直接输入" &&
                     label(preview, assistantDirectInput) == "🤖 助手的直接输入" &&
                     isolatedStore.configuration.presets[0].directInput && isolatedStore.configuration.presets[4].directInput
+            }
+            checks["chineseCustomReasoningLabel"] = label(preview, overrideID) == "🌐 翻译的独立推理设置"
+            _ = press(overrideID)
+            checks["chineseCustomReasoningRetained"] = await waitFor {
+                isolatedStore.configuration.presets[0].customReasoning &&
+                    isolatedStore.configuration.presets[0].reasoning.effort == .none &&
+                    accessibilityElement(in: preview, identifier: effortID) != nil
             }
             snapshot(preview, name: "settings-presets-zh.png", includeFrame: true)
             let productionController = LoginItemService.controller()

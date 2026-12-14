@@ -114,7 +114,7 @@ import BigBangNetworking
         contentOverflows = false
         output = ""; error = nil; state = "连接中…"; running = true
         do {
-            try service.start(.init(text: source, instructions: preset.prompt, configuration: configuration, apiKey: key)) { [weak self] event in
+            try service.start(.init(text: source, preset: preset, configuration: configuration, apiKey: key)) { [weak self] event in
                 guard let self, self.running else { return }
                 switch event {
                 case .delta(let text):

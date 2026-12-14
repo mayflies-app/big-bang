@@ -63,6 +63,46 @@ final class ModelRequestTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(config)), config)
     }
 
+    func testPresetOverridesBothReasoningOptionsWithoutChangingGlobalOrOtherPresets() throws {
+        var config = Configuration()
+        config.reasoningEffort = .high
+        config.thinking = .enabled
+        config.apiBaseURL = "https://gateway.example/v1"
+        config.streaming = false
+        var translate = config.presets[0]
+        translate.customReasoning = true
+        translate.reasoning.effort = .none
+        translate.reasoning.thinking = .disabled
+        func payload(_ preset: Preset) throws -> [String: Any] {
+            let request = ModelRequest(text: source, preset: preset, configuration: config, apiKey: "")
+            let body = try XCTUnwrap(request.urlRequest().httpBody)
+            XCTAssertEqual(request.instructions, preset.prompt)
+            XCTAssertEqual(request.text, source)
+            XCTAssertFalse(request.configuration.streaming)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        }
+        XCTAssertEqual(try payload(translate)["reasoning"] as? [String: String], ["effort":"none"])
+        XCTAssertEqual(try payload(config.presets[1])["reasoning"] as? [String: String], ["effort":"high"])
+        config.apiMode = .chatCompletions
+        let disabled = try payload(translate)
+        XCTAssertEqual(disabled["thinking"] as? [String: String], ["type":"disabled"])
+        XCTAssertNil(disabled["reasoning_effort"])
+        translate.customReasoning = false
+        XCTAssertEqual(try payload(translate)["reasoning_effort"] as? String, "high")
+        config.thinking = .disabled
+        var explain = config.presets[1]
+        explain.customReasoning = true
+        explain.reasoning.effort = .medium
+        explain.reasoning.thinking = .enabled
+        let enabled = try payload(explain)
+        XCTAssertEqual(enabled["thinking"] as? [String:String], ["type":"enabled"])
+        XCTAssertEqual(enabled["reasoning_effort"] as? String, "medium")
+        XCTAssertNil(try payload(config.presets[2])["reasoning_effort"])
+        config.apiBaseURL = "https://api.openai.com/v1"
+        XCTAssertNil(try payload(explain)["thinking"])
+        XCTAssertEqual(try payload(explain)["reasoning_effort"] as? String, "medium")
+    }
+
     func testOfficialChatUsesDeveloperForModernModelsAndNeverSendsThinkingExtension() throws {
         var config = Configuration()
         config.apiMode = .chatCompletions

@@ -630,12 +630,26 @@ private final class RecorderTitleLabel: NSTextField {
                         identifier: "settings.preset.\(preset.id).prompt", isolatesScrolling: true)
                         .frame(height: 92).padding(8)
                         .modifier(SettingsFieldOutline(palette: palette, focused: focusedField == .prompt(preset.id)))
-                    Toggle(tr("直接输入"), isOn: presetBinding.directInput)
-                        .toggleStyle(.switch).controlSize(.small)
-                        .help(tr("按此预设的快捷键时，跳过选区读取并聚焦输入框。"))
-                        .accessibilityLabel(trFormat("%@的直接输入", preset.name))
-                        .accessibilityHint(tr("按此预设的快捷键时，跳过选区读取并聚焦输入框。"))
-                        .accessibilityIdentifier("settings.preset.\(preset.id).directInput")
+                    HStack(spacing: 22) {
+                        Toggle(tr("直接输入"), isOn: presetBinding.directInput)
+                            .toggleStyle(.switch).controlSize(.small)
+                            .help(tr("按此预设的快捷键时，跳过选区读取并聚焦输入框。"))
+                            .accessibilityLabel(trFormat("%@的直接输入", preset.name))
+                            .accessibilityHint(tr("按此预设的快捷键时，跳过选区读取并聚焦输入框。"))
+                            .accessibilityIdentifier("settings.preset.\(preset.id).directInput")
+                        HStack(spacing: 8) {
+                            Text(tr("单独设置推理")).accessibilityHidden(true)
+                            Toggle(tr("单独设置推理"), isOn: presetBinding.customReasoning)
+                                .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                                .help(tr("关闭时跟随全局推理设置，保留此预设的独立选择。"))
+                                .accessibilityLabel(trFormat("%@的独立推理设置", preset.name))
+                                .accessibilityHint(tr("关闭时跟随全局推理设置，保留此预设的独立选择。"))
+                                .accessibilityIdentifier("settings.preset.\(preset.id).customReasoning")
+                        }
+                    }
+                    if preset.customReasoning {
+                        reasoningControls(presetBinding.reasoning, prefix: "settings.preset.\(preset.id)")
+                    }
                 }.id(preset.id)
                 if preset.id != editor.draft.presets.last?.id {
                     Rectangle().fill(palette.border).frame(height: 1).padding(.vertical, 1).allowsHitTesting(false)

@@ -19,12 +19,14 @@ public struct Preset: Codable, Identifiable, Equatable {
     /// Retains a default preset's identity even after its name, prompt, or shortcut is edited.
     public var builtIn: BuiltIn?
     public var directInput: Bool
+    public var customReasoning = false
+    public var reasoning = ReasoningSettings()
     public init(id: UUID = UUID(), name: String, prompt: String, shortcut: Shortcut, builtIn: BuiltIn? = nil,
                 directInput: Bool? = nil) {
         self.id = id; self.name = name; self.prompt = prompt; self.shortcut = shortcut; self.builtIn = builtIn
         self.directInput = directInput ?? (builtIn == .assistant)
     }
-    private enum CodingKeys: String, CodingKey { case id, name, prompt, shortcut, builtIn, directInput }
+    private enum CodingKeys: String, CodingKey { case id, name, prompt, shortcut, builtIn, directInput, customReasoning, reasoning }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(id: values.decode(UUID.self, forKey: .id),
@@ -33,6 +35,8 @@ public struct Preset: Codable, Identifiable, Equatable {
                       shortcut: values.decode(Shortcut.self, forKey: .shortcut),
                       builtIn: values.decodeIfPresent(BuiltIn.self, forKey: .builtIn),
                       directInput: values.decodeIfPresent(Bool.self, forKey: .directInput))
+        customReasoning = try values.decodeIfPresent(Bool.self, forKey: .customReasoning) ?? false
+        reasoning = try values.decodeIfPresent(ReasoningSettings.self, forKey: .reasoning) ?? ReasoningSettings()
     }
     public static let defaults = makeDefaults(for: .simplifiedChinese)
     private static let englishDefaults = makeDefaults(for: .english)
@@ -200,6 +204,12 @@ public struct ModelRequest {
     public let instructions: String
     public let configuration: Configuration
     public let apiKey: String
+    public init(text: String, preset: Preset, configuration: Configuration, apiKey: String) {
+        var requestConfiguration = configuration
+        if preset.customReasoning { requestConfiguration.reasoning = preset.reasoning }
+        self.init(text: text, instructions: preset.prompt, configuration: requestConfiguration, apiKey: apiKey)
+    }
+
     public init(text: String, instructions: String, configuration: Configuration, apiKey: String) {
         self.text = text; self.instructions = instructions; self.configuration = configuration; self.apiKey = apiKey
     }

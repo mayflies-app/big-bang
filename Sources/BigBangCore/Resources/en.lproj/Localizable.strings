@@ -186,4 +186,7 @@
 "预设作为系统指令发送，所选或输入的文本作为用户消息单独发送。" = "Presets provide system instructions. Selected or typed text is sent separately as the user message.";
 "预设指令、原文和已保存的 Key 会发送到此 API 地址。" = "Preset instructions, input text and any saved key are sent to this API URL.";
 "请求参数不受支持，请检查模型、接口类型、推理等级和流式设置。" = "The service rejected the request. Check the model, API type, reasoning and streaming options.";
+"单独设置推理" = "Custom Reasoning";
+"%@的独立推理设置" = "Custom Reasoning for %@";
+"关闭时跟随全局推理设置，保留此预设的独立选择。" = "Turn off to use global reasoning settings and keep this preset’s choices for later.";
 "关闭推理（none）" = "Off (none)";

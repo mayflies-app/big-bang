@@ -10,7 +10,8 @@ import Combine
                 oldValue.streaming != draft.streaming || oldValue.reasoningEffort != draft.reasoningEffort ||
                 oldValue.thinking != draft.thinking ||
                 !oldValue.presets.elementsEqual(draft.presets) {
-                    $0.id == $1.id && $0.shortcut == $1.shortcut && $0.directInput == $1.directInput
+                    $0.id == $1.id && $0.shortcut == $1.shortcut && $0.directInput == $1.directInput &&
+                        $0.customReasoning == $1.customReasoning && $0.reasoning == $1.reasoning
                 }
             if immediate { flush() } else { scheduleSave() }
         }

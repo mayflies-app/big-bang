@@ -72,6 +72,8 @@ In **Settings → Model Service**, scroll below the API key to adjust how respon
 - **Reasoning Effort** defaults to **Service Default**, which omits the parameter. Choose a level supported by the model. Higher levels can take longer and cost more.
 - **Thinking** appears for custom Chat Completions endpoints that use the `thinking.type` extension. Leave it at **Service Default** unless your provider documents that extension. **Off** suppresses the effort parameter.
 
+All presets follow the global settings by default. In **Settings → Presets**, turn on **Custom Reasoning** beside **Direct Input** to choose a separate effort and, where supported, Thinking mode. For example, choose **Off (none)** for translation on a model supporting `none`, or set **Thinking** to **Off** on a service using that extension. Choose **medium** for explanation or summarization. **Service Default** omits the corresponding parameter. Turn off **Custom Reasoning** to follow the global settings again without losing your choices. Streaming remains global.
+
 The app does not automatically resend a rejected request. If a provider rejects an option, restore the service defaults and retry.
 
 ### Settings and appearance

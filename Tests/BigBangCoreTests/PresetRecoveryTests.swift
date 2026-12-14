@@ -96,11 +96,14 @@ final class PresetRecoveryTests: XCTestCase {
         let data = try JSONEncoder().encode(configuration)
         var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         var presets = try XCTUnwrap(legacy["presets"] as? [[String: Any]])
-        for index in presets.indices { presets[index].removeValue(forKey: "directInput") }
+        for index in presets.indices {
+            for key in ["directInput", "customReasoning", "reasoning"] { presets[index].removeValue(forKey: key) }
+        }
         legacy["presets"] = presets
 
         let reopened = try JSONDecoder().decode(Configuration.self, from: JSONSerialization.data(withJSONObject: legacy))
         XCTAssertEqual(reopened, configuration)
+        XCTAssertTrue(reopened.presets.allSatisfy { !$0.customReasoning })
         XCTAssertEqual(reopened.presets.filter(\.directInput).map(\.id), [assistant.id])
     }
     @MainActor func testRestoreOneMissingDefaultPreservesExistingEditsAndCustomPreset() {
