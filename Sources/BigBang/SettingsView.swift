@@ -206,6 +206,7 @@ private final class RecorderTitleLabel: NSTextField {
     @Environment(\.colorScheme) private var colorScheme
     @State private var trusted = SelectionReader.isTrusted
     @State private var section = Section.connection
+    @State private var confirmingClear = false
     @State private var newPresetID: UUID?
     @State private var presetRevealRequest = UUID()
     @FocusState private var focusedField: Field?
@@ -214,7 +215,7 @@ private final class RecorderTitleLabel: NSTextField {
     let onRecordingChange: (Bool) -> Void
     let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
     private enum Field: Hashable { case key, model, endpoint, presetName(UUID), prompt(UUID) }
-    private enum Action: Hashable { case preview, add, restore, undoDelete, dismissDeleted, permission, loginSettings, languageChinese, languageEnglish, deleteKey, deletePreset(UUID), movePresetUp(UUID), movePresetDown(UUID), apiResponses, apiChatCompletions }
+    private enum Action: Hashable { case preview, add, restore, clear, undoDelete, dismissDeleted, permission, loginSettings, languageChinese, languageEnglish, deleteKey, deletePreset(UUID), movePresetUp(UUID), movePresetDown(UUID), apiResponses, apiChatCompletions }
     enum Section: String, CaseIterable, Identifiable {
         case general = "常规"
         case connection = "模型服务", presets = "处理预设", selection = "文本读取"
@@ -267,8 +268,8 @@ private final class RecorderTitleLabel: NSTextField {
                         .padding(.horizontal, 28).padding(.vertical, 12)
                         .accessibilityIdentifier("settings.error")
                 }
-                if section == .presets, let deleted = editor.lastDeletedPreset {
-                    deletedPresetNotice(deleted)
+                if section == .presets, editor.lastDeletedPreset != nil || editor.canUndoClear {
+                    deletedPresetNotice
                 }
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -576,13 +577,29 @@ private final class RecorderTitleLabel: NSTextField {
                     .focused($focusedAction, equals: .restore)
                     .help(tr("补回缺失的默认预设，保留现有修改和自定义预设"))
                     .accessibilityIdentifier("settings.preset.restore")
+                Button { confirmingClear = true } label: { Text(tr("清空预设")) }
+                    .buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .clear))
+                    .focused($focusedAction, equals: .clear)
+                    .disabled(editor.draft.presets.isEmpty)
+                    .accessibilityIdentifier("settings.preset.clear")
+                    .alert(tr("清空所有预设？"), isPresented: $confirmingClear) {
+                        Button(tr("取消"), role: .cancel) {}
+                        Button(tr("清空预设"), role: .destructive) {
+                            if editor.clearPresets() {
+                                focusedField = nil
+                                focusedAction = .undoDelete
+                            }
+                        }
+                    } message: {
+                        Text(tr("所有预设及其快捷键将被移除。添加或恢复预设前可以撤销。"))
+                    }
                 Spacer()
                 Button { addPreset() } label: { Label(tr("添加预设"), systemImage: "plus") }
                     .buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .add))
                     .focused($focusedAction, equals: .add)
                     .accessibilityIdentifier("settings.preset.add")
             }
-            Text(tr("恢复只补回缺失的默认预设，保留已有修改。"))
+            Text(editor.draft.presets.isEmpty ? tr("添加预设或恢复默认预设即可使用快捷键。") : tr("恢复只补回缺失的默认预设，保留已有修改。"))
                 .font(.system(size: 11)).foregroundStyle(palette.secondary)
             ForEach(editor.draft.presets) { preset in
                 let presetBinding = binding(for: preset)
@@ -603,7 +620,6 @@ private final class RecorderTitleLabel: NSTextField {
                             Image(systemName: "trash").frame(width: 16)
                         }.buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .deletePreset(preset.id)))
                             .focused($focusedAction, equals: .deletePreset(preset.id))
-                            .disabled(editor.draft.presets.count <= 1)
                             .help(tr("删除预设")).accessibilityLabel(trFormat("删除%@预设", preset.name))
                             .accessibilityIdentifier("settings.preset.\(preset.id).delete")
                     }
@@ -655,15 +671,17 @@ private final class RecorderTitleLabel: NSTextField {
                     Rectangle().fill(palette.border).frame(height: 1).padding(.vertical, 1).allowsHitTesting(false)
                 }
             }
-            Text(tr("点击快捷键后，按包含 ⌃、⌥ 或 ⌘ 的组合键；按 Esc 取消。"))
-                .font(.system(size: 11)).foregroundStyle(palette.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if !editor.draft.presets.isEmpty {
+                Text(tr("点击快捷键后，按包含 ⌃、⌥ 或 ⌘ 的组合键；按 Esc 取消。"))
+                    .font(.system(size: 11)).foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
-    private func deletedPresetNotice(_ preset: Preset) -> some View {
+    private var deletedPresetNotice: some View {
         HStack(spacing: 10) {
-            Text(trFormat("已删除“%@”", preset.name))
+            Text(editor.lastDeletedPreset.map { trFormat("已删除“%@”", $0.name) } ?? tr("已清空预设"))
                 .font(.system(size: 12)).lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("settings.preset.deleted.notice")

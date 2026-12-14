@@ -28,6 +28,8 @@ import Combine
     private var savedKeyInput = ""
     private var deletingKey = false
     private var savingPresetTransaction = false
+    @Published private var clearedPresets: [Preset] = []
+    public var canUndoClear: Bool { !clearedPresets.isEmpty && draft.presets.isEmpty }
     private var deletedPresetIndex: Int?
     /// Only this exact, unedited default may be replaced when undoing the pending deletion.
     private var restoredDeletedPreset: Preset?
@@ -76,13 +78,20 @@ import Combine
         candidate.presets.append(preset)
         return persistPresetTransaction(candidate) ? preset.id : nil
     }
+    @discardableResult public func clearPresets() -> Bool {
+        let previous = draft.presets
+        guard !previous.isEmpty else { return false }
+        var candidate = draft
+        candidate.presets = []
+        guard persistPresetTransaction(candidate) else { return false }
+        dismissDeletedPreset()
+        clearedPresets = previous
+        return true
+    }
+
     /// Deletes one preset and retains its complete contents and position for a single undo.
     @discardableResult public func deletePreset(id: UUID) -> Bool {
         guard let index = draft.presets.firstIndex(where: { $0.id == id }) else { return false }
-        guard draft.presets.count > 1 else {
-            error = L10n.string("至少保留一个预设。", language: draft.language)
-            return false
-        }
         var candidate = draft
         let deleted = candidate.presets.remove(at: index)
         guard persistPresetTransaction(candidate) else { return false }
@@ -93,6 +102,12 @@ import Combine
     }
     /// Restores the last deletion without replacing later edits or remapping its original shortcut.
     @discardableResult public func undoDeletePreset() -> UUID? {
+        if canUndoClear {
+            var candidate = draft
+            candidate.presets = clearedPresets
+            guard persistPresetTransaction(candidate) else { return nil }
+            return candidate.presets.first?.id
+        }
         guard let preset = lastDeletedPreset, let index = deletedPresetIndex else { return nil }
         var candidate = draft
         if let existingIndex = candidate.presets.firstIndex(where: { $0.id == preset.id }) {
@@ -112,6 +127,7 @@ import Combine
         return preset.id
     }
     public func dismissDeletedPreset() {
+        clearedPresets = []
         lastDeletedPreset = nil
         deletedPresetIndex = nil
         restoredDeletedPreset = nil
@@ -129,6 +145,7 @@ import Combine
         draft = candidate
         flush() // Content-only replacements also require one synchronous, rollback-capable save.
         guard error == nil else { draft = previousDraft; return false }
+        if !candidate.presets.isEmpty && !clearedPresets.isEmpty { clearedPresets = [] }
         return true
     }
     private static let presetShortcutCandidates: [Shortcut] = {

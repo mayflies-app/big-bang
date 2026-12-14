@@ -311,21 +311,32 @@ final class PresetTransactionTests: XCTestCase {
         XCTAssertEqual(sink.configuration, form.draft)
     }
 
-    @MainActor func testLastPresetCannotBeDeletedAndDismissOnlyClearsUndoSnapshot() {
+    @MainActor func testDeleteLastPresetPersistsEmptyListAndSupportsUndoOrDismissal() throws {
         var configuration = Configuration(language: .simplifiedChinese)
-        configuration.presets = Array(configuration.presets.prefix(2))
+        configuration.presets = Array(configuration.presets.prefix(1))
+        let last = configuration.presets[0]
         let sink = PresetTransactionSink(configuration); let form = sink.editor()
-        XCTAssertTrue(form.deletePreset(id: configuration.presets[0].id))
-        let remaining = form.draft
-        XCTAssertFalse(form.deletePreset(id: configuration.presets[1].id))
-        XCTAssertEqual(form.draft, remaining)
-        XCTAssertEqual(form.lastDeletedPreset, configuration.presets[0])
-        XCTAssertEqual(sink.writes, 1)
+        XCTAssertTrue(form.deletePreset(id: last.id))
+        XCTAssertEqual(form.lastDeletedPreset, last)
+        XCTAssertTrue(sink.configuration.presets.isEmpty)
+        let reopened = try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(sink.configuration))
+        try reopened.validate()
+        XCTAssertTrue(reopened.presets.isEmpty)
+        XCTAssertEqual(form.undoDeletePreset(), last.id)
+        XCTAssertEqual(sink.configuration, configuration)
+        XCTAssertTrue(form.deletePreset(id: last.id))
         form.dismissDeletedPreset()
         XCTAssertNil(form.lastDeletedPreset)
         XCTAssertNil(form.undoDeletePreset())
-        XCTAssertEqual(form.draft, remaining)
-        XCTAssertEqual(sink.writes, 1)
+        XCTAssertEqual(form.draft, reopened)
+        XCTAssertEqual(sink.writes, 3)
+
+        let restored = PresetTransactionSink(reopened).editor()
+        XCTAssertEqual(restored.restoreDefaultPresets(), Preset.defaults.map(\.id))
+        XCTAssertEqual(restored.draft.presets, Preset.defaults)
+        let custom = PresetTransactionSink(reopened).editor()
+        let id = try XCTUnwrap(custom.addPreset())
+        XCTAssertEqual(custom.draft.presets.map(\.id), [id])
     }
 
     @MainActor func testUndoRefusesExistingIdentityAndCanRecoverAfterConflictRemoved() {

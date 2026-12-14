@@ -131,7 +131,6 @@ public struct Configuration: Codable, Equatable {
     public func validate() throws {
         _ = try APIEndpoint(apiBaseURL)
         guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ValidationError("请输入模型名称。") }
-        guard !presets.isEmpty else { throw ValidationError("至少保留一个预设。") }
         guard Set(presets.map(\.id)).count == presets.count else { throw ValidationError("预设 ID 重复。") }
         guard Set(presets.map { $0.shortcut.identity }).count == presets.count else { throw ValidationError("快捷键重复，请为每个预设设置不同的快捷键。") }
         for preset in presets {

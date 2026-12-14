@@ -80,6 +80,8 @@ The app does not automatically resend a rejected request. If a provider rejects 
 
 Settings groups General, Model Service, Presets and Text Reading. Choose **简体中文** or **English** to update the interface immediately. Launch at Login reflects the system's actual state and offers a link to Login Items when approval is needed. Login launches stay in the menu bar.
 
+You can delete the last preset or choose **Clear All** and confirm. An empty list stays empty after relaunch and releases all preset shortcuts. Undo the clear before adding or restoring presets or quitting the app. **Restore Defaults** adds missing built-ins without replacing existing edits.
+
 Deleting a preset shows **Undo Delete**, which restores the most recently deleted preset's content, shortcut and position. The notice stays until dismissed, undone or replaced by another deletion; it is not retained after quitting the app. New presets receive an available Control–Option number shortcut, adding Shift when needed. If all automatic combinations are in use, the app keeps the current list and asks you to free a shortcut.
 
 Notes use native Liquid Glass on macOS 26 and later, with a system material fallback on older versions or with Reduce Transparency enabled. Preview Note is an offline UI demonstration.

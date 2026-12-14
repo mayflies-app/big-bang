@@ -121,7 +121,6 @@
 "关闭窗口" = "Close Window";
 "重做" = "Redo";
 "编辑器提供的复制元数据无效或矛盾，请重新选择并复制。" = "The editor's copy metadata is invalid or inconsistent. Select and copy the text again.";
-"至少保留一个预设。" = "Keep at least one preset.";
 "补回缺失的默认预设，保留现有修改和自定义预设" = "Restore missing defaults while keeping existing edits and custom presets";
 "设置…" = "Settings…";
 "设置模型服务的地址、类型和凭据。" = "Set the model service URL, API type, and credentials.";
@@ -190,3 +189,10 @@
 "%@的独立推理设置" = "Custom Reasoning for %@";
 "关闭时跟随全局推理设置，保留此预设的独立选择。" = "Turn off to use global reasoning settings and keep this preset’s choices for later.";
 "关闭推理（none）" = "Off (none)";
+"清空预设" = "Clear All";
+"清空所有预设？" = "Clear all presets?";
+"所有预设及其快捷键将被移除。添加或恢复预设前可以撤销。" = "This removes all presets and their shortcuts. You can undo until you add or restore presets.";
+"已清空预设" = "All presets cleared";
+"暂无预设" = "No presets";
+"添加预设或恢复默认预设即可使用快捷键。" = "Add a preset or restore defaults to use shortcuts.";
+"取消" = "Cancel";

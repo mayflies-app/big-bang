@@ -156,7 +156,7 @@ import CryptoKit
     private func rebuildMenu(configuration: Configuration? = nil) {
         let configuration = configuration ?? store.configuration
         let menu = NSMenu()
-        menu.addItem(withTitle: L10n.string("大爆炸 · 预设快捷键"), action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: L10n.string(configuration.presets.isEmpty ? "暂无预设" : "大爆炸 · 预设快捷键"), action: nil, keyEquivalent: "")
         for preset in configuration.presets {
             menu.addItem(withTitle: "\(preset.name)    \(preset.shortcut.label)", action: nil, keyEquivalent: "")
         }
@@ -670,6 +670,19 @@ import CryptoKit
                     accessibilityElement(in: preview, identifier: effortID) != nil
             }
             snapshot(preview, name: "settings-presets-zh.png", includeFrame: true)
+            // Exercise the final deletion through the actual settings button and reload the isolated store.
+            editor.draft.presets = [custom]
+            let lastDeleteID = "settings.preset.\(custom.id).delete"
+            _ = await waitFor { accessibilityElement(in: preview, identifier: overrideID) == nil }
+            checks["deleteLastPreset"] = press(lastDeleteID) && isolatedStore.configuration.presets.isEmpty &&
+                SettingsStore(defaults: defaults).configuration.presets.isEmpty && note.model.availablePresets.isEmpty &&
+                statusItem.menu?.items.contains(where: { $0.title == "My Custom Action    ⌃⌥K" }) == false
+            _ = await waitFor { accessibilityElement(in: preview, identifier: "settings.preset.undoDelete") != nil }
+            checks["undoLastPresetDeletion"] = press("settings.preset.undoDelete") &&
+                isolatedStore.configuration.presets == [custom]
+            _ = await waitFor { accessibilityElement(in: preview, identifier: lastDeleteID) != nil }
+            checks["restoreDefaultsFromEmpty"] = press(lastDeleteID) && isolatedStore.configuration.presets.isEmpty &&
+                press("settings.preset.restore") && isolatedStore.configuration.presets == Preset.defaults
             let productionController = LoginItemService.controller()
             let realStatus = productionController.status
             checks["packagedApplicationSupportsLoginRegistration"] = productionController.canToggle
@@ -1570,6 +1583,9 @@ import CryptoKit
             try hotKeys.register([occupied, edited])
             triggered = nil; dispatchHotKeyEvent(index: 1)
             result["reorderedHotkeysDispatchCorrectPreset"] = triggered?.id == occupied.id
+            try hotKeys.register([])
+            triggered = nil; dispatchHotKeyEvent(index: 1)
+            result["emptyPresetsIgnoreOldHotkeyEvents"] = triggered == nil
         } catch { result["nativeHotkeyRegistered"] = false }
         if let competitor { UnregisterEventHotKey(competitor) }
         try? hotKeys.register([])
