@@ -121,7 +121,6 @@
 "关闭窗口" = "Close Window";
 "重做" = "Redo";
 "编辑器提供的复制元数据无效或矛盾，请重新选择并复制。" = "The editor's copy metadata is invalid or inconsistent. Select and copy the text again.";
-"编辑处理指令和快捷键。" = "Edit processing instructions and keyboard shortcuts.";
 "至少保留一个预设。" = "Keep at least one preset.";
 "补回缺失的默认预设，保留现有修改和自定义预设" = "Restore missing defaults while keeping existing edits and custom presets";
 "设置…" = "Settings…";
@@ -151,7 +150,6 @@
 "退出" = "Quit";
 "退出大爆炸" = "Quit Big Bang";
 "选中文本超过 100 KB，请缩小选择范围。" = "The selected text exceeds 100 KB. Select a smaller amount of text.";
-"选中的文字与 Key 会发送到此 API 地址。" = "Selected text and your key will be sent to this API URL.";
 "选择的内容不是文本，或复制尚未完成。" = "The selection is not text, or copying has not finished.";
 "重试" = "Retry";
 "回退并编辑" = "Back to Edit";
@@ -178,3 +176,14 @@
 "输入文本超过 100 KB，请缩小内容后重试。" = "Input exceeds 100 KB. Shorten it and try again.";
 "按 ⌘Enter 提交" = "Press ⌘Enter to submit";
 "版本 %@" = "Version %@";
+"流式输出" = "Stream Output";
+"思考模式（Thinking）" = "Thinking";
+"服务默认" = "Service Default";
+"开启" = "On";
+"关闭" = "Off";
+"推理等级" = "Reasoning Effort";
+"仅选择模型支持的参数。服务默认会省略对应参数。更高的推理等级可能增加等待时间和费用。" = "Choose only options your model supports. Service Default omits the parameter. Higher effort can increase latency and cost.";
+"预设作为系统指令发送，所选或输入的文本作为用户消息单独发送。" = "Presets provide system instructions. Selected or typed text is sent separately as the user message.";
+"预设指令、原文和已保存的 Key 会发送到此 API 地址。" = "Preset instructions, input text and any saved key are sent to this API URL.";
+"请求参数不受支持，请检查模型、接口类型、推理等级和流式设置。" = "The service rejected the request. Check the model, API type, reasoning and streaming options.";
+"关闭推理（none）" = "Off (none)";

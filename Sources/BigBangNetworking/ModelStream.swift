@@ -6,6 +6,7 @@ import BigBangCore
 @MainActor public final class ModelStream {
     private var request: URLSessionDataTask?
     private var session: UUID?
+    private var receivedOutput = false
     public init() {}
 
     public func start(_ input: ModelRequest, receive: @escaping @MainActor (StreamEvent) -> Void) throws {
@@ -13,23 +14,32 @@ import BigBangCore
         try input.configuration.validate()
         guard !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ValidationError("当前没有选中的文本。") }
         guard !input.configuration.requiresAPIKey || !input.apiKey.isEmpty else { throw ValidationError("请先在设置中保存 API Key。") }
-        let endpoint = try APIEndpoint(input.configuration.apiBaseURL)
-        let urlRequest = try Self.makeRequest(input, endpoint: endpoint)
+        let urlRequest = try input.urlRequest()
         cancel()
         let token = UUID()
         session = token
+        receivedOutput = false
         let deliver: @Sendable (StreamEvent) -> Void = { [weak self] event in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.session == token else { return }
                 switch event {
+                case .completed where !self.receivedOutput:
+                    self.cancel()
+                    receive(.failed(Self.safeErrorMessage(ModelProtocolFailure.failed, language: language)))
+                    return
                 case .completed, .failed: self.cancel()
-                case .delta: break
+                case .delta: self.receivedOutput = true
                 }
                 receive(event)
             }
         }
         let mode = input.configuration.apiMode
-        request = SSETransport.start(urlRequest, onEvent: { event in
+        let decodeJSON: @Sendable (Data) throws -> Void = { data in
+            for update in try ProtocolStreamDecoder.events(fromJSON: data, mode: mode, language: language) {
+                deliver(update)
+            }
+        }
+        request = SSETransport.start(urlRequest, onJSON: input.configuration.streaming ? nil : decodeJSON, onEvent: { event in
             for update in try ProtocolStreamDecoder.events(from: event, mode: mode, language: language) {
                 deliver(update)
                 switch update { case .completed, .failed: return true; case .delta: break }
@@ -45,28 +55,6 @@ import BigBangCore
         request?.cancel(); request = nil
     }
     deinit { request?.cancel() }
-
-    private static func makeRequest(_ input: ModelRequest, endpoint: APIEndpoint) throws -> URLRequest {
-        var request = URLRequest(url: URL(string: endpoint.normalizedURL + input.configuration.apiMode.route)!, timeoutInterval: 60)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        if !input.apiKey.isEmpty { request.setValue("Bearer " + input.apiKey, forHTTPHeaderField: "Authorization") }
-        switch input.configuration.apiMode {
-        case .responses:
-            request.httpBody = try JSONSerialization.data(withJSONObject: [
-                "input": input.text, "instructions": input.instructions, "model": input.configuration.model,
-                "max_output_tokens": 4096, "store": false, "stream": true
-            ])
-        case .chatCompletions:
-            let messages: [ChatQuery.ChatCompletionMessageParam] = [
-                .system(.init(content: .textContent(input.instructions))),
-                .user(.init(content: .string(input.text)))
-            ]
-            request.httpBody = try JSONEncoder().encode(ChatQuery(messages: messages, model: input.configuration.model, stream: true))
-        }
-        return request
-    }
 
     nonisolated private static func safeErrorMessage(_ error: Error, language: AppLanguage) -> String {
         RuntimeTranslations.message(canonicalErrorMessage(error), language: language)
@@ -101,6 +89,7 @@ import BigBangCore
 
     nonisolated private static func httpErrorMessage(_ status: Int) -> String {
         switch status {
+        case 400, 422: return "请求参数不受支持，请检查模型、接口类型、推理等级和流式设置。"
         case 401: return "API Key 无效，请检查设置。"
         case 403: return "API Key 无权访问当前端点或模型。"
         case 404: return "接口或模型不存在，请检查 API 基础地址、接口类型和模型。"

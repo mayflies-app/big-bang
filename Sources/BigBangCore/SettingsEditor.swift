@@ -7,6 +7,8 @@ import Combine
         didSet {
             guard !savingPresetTransaction, oldValue != draft else { return }
             let immediate = oldValue.copyFallback != draft.copyFallback || oldValue.apiMode != draft.apiMode || oldValue.language != draft.language ||
+                oldValue.streaming != draft.streaming || oldValue.reasoningEffort != draft.reasoningEffort ||
+                oldValue.thinking != draft.thinking ||
                 !oldValue.presets.elementsEqual(draft.presets) {
                     $0.id == $1.id && $0.shortcut == $1.shortcut && $0.directInput == $1.directInput
                 }

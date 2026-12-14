@@ -593,7 +593,22 @@ import CryptoKit
                 statusItem.button != nil && statusItem.button?.toolTip == nil
             _ = press("settings.section.connection")
             checks["englishConnectionLabelsRendered"] = await waitFor { label(preview, "settings.endpoint") == "API URL" }
+            checks["englishStreamingLabel"] = label(preview, "settings.streaming") == "Stream Output"
+            checks["englishGenerationOptions"] = await waitFor {
+                accessibilityElement(in: preview, identifier: "settings.reasoningEffort") != nil &&
+                    accessibilityElement(in: preview, identifier: "settings.thinking") == nil
+            }
             snapshot(preview, name: "settings-connection-en.png", includeFrame: true)
+            checks["streamingToggleSavesImmediately"] = press("settings.streaming") && !isolatedStore.configuration.streaming
+            _ = press("settings.streaming")
+            checks["streamingReenabled"] = isolatedStore.configuration.streaming
+            editor.draft.apiBaseURL = "https://gateway.example/v1"
+            checks["chatSelection"] = press("settings.api.chatCompletions") && isolatedStore.configuration.apiMode == .chatCompletions
+            checks["customChatThinkingOption"] = await waitFor {
+                accessibilityElement(in: preview, identifier: "settings.thinking") != nil &&
+                    isolatedStore.configuration.streaming
+            }
+            _ = press("settings.api.responses")
             editor.draft.model = ""; editor.flush()
             checks["englishValidationErrorVisible"] = await waitFor {
                 editor.error == "Enter a model name." && accessibilityElement(in: preview, identifier: "settings.error") != nil

@@ -234,7 +234,7 @@ private final class RecorderTitleLabel: NSTextField {
             switch self {
             case .general: "设置界面语言和登录时启动。"
             case .connection: "设置模型服务的地址、类型和凭据。"
-            case .presets: "编辑处理指令和快捷键。"
+            case .presets: "预设作为系统指令发送，所选或输入的文本作为用户消息单独发送。"
             case .selection: "管理文本读取权限和方式。"
             }
         }
@@ -507,9 +507,64 @@ private final class RecorderTitleLabel: NSTextField {
             }
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "lock.shield").font(.system(size: 12)).padding(.top, 1)
-                Text(tr("选中的文字与 Key 会发送到此 API 地址。"))
+                Text(tr("预设指令、原文和已保存的 Key 会发送到此 API 地址。"))
                     .fixedSize(horizontal: false, vertical: true)
             }.font(.system(size: 11)).foregroundStyle(palette.secondary).padding(.top, 1)
+            Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
+            generationOptions
+        }
+    }
+
+    private var generationOptions: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(tr("流式输出")).accessibilityHidden(true)
+                Spacer()
+                Toggle(tr("流式输出"), isOn: $editor.draft.streaming)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    .accessibilityIdentifier("settings.streaming")
+            }
+            reasoningControls($editor.draft.reasoning, prefix: "settings")
+            Text(tr("仅选择模型支持的参数。服务默认会省略对应参数。更高的推理等级可能增加等待时间和费用。"))
+                .font(.system(size: 11)).foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func reasoningControls(_ settings: Binding<ReasoningSettings>, prefix: String) -> some View {
+        let effectiveThinking = editor.draft.allowsThinkingExtension ? settings.wrappedValue.effectiveThinking : .automatic
+        return Group {
+            if editor.draft.allowsThinkingExtension {
+                HStack {
+                    Text(tr("思考模式（Thinking）")).accessibilityHidden(true)
+                    Spacer()
+                    Picker(tr("思考模式（Thinking）"), selection: Binding(
+                        get: { effectiveThinking },
+                        set: { settings.wrappedValue.thinking = $0 }
+                    )) {
+                        Text(tr("服务默认")).tag(ThinkingMode.automatic)
+                        Text(tr("开启")).tag(ThinkingMode.enabled)
+                            .disabled(settings.wrappedValue.effort == .none)
+                        Text(tr("关闭")).tag(ThinkingMode.disabled)
+                    }
+                    .labelsHidden().frame(width: 180)
+                    .accessibilityIdentifier("\(prefix).thinking")
+                }
+            }
+            HStack {
+                Text(tr("推理等级")).accessibilityHidden(true)
+                Spacer()
+                Picker(tr("推理等级"), selection: settings.effort) {
+                    ForEach(ReasoningEffort.allCases, id: \.self) { effort in
+                        Text(effort == .automatic ? tr("服务默认") : effort == .none ? tr("关闭推理（none）") : effort.rawValue)
+                            .tag(effort)
+                            .disabled(effort == .none && effectiveThinking == .enabled)
+                    }
+                }
+                .labelsHidden().frame(width: 180)
+                .disabled(effectiveThinking == .disabled)
+                .accessibilityIdentifier("\(prefix).reasoningEffort")
+            }
         }
     }
 

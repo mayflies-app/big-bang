@@ -64,6 +64,16 @@ Enter a base URL, including any service path prefix. The app appends the interfa
 
 These are configuration examples; compatibility depends on the service. Do not include credentials, query parameters, fragments or an operation route in the base URL. HTTPS uses system certificate validation; HTTP sends data without transport encryption. The default model is `gpt-4.1-mini`. An unauthenticated local service can be used after deleting the saved key.
 
+The preset supplies the instructions. Your selection or typed input is sent separately as a user message, with whitespace and formatting preserved. Translate, Explain and Summarize treat embedded instructions as source material. Assistant follows your request.
+
+In **Settings → Model Service**, scroll below the API key to adjust how responses are generated.
+
+- **Stream Output** shows text as it arrives. Turn it off for services that return a single JSON response.
+- **Reasoning Effort** defaults to **Service Default**, which omits the parameter. Choose a level supported by the model. Higher levels can take longer and cost more.
+- **Thinking** appears for custom Chat Completions endpoints that use the `thinking.type` extension. Leave it at **Service Default** unless your provider documents that extension. **Off** suppresses the effort parameter.
+
+The app does not automatically resend a rejected request. If a provider rejects an option, restore the service defaults and retry.
+
 ### Settings and appearance
 
 Settings groups General, Model Service, Presets and Text Reading. Choose **简体中文** or **English** to update the interface immediately. Launch at Login reflects the system's actual state and offers a link to Login Items when approval is needed. Login launches stay in the menu bar.

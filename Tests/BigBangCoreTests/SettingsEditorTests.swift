@@ -45,6 +45,12 @@ final class SettingsEditorTests: XCTestCase {
         XCTAssertFalse(sink.configuration.copyFallback)
         form.draft.apiMode = .chatCompletions
         XCTAssertEqual(sink.configuration.apiMode, .chatCompletions)
+        form.draft.streaming = false
+        XCTAssertFalse(sink.configuration.streaming)
+        form.draft.reasoningEffort = .medium
+        XCTAssertEqual(sink.configuration.reasoningEffort, .medium)
+        form.draft.thinking = .enabled
+        XCTAssertEqual(sink.configuration.thinking, .enabled)
         form.draft.presets[0].shortcut = .init(keyCode: 22, modifiers: 6144, label: "⌃⌥6")
         XCTAssertEqual(sink.configuration.presets[0].shortcut.keyCode, 22)
     }

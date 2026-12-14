@@ -166,6 +166,32 @@ public final class SSEFixture: @unchecked Sendable {
     }
 
     private func respondTransport(_ connection: NWConnection, scenario: String, chat: Bool) {
+        if scenario.hasPrefix("transport-json") {
+            send(connection, data: Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n".utf8))
+            if scenario == "transport-json-large" {
+                sendHeld(connection, data: Data(repeating: 32, count: 2_010_000))
+                return
+            }
+            if scenario == "transport-json-malformed" {
+                send(connection, data: Data("{local-test-key".utf8), final: true)
+                return
+            }
+            let partial = scenario == "transport-json-partial"
+            let body = chat ? """
+                {"choices":[{"index":1,"message":{"content":"other"},"finish_reason":"stop"},
+                  {"index":0,"message":{"role":"assistant","reasoning_content":"hidden","content":"你好 🌍"},
+                   "finish_reason":"\(partial ? "length" : "stop")"}]}
+                """ : """
+                {"status":"\(partial ? "incomplete" : "completed")","output":[
+                  {"type":"reasoning","summary":[{"type":"summary_text","text":"hidden"}]},
+                  {"type":"message","role":"assistant","content":[{"type":"output_text","text":"你好 🌍"}]}]}
+                """
+            let bytes = Data(body.utf8)
+            let split = bytes.range(of: Data("🌍".utf8))!.lowerBound + 2
+            send(connection, data: bytes.prefix(split))
+            send(connection, data: bytes.suffix(from: split), final: true)
+            return
+        }
         if scenario == "transport-waiting-headers" { return }
         if scenario.hasPrefix("transport-error-large-") {
             let status = Int(scenario.split(separator: "-").last!)!
@@ -176,6 +202,14 @@ public final class SSEFixture: @unchecked Sendable {
         }
         let cookie = scenario == "transport-cookie-set" ? "Set-Cookie: \(transportCookieName)=private; Path=/proxy/openai/v1\r\n" : ""
         send(connection, data: Data("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\(cookie)Connection: close\r\n\r\n".utf8))
+        if scenario == "transport-reasoning-only" {
+            let reasoning: [String: Any] = chat
+                ? ["choices": [["index": 0, "delta": ["reasoning_content": "hidden"]]]]
+                : ["type": "response.reasoning_summary_text.delta", "delta": "hidden"]
+            send(connection, data: sse(reasoning, named: !chat))
+            send(connection, data: terminal(chat: chat, incomplete: false), final: true)
+            return
+        }
         if scenario == "transport-silent" || scenario == "transport-delayed" {
             send(connection, data: delta("first", chat: chat, sequence: 1))
             if scenario == "transport-delayed" {

@@ -62,10 +62,30 @@ public struct Preset: Codable, Identifiable, Equatable {
     }
 }
 
+public enum ReasoningEffort: String, Codable, CaseIterable, Sendable {
+    case automatic, none, minimal, low, medium, high, xhigh, max
+}
+
+public enum ThinkingMode: String, Codable, CaseIterable, Sendable {
+    case automatic, enabled, disabled
+}
+
+public struct ReasoningSettings: Codable, Equatable, Sendable {
+    public var effort: ReasoningEffort = .automatic
+    public var thinking: ThinkingMode = .automatic
+
+    public var effectiveThinking: ThinkingMode {
+        thinking == .enabled && effort == .none ? .automatic : thinking
+    }
+}
+
 public struct Configuration: Codable, Equatable {
     public var model = "gpt-4.1-mini"
     public var apiBaseURL = "https://api.openai.com/v1"
     public var apiMode: APIMode = .responses
+    public var streaming = true
+    public var reasoningEffort: ReasoningEffort = .automatic
+    public var thinking: ThinkingMode = .automatic
     public var copyFallback = true
     public var language: AppLanguage
     public var presets: [Preset]
@@ -73,18 +93,37 @@ public struct Configuration: Codable, Equatable {
         self.language = language
         presets = Preset.defaults(for: language)
     }
-    private enum CodingKeys: String, CodingKey { case model, apiBaseURL, apiMode, copyFallback, language, presets }
+    private enum CodingKeys: String, CodingKey {
+        case model, apiBaseURL, apiMode, streaming, reasoningEffort, thinking
+        case copyFallback, language, presets
+    }
     public init(from decoder: Decoder) throws {
         self.init()
         let values = try decoder.container(keyedBy: CodingKeys.self)
         model = try values.decodeIfPresent(String.self, forKey: .model) ?? model
         apiBaseURL = try values.decodeIfPresent(String.self, forKey: .apiBaseURL) ?? apiBaseURL
         apiMode = try values.decodeIfPresent(APIMode.self, forKey: .apiMode) ?? apiMode
+        streaming = try values.decodeIfPresent(Bool.self, forKey: .streaming) ?? streaming
+        reasoningEffort = try values.decodeIfPresent(ReasoningEffort.self, forKey: .reasoningEffort) ?? reasoningEffort
+        thinking = try values.decodeIfPresent(ThinkingMode.self, forKey: .thinking) ?? thinking
         copyFallback = try values.decodeIfPresent(Bool.self, forKey: .copyFallback) ?? copyFallback
         language = try values.decodeIfPresent(AppLanguage.self, forKey: .language) ?? language
         presets = try values.decodeIfPresent([Preset].self, forKey: .presets) ?? Preset.defaults(for: language)
     }
-    public var requiresAPIKey: Bool { (try? APIEndpoint(apiBaseURL).host.lowercased()) == "api.openai.com" }
+
+    public var isOpenAIEndpoint: Bool { (try? APIEndpoint(apiBaseURL).host.lowercased()) == "api.openai.com" }
+    public var requiresAPIKey: Bool { isOpenAIEndpoint }
+    // The top-level thinking object is a provider extension, separate from OpenAI effort.
+    public var allowsThinkingExtension: Bool { apiMode == .chatCompletions && !isOpenAIEndpoint }
+    // Keep the existing top-level keys for saved global settings.
+    public var reasoning: ReasoningSettings {
+        get { ReasoningSettings(effort: reasoningEffort, thinking: thinking) }
+        set { reasoningEffort = newValue.effort; thinking = newValue.thinking }
+    }
+    public var effectiveThinking: ThinkingMode {
+        allowsThinkingExtension ? reasoning.effectiveThinking : .automatic
+    }
+
     public func validate() throws {
         _ = try APIEndpoint(apiBaseURL)
         guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ValidationError("请输入模型名称。") }

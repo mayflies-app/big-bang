@@ -8,6 +8,53 @@ final class ProtocolStreamDecoderTests: XCTestCase {
         try ProtocolStreamDecoder.events(from: .init(name: "message", data: Data(json.utf8)), mode: mode, language: .english)
     }
 
+    func testJSONOnlyRendersVisibleAssistantBlocksAndRefusals() throws {
+        let response = """
+        {"status":"completed","output":[
+          {"type":"reasoning","content":[{"type":"output_text","text":"hidden"}]},
+          {"type":"message","role":"user","content":[{"type":"output_text","text":"echo"}]},
+          {"type":"message","role":"assistant","content":[{"type":"output_text","text":"one"},
+            {"type":"reasoning_text","text":"hidden"},{"type":"refusal","refusal":"two"}]}]}
+        """
+        let chat = """
+        {"choices":[{"index":0,"message":{"content":null,"thinking":"private","refusal":"two"},"finish_reason":"stop"}]}
+        """
+        XCTAssertEqual(try ProtocolStreamDecoder.events(fromJSON: Data(response.utf8), mode: .responses, language: .english),
+                       [.delta("one"), .delta("two"), .completed])
+        XCTAssertEqual(try ProtocolStreamDecoder.events(fromJSON: Data(chat.utf8), mode: .chatCompletions, language: .english),
+                       [.delta("two"), .completed])
+    }
+
+    func testFailedResponseKeepsVisibleTextButNeverProviderError() throws {
+        for status in ["failed", "incomplete", "completed"] {
+            let body = """
+            {"status":"\(status)","error":{"message":"private"},"output":[
+              {"type":"message","role":"assistant","content":[{"type":"output_text","text":"partial"}]}]}
+            """
+            let decode = { try ProtocolStreamDecoder.events(fromJSON: Data(body.utf8), mode: .responses, language: .english) }
+            if status == "completed" {
+                XCTAssertThrowsError(try decode())
+            } else {
+                let events = try decode()
+                XCTAssertEqual(events.first, .delta("partial"))
+                guard case .failed(let message) = events.last else { return XCTFail("Expected failure") }
+                XCTAssertFalse(message.contains("private"))
+            }
+        }
+    }
+
+    func testJSONRejectsMissingTerminalEvidenceErrorsAndReasoningOnly() {
+        for (mode, body) in [
+            (APIMode.responses, #"{"status":"completed","output":[{"type":"reasoning"}]}"#),
+            (.responses, #"{"status":"completed","error":{"message":"private"},"output":[]}"#),
+            (.chatCompletions, #"{"choices":[{"index":0,"message":{"content":"text"}}]}"#),
+            (.chatCompletions, #"{"choices":[{"index":0,"message":{"reasoning_content":"hidden"},"finish_reason":"stop"}]}"#),
+            (.chatCompletions, #"{"error":"private","choices":[{"index":0,"message":{"content":"text"},"finish_reason":"stop"}]}"#)
+        ] {
+            XCTAssertThrowsError(try ProtocolStreamDecoder.events(fromJSON: Data(body.utf8), mode: mode, language: .english))
+        }
+    }
+
     func testChatConsumesOnlyChoiceZeroWithoutUnrelatedProviderMetadata() throws {
         XCTAssertEqual(try decode("""
         {"choices":[{"index":1,"delta":{"content":"other choice"},"finish_reason":"stop"},

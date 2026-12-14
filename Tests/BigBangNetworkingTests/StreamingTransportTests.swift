@@ -12,10 +12,11 @@ final class StreamingTransportTests: XCTestCase {
         init(_ value: ModelStream?) { self.value = value }
     }
 
-    private func request(_ scenario: String, mode: APIMode, fixture: SSEFixture) -> ModelRequest {
+    private func request(_ scenario: String, mode: APIMode, fixture: SSEFixture, streaming: Bool = true) -> ModelRequest {
         var configuration = Configuration(language: .simplifiedChinese)
         configuration.apiBaseURL = fixture.baseURL
         configuration.apiMode = mode
+        configuration.streaming = streaming
         configuration.model = "test-model"
         return .init(text: scenario, instructions: "Translate", configuration: configuration, apiKey: "local-test-key")
     }
@@ -28,13 +29,13 @@ final class StreamingTransportTests: XCTestCase {
     }
 
     @MainActor private func collect(_ scenario: String, mode: APIMode, fixture: SSEFixture,
-                                    expectingPeerClose: Bool = false) async throws -> [StreamEvent] {
+                                    streaming: Bool = true, expectingPeerClose: Bool = false) async throws -> [StreamEvent] {
         let stream = ModelStream()
         let priorClosed = fixture.recordedPeerDisconnections.count
         var events: [StreamEvent] = []
         let terminal = expectation(description: "\(mode.rawValue) \(scenario) terminal")
         terminal.assertForOverFulfill = true
-        try stream.start(request(scenario, mode: mode, fixture: fixture)) { event in
+        try stream.start(request(scenario, mode: mode, fixture: fixture, streaming: streaming)) { event in
             events.append(event)
             switch event { case .completed, .failed: terminal.fulfill(); case .delta: break }
         }
@@ -49,6 +50,39 @@ final class StreamingTransportTests: XCTestCase {
         }
         stream.cancel()
         return events
+    }
+
+    @MainActor func testReasoningWithoutVisibleOutputCannotCompleteAnEmptyNote() async throws {
+        let fixture = try SSEFixture(); defer { fixture.stop() }
+        for mode in APIMode.allCases {
+            let events = try await collect("transport-reasoning-only", mode: mode, fixture: fixture)
+            XCTAssertEqual(events.count, 1)
+            guard case .failed(let message) = events.first else { return XCTFail("Missing answer") }
+            XCTAssertFalse(message.contains("hidden"))
+        }
+    }
+
+    @MainActor func testNonStreamingJSONUsesOnlyAssistantOutputAndRequiresCompletion() async throws {
+        let fixture = try SSEFixture(); defer { fixture.stop() }
+        for mode in APIMode.allCases {
+            let events = try await collect("transport-json", mode: mode, fixture: fixture, streaming: false)
+            XCTAssertEqual(events, [.delta("你好 🌍"), .completed])
+            let sent = try XCTUnwrap(fixture.recordedRequests.last)
+            XCTAssertEqual(sent.body["stream"] as? Bool, false)
+            XCTAssertEqual(sent.headers["accept"], "application/json")
+            let partial = try await collect("transport-json-partial", mode: mode, fixture: fixture, streaming: false)
+            XCTAssertEqual(partial.count, 2)
+            XCTAssertEqual(partial.first, .delta("你好 🌍"))
+            guard case .failed = partial.last else { return XCTFail("Truncated output reported success") }
+            for scenario in ["transport-json-malformed", "transport-json-large", "unauthorized"] {
+                let result = try await collect(scenario, mode: mode, fixture: fixture, streaming: false,
+                                               expectingPeerClose: scenario == "transport-json-large")
+                XCTAssertEqual(result.count, 1)
+                guard case .failed(let message) = result.last else { return XCTFail("Expected failure") }
+                XCTAssertFalse(message.contains("local-test-key"))
+                if scenario == "unauthorized" { XCTAssertTrue(message.contains("API Key")) }
+            }
+        }
     }
 
     @MainActor func testLineEndingsLFCRLFAndCRCompleteInBothModes() async throws {

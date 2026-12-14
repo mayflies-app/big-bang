@@ -67,7 +67,7 @@ import Security
             return await withCheckedContinuation { continuation in
                 self.continuation = continuation
                 timeout = Task { @MainActor in
-                    do { try await Task.sleep(for: .seconds(60)); finish("failed", reason: "timeout") }
+                    do { try await Task.sleep(for: .seconds(180)); finish("failed", reason: "timeout") }
                     catch { }
                 }
                 do {
@@ -94,16 +94,12 @@ import Security
     private static func wireShape(configuration: Configuration, key: String) async -> [String: Any] {
         let started = Date()
         do {
-            let endpoint = try APIEndpoint(configuration.apiBaseURL)
-            guard let url = URL(string: endpoint.normalizedURL + APIMode.responses.route) else { return ["failure": "invalidURL"] }
-            var request = URLRequest(url: url, timeoutInterval: 60)
-            request.httpMethod = "POST"
-            request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: ["input": text, "instructions": instructions,
-                "model": configuration.model, "max_output_tokens": 4096, "store": false, "stream": true])
+            var selected = configuration
+            selected.apiMode = .responses
+            selected.streaming = true
+            let request = try ModelRequest(text: text, instructions: instructions, configuration: selected, apiKey: key).urlRequest()
             let settings = URLSessionConfiguration.ephemeral
-            settings.timeoutIntervalForRequest = 60; settings.timeoutIntervalForResource = 60
+            settings.timeoutIntervalForResource = request.timeoutInterval
             let session = URLSession(configuration: settings)
             defer { session.invalidateAndCancel() }
             let (data, response) = try await session.data(for: request)

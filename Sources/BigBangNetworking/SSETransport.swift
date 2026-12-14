@@ -14,13 +14,15 @@ enum SSETransportFailure: Error {
 enum SSETransport {
     static let maxLineBytes = 2_000_000
     static let maxEventBytes = 2_000_000
+    static let maxJSONBytes = 2_000_000
     static let maxErrorBodyBytes = 65_536
 
     static func start(_ request: URLRequest,
+                      onJSON: (@Sendable (Data) throws -> Void)? = nil,
                       onEvent: @escaping @Sendable (SSEEvent) throws -> Bool,
                       onFailure: @escaping @Sendable (Error) -> Void) -> URLSessionDataTask {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForRequest = request.timeoutInterval
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
         configuration.httpCookieStorage = nil
@@ -29,7 +31,7 @@ enum SSETransport {
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
 
         // URLSession creates a serial delegate queue when none is supplied.
-        let delegate = SSETransportDelegate(onEvent: onEvent, onFailure: onFailure)
+        let delegate = SSETransportDelegate(onJSON: onJSON, onEvent: onEvent, onFailure: onFailure)
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         var isolatedRequest = request
         isolatedRequest.cachePolicy = .reloadIgnoringLocalCacheData
@@ -41,15 +43,18 @@ enum SSETransport {
 
 /// Mutable state is confined to this request's serial delegate queue.
 private final class SSETransportDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let onJSON: (@Sendable (Data) throws -> Void)?
     private let onEvent: @Sendable (SSEEvent) throws -> Bool
     private let onFailure: @Sendable (Error) -> Void
     private var parser = SSEFrameParser()
     private var status: Int?
-    private var errorBody = Data()
+    private var bufferedBody = Data()
     private var terminal = false
 
-    init(onEvent: @escaping @Sendable (SSEEvent) throws -> Bool,
+    init(onJSON: (@Sendable (Data) throws -> Void)?,
+         onEvent: @escaping @Sendable (SSEEvent) throws -> Bool,
          onFailure: @escaping @Sendable (Error) -> Void) {
+        self.onJSON = onJSON
         self.onEvent = onEvent
         self.onFailure = onFailure
     }
@@ -70,16 +75,21 @@ private final class SSETransportDelegate: NSObject, URLSessionDataDelegate, @unc
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard !terminal, let status else { return }
         guard (200..<300).contains(status) else {
-            guard data.count <= SSETransport.maxErrorBodyBytes - errorBody.count else {
+            guard data.count <= SSETransport.maxErrorBodyBytes - bufferedBody.count else {
                 // A truncated error body cannot be trusted for classification; keep only HTTP status.
                 fail(SSETransportFailure.http(status: status, code: nil), cancelling: dataTask)
                 return
             }
-            errorBody.append(data)
+            bufferedBody.append(data)
             return
         }
         do {
-            if try parser.append(data, receive: onEvent) {
+            if onJSON != nil {
+                guard data.count <= SSETransport.maxJSONBytes - bufferedBody.count else {
+                    throw SSETransportFailure.invalidEvent
+                }
+                bufferedBody.append(data)
+            } else if try parser.append(data, receive: onEvent) {
                 terminal = true
                 // Protocol completion need not wait for a provider to close its connection.
                 dataTask.cancel()
@@ -93,7 +103,12 @@ private final class SSETransportDelegate: NSObject, URLSessionDataDelegate, @unc
         defer { session.finishTasksAndInvalidate() }
         guard !terminal else { return }
         if let status, !(200..<300).contains(status) {
-            fail(SSETransportFailure.http(status: status, code: Self.safeErrorCode(errorBody)))
+            fail(SSETransportFailure.http(status: status, code: Self.safeErrorCode(bufferedBody)))
+        } else if let onJSON, error == nil, status != nil {
+            do {
+                try onJSON(bufferedBody)
+                terminal = true
+            } catch { fail(error) }
         } else {
             // Do not flush unfinished SSE lines/events on EOF, or infer protocol completion from it.
             fail(error ?? SSETransportFailure.interrupted)
