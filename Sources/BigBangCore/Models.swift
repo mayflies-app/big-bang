@@ -95,6 +95,7 @@ public struct ReasoningSettings: Codable, Equatable, Sendable {
 }
 
 public struct Configuration: Codable, Equatable {
+    public var sharedDocumentPrefix = false
     public var includeStreamUsage = false
     public var model = "gpt-4.1-mini"
     public var apiBaseURL = "https://api.openai.com/v1"
@@ -111,13 +112,14 @@ public struct Configuration: Codable, Equatable {
         presets = Preset.defaults(for: language)
     }
     private enum CodingKeys: String, CodingKey {
-        case includeStreamUsage
+        case sharedDocumentPrefix, includeStreamUsage
         case model, apiBaseURL, apiMode, streaming, reasoningEffort, thinking
         case copyFallback, language, presets, presetPromptVersion
     }
     public init(from decoder: Decoder) throws {
         self.init()
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        sharedDocumentPrefix = try values.decodeIfPresent(Bool.self, forKey: .sharedDocumentPrefix) ?? sharedDocumentPrefix
         includeStreamUsage = try values.decodeIfPresent(Bool.self, forKey: .includeStreamUsage) ?? includeStreamUsage
         model = try values.decodeIfPresent(String.self, forKey: .model) ?? model
         apiBaseURL = try values.decodeIfPresent(String.self, forKey: .apiBaseURL) ?? apiBaseURL
@@ -257,10 +259,17 @@ public struct ModelRequest {
     public let instructions: String
     public let configuration: Configuration
     public let apiKey: String
+    public private(set) var defaultTask: Preset.BuiltIn?
     public init(text: String, preset: Preset, configuration: Configuration, apiKey: String) {
         var requestConfiguration = configuration
         if preset.customReasoning { requestConfiguration.reasoning = preset.reasoning }
         self.init(text: text, instructions: preset.prompt, configuration: requestConfiguration, apiKey: apiKey)
+        if let kind = preset.builtIn,
+           Preset.defaults(for: configuration.language).contains(where: {
+               $0.id == preset.id && $0.builtIn == kind && $0.prompt.utf8.elementsEqual(preset.prompt.utf8)
+           }) {
+            defaultTask = kind
+        }
     }
 
     public init(text: String, instructions: String, configuration: Configuration, apiKey: String) {
