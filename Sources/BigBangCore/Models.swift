@@ -94,7 +94,10 @@ public struct ReasoningSettings: Codable, Equatable, Sendable {
     }
 }
 
+public enum ResultCacheMode: String, Codable, CaseIterable, Sendable { case off, note, shared }
+
 public struct Configuration: Codable, Equatable {
+    public var resultCache: ResultCacheMode = .note
     public var sharedDocumentPrefix = false
     public var includeStreamUsage = false
     public var model = "gpt-4.1-mini"
@@ -112,13 +115,14 @@ public struct Configuration: Codable, Equatable {
         presets = Preset.defaults(for: language)
     }
     private enum CodingKeys: String, CodingKey {
-        case sharedDocumentPrefix, includeStreamUsage
+        case resultCache, sharedDocumentPrefix, includeStreamUsage
         case model, apiBaseURL, apiMode, streaming, reasoningEffort, thinking
         case copyFallback, language, presets, presetPromptVersion
     }
     public init(from decoder: Decoder) throws {
         self.init()
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        resultCache = try values.decodeIfPresent(ResultCacheMode.self, forKey: .resultCache) ?? resultCache
         sharedDocumentPrefix = try values.decodeIfPresent(Bool.self, forKey: .sharedDocumentPrefix) ?? sharedDocumentPrefix
         includeStreamUsage = try values.decodeIfPresent(Bool.self, forKey: .includeStreamUsage) ?? includeStreamUsage
         model = try values.decodeIfPresent(String.self, forKey: .model) ?? model

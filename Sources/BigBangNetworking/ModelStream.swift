@@ -17,9 +17,7 @@ private final class ChatUsageTail: @unchecked Sendable {
     public func start(_ input: ModelRequest, onUsage: (@MainActor (ModelUsage) -> Void)? = nil,
                       receive: @escaping @MainActor (StreamEvent) -> Void) throws {
         let language = input.configuration.language
-        try input.configuration.validate()
-        guard !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ValidationError("当前没有选中的文本。") }
-        guard !input.configuration.requiresAPIKey || !input.apiKey.isEmpty else { throw ValidationError("请前往“设置 → 模型服务”保存 API 密钥。") }
+        try input.validateForSending()
         let urlRequest = try input.urlRequest()
         cancel()
         let token = UUID()
@@ -127,5 +125,13 @@ private final class ChatUsageTail: @unchecked Sendable {
         case 429: return "额度不足或请求过于频繁，请稍后重试。"
         default: return "API 请求失败（HTTP \(status)），请检查服务状态。"
         }
+    }
+}
+
+extension ModelRequest {
+    public func validateForSending() throws {
+        try configuration.validate()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ValidationError("当前没有选中的文本。") }
+        guard !configuration.requiresAPIKey || !apiKey.isEmpty else { throw ValidationError("请前往“设置 → 模型服务”保存 API 密钥。") }
     }
 }

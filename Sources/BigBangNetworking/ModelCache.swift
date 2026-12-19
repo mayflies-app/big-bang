@@ -1,0 +1,232 @@
+import BigBangCore
+import Combine
+import CryptoKit
+import Foundation
+
+public struct CacheStatistics {
+    public fileprivate(set) var localHits = 0
+    public fileprivate(set) var coalescedRequests = 0
+    public fileprivate(set) var completedRequests = 0
+    public private(set) var inputTokens: Int?
+    public private(set) var outputTokens: Int?
+    public private(set) var cachedTokens: Int?
+    private var measuredInput = 0
+    private var firstText = 0
+    private var firstTextCount = 0
+    private var duration = 0
+
+    public var hitRate: Double? {
+        measuredInput > 0 ? Double(cachedTokens ?? 0) / Double(measuredInput) : nil
+    }
+    public var averageFirstTextMS: Int? { firstTextCount > 0 ? firstText / firstTextCount : nil }
+    public var averageDurationMS: Int? { completedRequests > 0 ? duration / completedRequests : nil }
+
+    fileprivate mutating func record(usage: ModelUsage?, first: Duration?, elapsed: Duration) {
+        func milliseconds(_ d: Duration) -> Int {
+            Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000)
+        }
+        completedRequests += 1
+        duration += milliseconds(elapsed)
+        if let first {
+            firstTextCount += 1
+            firstText += milliseconds(first)
+        }
+        // Optional provider data is untrusted. Keep the numerator and denominator paired.
+        guard let usage, (0...Int.max - (inputTokens ?? 0)).contains(usage.inputTokens) else { return }
+        inputTokens = (inputTokens ?? 0) + usage.inputTokens
+        if let output = usage.outputTokens, (0...Int.max - (outputTokens ?? 0)).contains(output) {
+            outputTokens = (outputTokens ?? 0) + output
+        }
+        if let cached = usage.cachedTokens, (0...usage.inputTokens).contains(cached) {
+            cachedTokens = (cachedTokens ?? 0) + cached
+            measuredInput += usage.inputTokens
+        }
+    }
+}
+
+/// Active notes share a transport only in All Notes mode. Completed entries are least recently used first.
+@MainActor public final class ModelCache: ObservableObject {
+    public static let shared = ModelCache()
+    @Published public private(set) var statistics = CacheStatistics()
+
+    fileprivate struct Key: Equatable {
+        let note: UUID?
+        let digest: SHA256.Digest
+    }
+    struct Lookup {
+        public let result: String?
+        fileprivate let key: Key?
+        fileprivate let generation: UUID
+        fileprivate let statisticsSession: UUID
+        fileprivate let start: ContinuousClock.Instant
+    }
+    private struct Entry {
+        let key: Key
+        let output: String
+        let started: ContinuousClock.Instant
+        let expires: ContinuousClock.Instant
+    }
+    @MainActor private final class Pending {
+        let lookup: Lookup
+        let stream = ModelStream()
+        var receivers: [UUID: @MainActor (StreamEvent) -> Void] = [:]
+        var usage: ModelUsage?
+        var firstText: ContinuousClock.Instant?
+        // nil disables both late joins and storage, while existing notes keep streaming.
+        var replay: String?
+
+        init(_ lookup: Lookup) {
+            self.lookup = lookup
+            replay = lookup.key == nil ? nil : ""
+        }
+    }
+    private var active: [UUID: Pending] = [:]
+    private var entries: [Entry] = []
+    private var generation = UUID()
+    private var statisticsSession = UUID()
+    private let capacity: Int
+    private let byteLimit: Int
+    private let now: () -> ContinuousClock.Instant
+    private var expiry: Task<Void, Never>?
+
+    init(capacity: Int = 32, byteLimit: Int = 4 * 1024 * 1024,
+         now: @escaping () -> ContinuousClock.Instant = { .now }) {
+        self.capacity = capacity
+        self.byteLimit = byteLimit
+        self.now = now
+    }
+
+    /// Returns a completed local result synchronously, or delivers the live stream to receive.
+    public func start(_ request: ModelRequest, note: UUID, refresh: Bool = false,
+                      receive: @escaping @MainActor (StreamEvent) -> Void) throws -> String? {
+        cancel(note: note)
+        let lookup = try begin(request, note: note, refresh: refresh)
+        if let result = lookup.result { return result }
+        if let key = lookup.key, key.note == nil,
+           let existing = active.values.first(where: { $0.lookup.key == key && $0.replay != nil }) {
+            if refresh {
+                // Keep existing readers connected, but only the new generation may be reused.
+                existing.replay = nil
+            } else {
+                existing.receivers[note] = receive
+                active[note] = existing
+                statistics.coalescedRequests += 1
+                if let prefix = existing.replay, !prefix.isEmpty { receive(.delta(prefix)) }
+                return nil
+            }
+        }
+
+        let pending = Pending(lookup)
+        pending.receivers[note] = receive
+        try pending.stream.start(request, onUsage: { [weak pending] in pending?.usage = $0 }) {
+            [weak self, weak pending] event in
+            guard let self, let pending else { return }
+            self.deliver(event, to: pending)
+        }
+        active[note] = pending
+        return nil
+    }
+
+    private func deliver(_ event: StreamEvent, to pending: Pending) {
+        let terminal: Bool
+        switch event {
+        case .delta(let text):
+            terminal = false
+            if pending.firstText == nil { pending.firstText = now() }
+            if let size = pending.replay?.utf8.count {
+                if text.utf8.count <= byteLimit - size { pending.replay?.append(text) }
+                else { pending.replay = nil }
+            }
+        case .completed:
+            terminal = true
+            complete(pending.lookup, output: pending.replay, usage: pending.usage, firstText: pending.firstText)
+        case .failed:
+            terminal = true
+        }
+        // A receiver may restart synchronously while others still await this terminal.
+        if terminal { pending.replay = nil }
+        // A receiver can synchronously stop or replace another note's subscription.
+        for (note, receive) in pending.receivers where active[note] === pending {
+            if terminal { active[note] = nil }
+            receive(event)
+        }
+    }
+
+    public func cancel(note: UUID) {
+        guard let pending = active.removeValue(forKey: note) else { return }
+        pending.receivers[note] = nil
+        if pending.receivers.isEmpty { pending.stream.cancel() }
+    }
+
+    func begin(_ request: ModelRequest, note: UUID, refresh: Bool = false) throws -> Lookup {
+        try request.validateForSending()
+        let config = request.configuration
+        let start = now()
+        guard config.resultCache != .off else {
+            return Lookup(result: nil, key: nil, generation: generation, statisticsSession: statisticsSession, start: start)
+        }
+        // An ordered array preserves field boundaries, whitespace and distinct Unicode encodings.
+        let fields = [config.apiBaseURL, config.apiMode.rawValue, config.model, String(config.streaming),
+                      config.effectiveThinking.rawValue, config.reasoningEffort.rawValue, config.language.rawValue,
+                      request.sharedDocumentTask ?? "", request.instructions, request.text, request.apiKey]
+        let key = Key(note: config.resultCache == .note ? note : nil,
+                      digest: SHA256.hash(data: try JSONEncoder().encode(fields)))
+        var result: String?
+        if let index = entries.firstIndex(where: { $0.key == key }) {
+            let entry = entries.remove(at: index)
+            if !refresh && entry.expires > start {
+                entries.append(entry)
+                result = entry.output
+                statistics.localHits += 1
+            }
+        }
+        return Lookup(result: result, key: key, generation: generation, statisticsSession: statisticsSession, start: start)
+    }
+
+    /// Called only on a successful terminal event. Cancellation and partial responses never reach here.
+    func complete(_ lookup: Lookup, output: String?, usage: ModelUsage? = nil,
+                  firstText: ContinuousClock.Instant? = nil) {
+        guard lookup.statisticsSession == statisticsSession, lookup.result == nil, output?.isEmpty != true else { return }
+        let end = now()
+        statistics.record(usage: usage, first: firstText.map { lookup.start.duration(to: $0) },
+                          elapsed: lookup.start.duration(to: end))
+        // A slow request from another note must not replace a more recent retry.
+        guard lookup.generation == generation, let key = lookup.key, let output, output.utf8.count <= byteLimit,
+              !entries.contains(where: { $0.key == key && $0.started > lookup.start }) else { return }
+        entries.removeAll { $0.key == key || $0.expires <= end }
+        entries.append(Entry(key: key, output: output, started: lookup.start, expires: end + .seconds(600)))
+        var bytes = entries.reduce(0) { $0 + $1.output.utf8.count }
+        while entries.count > capacity || bytes > byteLimit { bytes -= entries.removeFirst().output.utf8.count }
+        scheduleExpiry()
+    }
+
+    public func close(note: UUID) {
+        cancel(note: note)
+        entries.removeAll { $0.key.note == note }
+    }
+
+    public func invalidate() {
+        generation = UUID()
+        for pending in active.values { pending.replay = nil }
+        expiry?.cancel()
+        entries.removeAll()
+    }
+
+    public func reset() {
+        invalidate()
+        statisticsSession = UUID()
+        statistics = CacheStatistics()
+    }
+
+    private func scheduleExpiry() {
+        expiry?.cancel()
+        guard let deadline = entries.map(\.expires).min() else { return }
+        expiry = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            guard let self else { return }
+            let time = self.now()
+            self.entries.removeAll { $0.expires <= time }
+            self.scheduleExpiry()
+        }
+    }
+}
