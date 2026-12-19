@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import Carbon
 import BigBangCore
+import BigBangNetworking
 import BigBangSelection
 import CryptoKit
 
@@ -181,11 +182,23 @@ import CryptoKit
                 let old = self.store.configuration
                 try self.hotKeys.register(config.presets)
                 do {
-                    if !key.isEmpty { try Keychain.save(key) }
+                    if !key.isEmpty {
+                        try Keychain.save(key)
+                        ModelCache.shared.invalidate()
+                    }
                     try self.store.save(config)
                 } catch { try? self.hotKeys.register(old.presets); throw error }
+                // The exact prompt, language and effective generation options are part of the key.
+                // Renaming, reordering or editing one preset should not evict other presets.
+                if old.resultCache != config.resultCache || old.apiBaseURL != config.apiBaseURL ||
+                    old.apiMode != config.apiMode || old.model != config.model {
+                    ModelCache.shared.invalidate()
+                }
                 if old.language != config.language || old.presets != config.presets { self.refreshLocalization() }
-            }, deleteKey: { try Keychain.delete() })
+            }, deleteKey: {
+                try Keychain.delete()
+                ModelCache.shared.invalidate()
+            })
         }
         guard let settingsEditor else { return }
         do { settingsEditor.hasKey = !(try Keychain.read()).isEmpty }
@@ -418,8 +431,21 @@ import CryptoKit
             guard element.object.responds(to: selector) else { return nil }
             return element.object.perform(selector)?.takeUnretainedValue() as? String
         }
-        func versionText() -> String? {
-            guard let element = accessibilityElement(in: preview, identifier: "app.version") else { return nil }
+        func snapshotCacheSettings(_ language: String) async {
+            guard let view = preview.contentView, let scroll = scrollView(in: view),
+                  let document = scroll.documentView else { return }
+            let clip = scroll.contentView
+            let origin = clip.bounds.origin
+            let bottom = document.isFlipped ? document.bounds.maxY - clip.bounds.height : document.bounds.minY
+            clip.scroll(to: NSPoint(x: origin.x, y: bottom))
+            scroll.reflectScrolledClipView(clip)
+            try? await Task.sleep(for: .milliseconds(180))
+            snapshot(preview, name: "settings-cache-\(language).png", includeFrame: true)
+            clip.scroll(to: origin)
+            scroll.reflectScrolledClipView(clip)
+        }
+        func staticText(_ identifier: String = "app.version") -> String? {
+            guard let element = accessibilityElement(in: preview, identifier: identifier) else { return nil }
             for attribute in ["accessibilityValue", "accessibilityLabel"] {
                 let selector = NSSelectorFromString(attribute)
                 if element.object.responds(to: selector),
@@ -474,8 +500,8 @@ import CryptoKit
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let versionValue = build.isEmpty ? version : "\(version) (\(build))"
             checks["chineseSettingsVersionMatchesBundle"] = !version.isEmpty &&
-                versionText() == "版本 \(versionValue)"
-            print("DIAGNOSTIC: settings-version language=zh-Hans expected=版本 \(versionValue) observed=\(versionText() ?? "<missing>")")
+                staticText() == "版本 \(versionValue)"
+            print("DIAGNOSTIC: settings-version language=zh-Hans expected=版本 \(versionValue) observed=\(staticText() ?? "<missing>")")
             snapshot(preview, name: "settings-general-zh.png", includeFrame: true)
             checks["loginToggleRegistersThroughController"] = press("settings.launchAtLogin") && controller.status == .enabled && manager.registrations == 1
             checks["loginToggleUnregistersThroughController"] = press("settings.launchAtLogin") && controller.status == .disabled && manager.removals == 1
@@ -484,9 +510,9 @@ import CryptoKit
                 label(preview, "settings.section.general") == "General" && label(preview, "settings.launchAtLogin") == "Launch at Login"
             }
             checks["englishSettingsVersionMatchesBundle"] = await waitFor {
-                !version.isEmpty && versionText() == "Version \(versionValue)"
+                !version.isEmpty && staticText() == "Version \(versionValue)"
             }
-            print("DIAGNOSTIC: settings-version language=en expected=Version \(versionValue) observed=\(versionText() ?? "<missing>")")
+            print("DIAGNOSTIC: settings-version language=en expected=Version \(versionValue) observed=\(staticText() ?? "<missing>")")
             checks["languagePersistsAcrossStoreReload"] = SettingsStore(defaults: defaults).configuration == isolatedStore.configuration
             checks["englishApplicationTitleAndNoStatusTooltip"] = preview.title == "Big Bang Settings" &&
                 note.window?.title == "Big Bang · 📝 Summarize" &&
@@ -610,12 +636,32 @@ import CryptoKit
                 statusItem.button != nil && statusItem.button?.toolTip == nil
             _ = press("settings.section.connection")
             checks["englishConnectionLabelsRendered"] = await waitFor { label(preview, "settings.endpoint") == "API Base URL" }
+            checks["cacheControlsAvailable"] = await waitFor {
+                accessibilityElement(in: preview, identifier: "settings.resultCache") != nil &&
+                accessibilityElement(in: preview, identifier: "settings.cache.hitRate") != nil &&
+                accessibilityElement(in: preview, identifier: "settings.cache.coalescedRequests") != nil &&
+                accessibilityElement(in: preview, identifier: "settings.sharedDocumentPrefix") != nil &&
+                accessibilityElement(in: preview, identifier: "settings.includeStreamUsage") == nil &&
+                isolatedStore.configuration.apiMode == .responses &&
+                isolatedStore.configuration.resultCache == .note
+            }
+            for scope in [ResultCacheMode.off, .shared, .note] {
+                editor.draft.resultCache = scope
+                let expected = L10n.string("settings.cache.\(scope.rawValue).detail", language: .english)
+                checks["cacheScopeDetail." + scope.rawValue] = await waitFor {
+                    staticText("settings.cache.scopeDetail") == expected && !expected.hasPrefix("settings.cache.")
+                }
+            }
+            checks["responsesPrefixOptIn"] = !isolatedStore.configuration.sharedDocumentPrefix &&
+                press("settings.sharedDocumentPrefix") && isolatedStore.configuration.sharedDocumentPrefix
+            checks["cacheResetAction"] = press("settings.cache.reset")
             checks["englishStreamingLabel"] = label(preview, "settings.streaming") == "Stream Output"
             checks["englishGenerationOptions"] = await waitFor {
                 accessibilityElement(in: preview, identifier: "settings.reasoningEffort") != nil &&
                     accessibilityElement(in: preview, identifier: "settings.thinking") == nil
             }
             snapshot(preview, name: "settings-connection-en.png", includeFrame: true)
+            await snapshotCacheSettings("en")
             checks["streamingToggleSavesImmediately"] = press("settings.streaming") && !isolatedStore.configuration.streaming
             _ = press("settings.streaming")
             checks["streamingReenabled"] = isolatedStore.configuration.streaming
@@ -625,6 +671,30 @@ import CryptoKit
                 accessibilityElement(in: preview, identifier: "settings.thinking") != nil &&
                     isolatedStore.configuration.streaming
             }
+            checks["customChatCacheControls"] = await waitFor {
+                accessibilityElement(in: preview, identifier: "settings.sharedDocumentPrefix") != nil &&
+                accessibilityElement(in: preview, identifier: "settings.includeStreamUsage") != nil &&
+                isolatedStore.configuration.sharedDocumentPrefix
+            }
+            checks["customChatUsageOptIn"] = !isolatedStore.configuration.includeStreamUsage &&
+                press("settings.includeStreamUsage") && isolatedStore.configuration.includeStreamUsage
+            _ = press("settings.streaming")
+            checks["nonStreamingHidesUsageOption"] = await waitFor {
+                accessibilityElement(in: preview, identifier: "settings.includeStreamUsage") == nil &&
+                isolatedStore.configuration.includeStreamUsage && !isolatedStore.configuration.streaming
+            }
+            _ = press("settings.streaming")
+            checks["streamingRestoresUsageOption"] = await waitFor {
+                accessibilityElement(in: preview, identifier: "settings.includeStreamUsage") != nil
+            }
+            _ = press("settings.includeStreamUsage")
+            editor.draft.apiBaseURL = "https://api.openai.com/v1"
+            checks["openAIChatCacheControls"] = await waitFor {
+                accessibilityElement(in: preview, identifier: "settings.sharedDocumentPrefix") != nil &&
+                accessibilityElement(in: preview, identifier: "settings.includeStreamUsage") == nil
+            }
+            checks["chatPrefixOptOut"] = press("settings.sharedDocumentPrefix") && !isolatedStore.configuration.sharedDocumentPrefix
+            editor.draft.apiBaseURL = "https://gateway.example/v1"
             _ = press("settings.api.responses")
             editor.draft.model = ""; editor.flush()
             checks["englishValidationErrorVisible"] = await waitFor {
@@ -639,6 +709,12 @@ import CryptoKit
             checks["languageSwitchBackPreservesCustomPreset"] = press("settings.language.zh-Hans") &&
                 isolatedStore.configuration.language == .simplifiedChinese && isolatedStore.configuration.presets.last == custom &&
                 isolatedStore.configuration.presets.first?.name == "🌐 翻译"
+            _ = press("settings.section.connection")
+            checks["chineseCacheScopeDetail"] = await waitFor {
+                staticText("settings.cache.scopeDetail") == L10n.string("settings.cache.note.detail", language: .simplifiedChinese)
+            }
+            snapshot(preview, name: "settings-connection-zh.png", includeFrame: true)
+            await snapshotCacheSettings("zh")
             checks["chineseAssistantPresetAvailable"] =
                 isolatedStore.configuration.presets[3].name == "🤖 助手" &&
                 statusItem.menu?.items.contains(where: { $0.title == "🤖 助手    ⌃⌥`" }) == true &&

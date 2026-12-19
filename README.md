@@ -47,11 +47,11 @@ Turn on **Direct Input** for any preset in **Settings → Presets**. Its shortcu
 
 Selection capture follows keyboard focus, including nonactivating windows such as the preview opened from a screenshot thumbnail. If the focused control does not expose its selection through Accessibility, enabling **Read via Clipboard** lets Big Bang send ⌘C to that control's application and restore the clipboard's original formats. Changing focus during capture cancels the read so text from another window is not used.
 
-Select a different preset in a note's title to replace its result using the same original input. A running request is cancelled before the replacement starts. Retry uses the current preset and its latest saved prompt. To process text selected inside a note in a new note, use a shortcut whose preset has Direct Input off.
+Select a different preset in a note's title to replace its result using the same original input. The note stops receiving the previous response before processing the new preset. Retry uses the current preset and its latest saved prompt. To process text selected inside a note in a new note, use a shortcut whose preset has Direct Input off.
 
-Click **Edit Input** beside Retry to return the note's latest submitted input to the text editor. This cancels any running request and keeps the current preset. Choose **Back to Result** to discard draft changes and restore the previous result, preset, reading position and text selection without another request; a cancelled request stays stopped. Returning also restores keyboard focus to the result unless you have moved focus elsewhere. Or edit the text, then click **Submit** or press **⌘Enter** to replace the result in the same note. Subsequent retries use the edited input.
+Click **Edit Input** beside Retry to return the note's latest submitted input to the text editor. This stops updates to the note and keeps the current preset. Choose **Back to Result** to discard draft changes and restore the previous result, preset, reading position and text selection without another request; a cancelled request stays stopped. Returning also restores keyboard focus to the result unless you have moved focus elsewhere. Or edit the text, then click **Submit** or press **⌘Enter** to replace the result in the same note. Subsequent retries use the edited input.
 
-Notes grow with streaming text, then scroll when they reach the available height. Scrolling away from the bottom or selecting text pauses following. Click **Jump to Latest** to return to the bottom and resume following; the context menu also controls Follow Output. Stopping a request keeps its partial result and shows **Stopped** in the header; retrying clears the notice. Copy Result copies the original Markdown. Closing a note cancels its request and discards its contents. Up to eight notes can stay open.
+Notes grow with streaming text, then scroll when they reach the available height. Scrolling away from the bottom or selecting text pauses following. Click **Jump to Latest** to return to the bottom and resume following; the context menu also controls Follow Output. Stopping a request keeps its partial result and shows **Stopped** in the header; retrying clears the notice. Copy Result copies the original Markdown. Closing a note clears its private results and stops delivery to that note. A shared request continues while another note is using it. Up to eight notes can stay open.
 
 ### Model service
 
@@ -76,6 +76,22 @@ In **Settings → Model Service**, scroll below the API key to adjust how respon
 All presets follow the global settings by default. In **Settings → Presets**, turn on **Custom Reasoning** beside **Direct Input** to choose a separate effort and, where supported, Thinking mode. For example, choose **Off** for translation on a model supporting `none`, or set **Thinking** to **Off** on a service using that extension. Choose **medium** for explanation or summarization. **Service Default** omits the corresponding parameter. Turn off **Custom Reasoning** to follow the global settings again without losing your choices. Streaming remains global.
 
 The app does not automatically resend a rejected request. If a provider rejects an option, restore the service defaults and retry.
+
+### Result reuse and model usage
+
+In **Settings → Model Service**, scroll below the generation options to **Local Result Cache**.
+
+- **This Note Only** (default) lets you switch back to a completed result in the same note. Closing the note clears its cache.
+- **All Notes** reuses matching results even after the original note closes. If the same request is already running, a new note receives the text generated so far and follows the rest of the response. Stopping or closing one note leaves the others running.
+- **Off** sends a new request each time. **Retry** always requests a fresh answer in every mode.
+
+A **Cached** label means Big Bang reused a local result without contacting the model. Results stay in memory for up to 10 minutes, with a combined limit of 32 entries and 4 MiB of UTF-8 output. Only completed responses qualify. Changes to the text, prompt, service, key or generation settings prevent stale matches.
+
+**Usage Statistics** counts completed results reused locally, requests joined during generation and successful network requests separately. For example, if three notes share one generation, you’ll see two requests joined and one successful network request when it finishes. The server hit rate is the share of input tokens served from the provider's cache across requests with reported cache data. Missing usage is shown as a dash. Timing averages cover successful network requests, including time to first visible text. **Clear Local Cache and Reset Stats** leaves open notes intact.
+
+Big Bang requests [streaming usage](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/) automatically for OpenAI Chat Completions. For other Chat Completions services with streaming enabled, turn on **Request Streaming Usage** only if the service supports `stream_options.include_usage`. Leave it off if the service already reports usage. If the provider rejects that option, turn it off and retry.
+
+**Optimize Long Text Caching (Experimental)** works with both Responses and Chat Completions, including custom endpoints. It is off by default. Enable it if you often translate, explain and summarize the same long document. At 4,096 UTF-8 bytes or more, these built-in tasks can share a common instruction block and original text, with the task selector at the end. This adds instructions and may change results. Short inputs, modified prompts, custom presets and Assistant keep the usual request format. For matching requests to the official OpenAI API, Big Bang also sets `prompt_cache_key` using only the shared instruction version and app language. Server-side savings depend on the provider and model. See [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching/) and [DeepSeek context caching](https://api-docs.deepseek.com/guides/kv_cache/).
 
 ### Settings and appearance
 

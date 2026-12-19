@@ -2,7 +2,11 @@
 
 ## Local Data
 
-API keys use the macOS Keychain service `app.mayfiles.BigBang.openai`. Model settings, endpoints, interface choices and presets use macOS user defaults. Note contents remain in memory and are discarded when closed.
+API keys use the macOS Keychain service `app.mayfiles.BigBang.openai`. Model settings, endpoints, interface choices and presets use macOS user defaults. Closing a note removes its private in-memory results. If you choose **All Notes** in Model Service settings, completed outputs can remain in memory for reuse for up to 10 minutes after generation, even after you close the note. Outputs can contain parts of the original input. The cache stores request digests and outputs. It does not save raw inputs or credentials as cache keys.
+
+With **All Notes**, notes making identical requests can share one model response. A note that joins while generation is in progress receives the text already generated. Stopping or closing one note ends its participation. Big Bang cancels the network request when the last participating note stops or closes. **Retry** always starts a new request.
+
+Cache and usage statistics stay in the app process. **Clear Local Cache and Reset Stats** removes cached outputs and counters without changing visible notes. Quitting clears both. Provider-side caching is independent of these controls.
 
 Keys are not written to settings, command lines or logs. Changing another setting does not rewrite the key. The app does not display raw error response bodies.
 

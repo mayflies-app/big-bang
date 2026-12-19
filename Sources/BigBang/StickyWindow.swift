@@ -41,7 +41,8 @@ import BigBangNetworking
         }) else { return preset.name }
         return Preset.defaults(for: language).first(where: { $0.builtIn == builtIn })?.name ?? preset.name
     }
-    let service = ModelStream()
+    private let cacheScope = UUID()
+    fileprivate var retrying = false
     var submit: (() -> Void)?
     var editInput: (() -> Void)?
     var cancelEdit: (() -> Void)?
@@ -70,7 +71,7 @@ import BigBangNetworking
     func editResult(readingPosition: StickyReadingPosition? = nil) {
         guard !awaitingInput && !capturingSelection else { return }
         // A partial result can be restored, but its cancelled request must stay stopped.
-        if running { stop() } else { service.cancel() }
+        if running { stop() } else { ModelCache.shared.cancel(note: cacheScope) }
         resultBeforeEditing = ResultSnapshot(preset: preset, source: source, output: output,
                                             state: state, error: error, autoScroll: autoScroll,
                                             readingPosition: readingPosition)
@@ -107,14 +108,13 @@ import BigBangNetworking
     func usePreset(_ preset: Preset) { self.preset = preset }
     func start(configuration: Configuration, key: String) {
         clearReadingRestoration()
-        // Invalidate the old stream even when validating the new request fails.
-        service.cancel()
         language = configuration.language
         autoScroll = true
         contentOverflows = false
         output = ""; error = nil; state = "连接中…"; running = true
         do {
-            try service.start(.init(text: source, preset: preset, configuration: configuration, apiKey: key)) { [weak self] event in
+            let request = ModelRequest(text: source, preset: preset, configuration: configuration, apiKey: key)
+            let cached = try ModelCache.shared.start(request, note: cacheScope, refresh: retrying) { [weak self] event in
                 guard let self, self.running else { return }
                 switch event {
                 case .delta(let text):
@@ -124,9 +124,18 @@ import BigBangNetworking
                 case .failed(let message): self.running = false; self.state = "请求失败"; self.error = message
                 }
             }
+            if let cached {
+                output = cached
+                running = false
+                state = "已复用"
+            }
         } catch { running = false; state = "请求失败"; self.error = error.localizedDescription }
     }
-    func stop() { service.cancel(); running = false; state = "已停止" }
+    func closeSession() {
+        stop()
+        ModelCache.shared.close(note: cacheScope)
+    }
+    func stop() { ModelCache.shared.cancel(note: cacheScope); running = false; state = "已停止" }
 }
 
 struct StickyView: View {
@@ -146,12 +155,12 @@ struct StickyView: View {
                     ProgressView().controlSize(.mini).frame(width: 14, height: 14).padding(.leading, 5)
                         .accessibilityLabel(model.displayedState)
                 } else if !model.awaitingInput && !model.capturingSelection &&
-                            !model.output.isEmpty && model.error == nil && model.state == "已停止" {
+                            !model.output.isEmpty && model.error == nil && (model.state == "已停止" || model.state == "已复用") {
                     Text(model.displayedState)
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                         .lineLimit(1).fixedSize().padding(.leading, 5)
                         .accessibilityLabel(model.displayedState)
-                        .accessibilityIdentifier("sticky.stopped-state")
+                        .accessibilityIdentifier(model.state == "已停止" ? "sticky.stopped-state" : "sticky.cached-state")
                 }
                 if let error = model.displayedError {
                     Button { errorRevealRequest = UUID() } label: {
@@ -639,6 +648,8 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
             self.cancelOutputFocus()
             let latest = configuration()
             let preset = latest.presets.first { $0.id == self.model.preset.id } ?? self.model.preset
+            self.model.retrying = true
+            defer { self.model.retrying = false }
             restart(self, preset: preset, configuration: latest)
         }
         model.editInput = { [weak self] in
@@ -764,7 +775,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         cancelSelectionCapture()
         pendingResize?.cancel(); pendingResize = nil
         outputView(in: hostingView)?.dispose()
-        model.stop(); onClose?()
+        model.closeSession(); onClose?()
     }
     func windowDidResize(_ notification: Notification) { (window as? StickyPanel)?.roundWindowFrame() }
     func windowDidResignKey(_ notification: Notification) { cancelOutputFocus() }

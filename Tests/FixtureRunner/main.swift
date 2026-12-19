@@ -19,7 +19,10 @@ do {
         var data = try Data(contentsOf: URL(fileURLWithPath: reportPath))
         if presetSwitch, var report = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
             let requests = fixture.recordedRequests
-            let expected = ["fixture-preset-A", "fixture-preset-B", "fixture-preset-B", "fixture-preset-C", "fixture-preset-B", "fixture-preset-C", "fixture-preset-C", "fixture-preset-A", "fixture-preset-A"]
+            // Switching back to B after cancelling C reuses B. Explicit retries still reach the server.
+            let switches = ["fixture-preset-A", "fixture-preset-B", "fixture-preset-B", "fixture-preset-C", "fixture-preset-C", "fixture-preset-C", "fixture-preset-A", "fixture-preset-A"]
+            // The two simultaneous notes share A. Only the initial generation and explicit retry reach HTTP.
+            let expected = switches + ["fixture-preset-A", "fixture-preset-A"]
             var requestChecks: [String: Bool] = [:]
             for (name, route) in [("responses", "/responses"), ("chatCompletions", "/chat/completions")] {
                 let modeRequests = requests.filter { $0.path.hasSuffix(route) }
@@ -33,6 +36,10 @@ do {
                 }
                 requestChecks[name + ".httpRequestsKeepOriginalInput"] = input.count == expected.count && input.allSatisfy { $0 == "preset-switch-input" }
                 requestChecks[name + ".httpInstructionsMatchActions"] = instructions == expected.map(Optional.some)
+                let models = modeRequests.map { $0.body["model"] as? String }
+                let expectedModels = Array(repeating: "test-model", count: switches.count) + ["shared-cache-test-model", "shared-cache-test-model"]
+                requestChecks[name + ".shared.httpSequence"] = models == expectedModels.map(Optional.some)
+                report[name + ".shared.recordedHTTPRequestCount"] = models.filter { $0 == "shared-cache-test-model" }.count
                 report[name + ".recordedHTTPInstructions"] = instructions.map { $0 ?? "<missing>" }
                 report[name + ".recordedHTTPRequestCount"] = modeRequests.count
             }

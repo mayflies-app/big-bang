@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Combine
 import BigBangCore
+import BigBangNetworking
 import BigBangSelection
 
 /// Packaged, native-control verification against the owned loopback fixture.
@@ -11,6 +12,7 @@ import BigBangSelection
         var checks: [String: Bool] = [:]
         var diagnostics: [String: Any] = [:]
         for mode in APIMode.allCases {
+            ModelCache.shared.reset()
             let a = Preset(name: "Fixture A", prompt: "fixture-preset-A", shortcut: Shortcut(keyCode: 18, modifiers: 6144, label: "⌃⌥1"))
             let b = Preset(name: "Fixture B", prompt: "fixture-preset-B", shortcut: Shortcut(keyCode: 19, modifiers: 6144, label: "⌃⌥2"))
             let c = Preset(name: "Fixture C", prompt: "fixture-preset-C", shortcut: Shortcut(keyCode: 20, modifiers: 6144, label: "⌃⌥3"))
@@ -67,6 +69,13 @@ import BigBangSelection
             local["rapidFirstNativeSelection"] = select(c.id, in: button)
             local["rapidFirstRequestActuallyStreams"] = await waitFor { note.model.output == "C first" && note.model.running }
             local["rapidSecondNativeSelection"] = select(b.id, in: button)
+            local["switchBackReusesCompletedResult"] = note.model.state == "已复用" && !note.model.running
+            let stats = ModelCache.shared.statistics
+            local["onlySuccessfulNetworkRequestsCounted"] = stats.localHits == 1 && stats.completedRequests == 2 &&
+                stats.averageFirstTextMS != nil && stats.averageDurationMS != nil
+            local["providerUsageExcludesLocalHits"] = mode == .chatCompletions ?
+                stats.inputTokens == 256 && stats.cachedTokens == 192 && stats.outputTokens == 16 && stats.hitRate == 0.75 :
+                stats.inputTokens == nil && stats.hitRate == nil
             local["rapidSecondSelectionWins"] = await waitFor { !note.model.running && note.model.output == "B first\nB complete" }
             try? await Task.sleep(for: .milliseconds(550))
             local["rapidCancelledTailCannotPolluteOutput"] = note.model.output == "B first\nB complete" && note.model.preset.id == b.id
@@ -379,6 +388,9 @@ import BigBangSelection
             let expected = ["fixture-preset-A", "fixture-preset-B", "fixture-preset-B", "fixture-preset-C", "fixture-preset-B", "fixture-preset-C", "fixture-preset-C", "fixture-preset-A", "fixture-preset-A"]
             local["requestStartSequenceMatchesUserActions"] = starts == expected && sources.allSatisfy { $0 == "preset-switch-input" }
             diagnostics[mode.rawValue + ".startedInstructions"] = starts
+            for (name, passed) in await verifySharedRequests(configuration, preset: a) {
+                local["shared." + name] = passed
+            }
             for (name, passed) in local { checks[mode.rawValue + "." + name] = passed }
         }
         var report: [String: Any] = checks
@@ -411,6 +423,47 @@ import BigBangSelection
             return
         }
         NSApp.terminate(nil)
+    }
+
+    private static func verifySharedRequests(_ original: Configuration, preset: Preset) async -> [String: Bool] {
+        ModelCache.shared.reset()
+        var configuration = original
+        configuration.presets = [preset]
+        configuration.resultCache = .shared
+        configuration.model = "shared-cache-test-model"
+        let first = StickyWindow(preset: preset, source: "preset-switch-input", offset: 0)
+        let second = StickyWindow(preset: preset, source: "preset-switch-input", offset: 1)
+        for note in [first, second] {
+            note.configureProcessing(configuration: { configuration }, readKey: { "local-test-key" })
+            note.showWindow(nil)
+        }
+        defer {
+            first.window?.close()
+            second.window?.close()
+        }
+        var checks: [String: Bool] = [:]
+        let answer = "A first\nA complete"
+        first.model.start(configuration: configuration, key: "local-test-key")
+        checks["firstDelta"] = await waitFor { first.model.running && first.model.output == "A first" }
+        second.model.start(configuration: configuration, key: "local-test-key")
+        checks["lateJoinReplaysPrefix"] = await waitFor {
+            second.model.running && second.model.output == "A first" && ModelCache.shared.statistics.coalescedRequests == 1
+        }
+        first.model.stop()
+        checks["subscriberCompletesIndependently"] = await waitFor {
+            !second.model.running && second.model.output == answer && second.model.error == nil
+        }
+        checks["stoppedSubscriberKeepsPartialOutput"] = !first.model.running && first.model.state == "已停止" &&
+            first.model.output == "A first"
+        first.model.start(configuration: configuration, key: "local-test-key")
+        checks["completedResultReused"] = !first.model.running && first.model.output == answer &&
+            first.model.state == "已复用" && ModelCache.shared.statistics.completedRequests == 1
+        first.model.retry?()
+        checks["retryStartsFreshStream"] = await waitFor { first.model.running && first.model.output == "A first" }
+        checks["retryCompletes"] = await waitFor { !first.model.running && first.model.output == answer && first.model.error == nil }
+        let stats = ModelCache.shared.statistics
+        checks["counts"] = stats.completedRequests == 2 && stats.coalescedRequests == 1 && stats.localHits == 1
+        return checks
     }
 
     private static func waitFor(_ condition: () -> Bool) async -> Bool {

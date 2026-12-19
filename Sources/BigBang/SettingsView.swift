@@ -3,6 +3,7 @@ import SwiftUI
 import Carbon
 import Combine
 import BigBangCore
+import BigBangNetworking
 import BigBangSelection
 
 struct ShortcutRecorder: NSViewRepresentable {
@@ -234,7 +235,7 @@ private final class RecorderTitleLabel: NSTextField {
         var detail: String {
             switch self {
             case .general: "选择显示语言和启动方式。"
-            case .connection: "设置模型服务的地址、类型和凭据。"
+            case .connection: "设置模型连接、生成选项和缓存，查看用量。"
             case .presets: "为每个预设设置指令和快捷键。"
             case .selection: "选择如何读取其他应用中的选中文本。"
             }
@@ -514,6 +515,49 @@ private final class RecorderTitleLabel: NSTextField {
             }.font(.system(size: 11)).foregroundStyle(palette.secondary).padding(.top, 1)
             Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
             generationOptions
+            Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
+            cacheOptions
+            Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
+            CacheStatisticsView(language: editor.draft.language, palette: palette)
+        }
+    }
+
+    private var cacheScopeDetail: String {
+        switch editor.draft.resultCache {
+        case .off: "settings.cache.off.detail"
+        case .note: "settings.cache.note.detail"
+        case .shared: "settings.cache.shared.detail"
+        }
+    }
+
+    private var cacheOptions: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(tr("缓存设置")).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            HStack {
+                Text(tr("本地结果缓存")).accessibilityHidden(true)
+                Spacer()
+                Picker(tr("本地结果缓存"), selection: $editor.draft.resultCache) {
+                    Text(tr("关闭")).tag(ResultCacheMode.off)
+                    Text(tr("仅此便签")).tag(ResultCacheMode.note)
+                    Text(tr("所有便签")).tag(ResultCacheMode.shared)
+                }
+                .labelsHidden().frame(width: 180)
+                .accessibilityIdentifier("settings.resultCache")
+            }
+            Text(tr(cacheScopeDetail))
+                .font(.system(size: 11)).foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("settings.cache.scopeDetail")
+            HStack {
+                Text(tr("长文缓存优化（实验性）")).accessibilityHidden(true)
+                Spacer()
+                Toggle(tr("长文缓存优化（实验性）"), isOn: $editor.draft.sharedDocumentPrefix)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    .accessibilityIdentifier("settings.sharedDocumentPrefix")
+            }
+            Text(tr("在翻译、解释和总结之间切换时，服务端可能复用同一篇长文的缓存。仅适用于默认指令和至少 4,096 字节的原文，可能影响生成结果。"))
+                .font(.system(size: 11)).foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -526,6 +570,18 @@ private final class RecorderTitleLabel: NSTextField {
                 Toggle(tr("流式输出"), isOn: $editor.draft.streaming)
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     .accessibilityIdentifier("settings.streaming")
+            }
+            if editor.draft.streaming && editor.draft.apiMode == .chatCompletions && !editor.draft.usesOfficialOpenAIAPI {
+                HStack {
+                    Text(tr("请求流式用量")).accessibilityHidden(true)
+                    Spacer()
+                    Toggle(tr("请求流式用量"), isOn: $editor.draft.includeStreamUsage)
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                        .accessibilityIdentifier("settings.includeStreamUsage")
+                }
+                Text(tr("如果看不到用量，请先确认服务支持 stream_options.include_usage 再开启。若请求被拒绝，请关闭后重试。"))
+                    .font(.system(size: 11)).foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             reasoningControls($editor.draft.reasoning, prefix: "settings")
             Text(tr("不确定时选“服务默认”。提高推理等级可能增加等待时间和费用。"))
@@ -797,6 +853,70 @@ private final class RecorderTitleLabel: NSTextField {
 }
 
 typealias SettingsPalette = MacAppSettingsPalette
+
+@MainActor private struct CacheStatisticsView: View {
+    let language: AppLanguage
+    let palette: SettingsPalette
+    @ObservedObject private var cache = ModelCache.shared
+    @FocusState private var resetFocused: Bool
+
+    init(language: AppLanguage, palette: SettingsPalette) {
+        self.language = language
+        self.palette = palette
+    }
+
+    private func tr(_ key: String) -> String { L10n.string(key, language: language) }
+
+    var body: some View {
+        let stats = cache.statistics
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(tr("用量统计")).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button(tr("清除本地缓存并重置统计")) { cache.reset() }
+                    .buttonStyle(SettingsButtonStyle(palette: palette, focused: resetFocused))
+                    .focused($resetFocused)
+                    .accessibilityIdentifier("settings.cache.reset")
+            }
+            Grid(horizontalSpacing: 24, verticalSpacing: 8) {
+                GridRow {
+                    metric("本地缓存命中次数", stats.localHits.formatted(), "localHits")
+                    metric("合并请求次数", stats.coalescedRequests.formatted(), "coalescedRequests")
+                }
+                GridRow {
+                    metric("API 请求成功次数", stats.completedRequests.formatted(), "completedRequests")
+                        .gridCellColumns(2)
+                }
+                GridRow {
+                    metric("输入 Token", stats.inputTokens?.formatted(), "inputTokens")
+                    metric("输出 Token", stats.outputTokens?.formatted(), "outputTokens")
+                }
+                GridRow {
+                    metric("已缓存的输入 Token", stats.cachedTokens?.formatted(), "cachedTokens")
+                    metric("服务端缓存命中率", stats.hitRate?.formatted(.percent.precision(.fractionLength(1))), "hitRate")
+                }
+                GridRow {
+                    metric("平均首字等待时间", stats.averageFirstTextMS.map { $0.formatted() + " ms" }, "firstText")
+                    metric("平均请求耗时", stats.averageDurationMS.map { $0.formatted() + " ms" }, "duration")
+                }
+            }
+            Text(tr("统计从启动或上次重置开始。“—”表示暂无数据。服务端缓存命中率按输入 Token 占比计算，仅包括返回缓存数据的请求。"))
+                .font(.system(size: 11)).foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func metric(_ label: String, _ value: String?, _ identifier: String) -> some View {
+        HStack {
+            Text(tr(label)).foregroundStyle(palette.secondary)
+            Spacer(minLength: 4)
+            Text(value ?? "—").monospacedDigit()
+        }
+        .font(.system(size: 12))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("settings.cache." + identifier)
+    }
+}
 
 private struct SettingsButtonStyle: ButtonStyle {
     let palette: SettingsPalette
