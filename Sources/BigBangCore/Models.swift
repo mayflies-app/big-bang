@@ -224,10 +224,10 @@ public struct APIEndpoint: Equatable, Sendable {
               components.user == nil, components.password == nil,
               components.query == nil, components.fragment == nil,
               components.url != nil else {
-            throw ValidationError("API 端点需为完整的 HTTP(S) 基础地址，例如 https://api.openai.com/v1；不要包含账号、查询参数或片段。")
+            throw ValidationError("请输入完整的 HTTP 或 HTTPS 基础地址，例如 https://api.openai.com/v1。请移除账号、查询参数和片段。")
         }
         let port = components.port ?? (scheme == "https" ? 443 : 80)
-        guard (1...65535).contains(port) else { throw ValidationError("API 端点端口无效。") }
+        guard (1...65535).contains(port) else { throw ValidationError("API 基础地址中的端口无效。") }
         var path = components.path
         while path.hasSuffix("/") { path.removeLast() }
         guard !path.hasSuffix("/responses"), !path.hasSuffix("/chat/completions") else {

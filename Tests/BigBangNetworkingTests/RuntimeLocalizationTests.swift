@@ -29,8 +29,8 @@ final class RuntimeLocalizationTests: XCTestCase {
                 L10n.currentLanguage = language == .english ? .simplifiedChinese : .english
                 let failure = try await collectFailure("plain401", mode: mode, language: language, fixture: fixture)
                 XCTAssertEqual(failure, language == .english
-                    ? "The API Key is invalid. Check your settings."
-                    : "API Key 无效，请检查设置。")
+                    ? "Invalid API key. Check the key in Model Service settings."
+                    : "API 密钥无效，请在“模型服务”中检查密钥。")
                 XCTAssertFalse(failure.contains("local-test-key"))
 
                 let incomplete = try await collectFailure("incomplete", mode: mode, language: language, fixture: fixture)

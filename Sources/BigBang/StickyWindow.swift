@@ -32,7 +32,7 @@ import BigBangNetworking
     }
     @Published private var resultBeforeEditing: ResultSnapshot?
     var canReturnToResult: Bool { resultBeforeEditing != nil }
-    var displayedState: String { L10n.string(capturingSelection ? "读取选区…" : state, language: language) }
+    var displayedState: String { L10n.string(capturingSelection ? "正在读取选中文本…" : state, language: language) }
     var displayedError: String? { error.map { RuntimeTranslations.message($0, language: language) } }
     var displayedPresetName: String {
         guard let builtIn = preset.builtIn else { return preset.name }
@@ -179,14 +179,14 @@ struct StickyView: View {
                     }
                 }.disabled(model.output.isEmpty || clipboardAccess.isBusy)
                 if !model.awaitingInput && !model.capturingSelection {
-                    icon("arrow.uturn.backward", help: "回退并编辑") { model.editInput?() }.disabled(model.editInput == nil)
+                    icon("arrow.uturn.backward", help: "编辑原文") { model.editInput?() }.disabled(model.editInput == nil)
                     if model.running {
                         icon("stop.fill", help: "停止") { model.stop() }
                     } else {
                         icon("arrow.clockwise", help: "重试") { model.retry?() }.disabled(model.retry == nil)
                     }
                 }
-                icon(model.pinned ? "pin.fill" : "pin", help: model.pinned ? "取消置顶" : "保持在最前", selected: model.pinned) {
+                icon(model.pinned ? "pin.fill" : "pin", help: model.pinned ? "取消置顶" : "置顶", selected: model.pinned) {
                     model.pinned.toggle(); model.pin?(model.pinned)
                 }
                 icon("xmark", help: "关闭（Esc）") { model.close?() }
@@ -324,10 +324,12 @@ private struct StickyInputView: View {
                         }
                             .buttonStyle(.borderless).controlSize(.large)
                             .font(.system(size: 12)).foregroundStyle(palette.secondary)
+                            .help(L10n.string("放弃本次编辑，返回上次结果。", language: model.language))
+                            .accessibilityHint(L10n.string("放弃本次编辑，返回上次结果。", language: model.language))
                             .accessibilityIdentifier("sticky.cancel-edit")
                     }
                     if clipboardAccess.isBusy {
-                        Text(L10n.string("剪贴板恢复中…", language: model.language))
+                        Text(L10n.string("正在恢复剪贴板…", language: model.language))
                             .font(.system(size: 11)).foregroundStyle(palette.secondary)
                     }
                 }
@@ -393,7 +395,7 @@ private struct StickyPresetPicker: NSViewRepresentable {
         button.selectItem(at: index ?? 0)
         button.isEnabled = enabled
         button.setAccessibilityLabel(L10n.string("切换预设", language: model.language))
-        button.toolTip = L10n.string(editing ? "选择用于处理输入文本的预设" : "使用其他预设重新处理原始输入", language: model.language)
+        button.toolTip = L10n.string(editing ? "选择处理原文的预设" : "换用其他预设处理同一段原文", language: model.language)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
         // With left-aligned text, the extra width separates the title from the native arrow.
@@ -613,7 +615,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
                 let key = try readKey()
                 try configuration.validate()
                 guard !configuration.requiresAPIKey || !key.isEmpty else {
-                    throw ValidationError("请先在设置中保存 API Key。")
+                    throw ValidationError("请前往“设置 → 模型服务”保存 API 密钥。")
                 }
                 sticky.model.stop()
                 sticky.model.clearReadingRestoration()

@@ -80,7 +80,7 @@ final class StreamingTransportTests: XCTestCase {
                 XCTAssertEqual(result.count, 1)
                 guard case .failed(let message) = result.last else { return XCTFail("Expected failure") }
                 XCTAssertFalse(message.contains("local-test-key"))
-                if scenario == "unauthorized" { XCTAssertTrue(message.contains("API Key")) }
+                if scenario == "unauthorized" { XCTAssertTrue(message.contains("API 密钥无效")) }
             }
         }
     }
@@ -223,7 +223,7 @@ final class StreamingTransportTests: XCTestCase {
     @MainActor func testOversizedHTTPErrorBodyTerminatesEarlyWithStatusClassification() async throws {
         let fixture = try SSEFixture(); defer { fixture.stop() }
         for mode in APIMode.allCases {
-            for (status, expected) in [(401, "API Key"), (404, "不存在"), (429, "频繁"), (503, "503")] {
+            for (status, expected) in [(401, "API 密钥无效"), (404, "不存在"), (429, "频繁"), (503, "503")] {
                 let priorClosed = fixture.recordedPeerDisconnections.count
                 let events = try await collect("transport-error-large-\(status)", mode: mode, fixture: fixture, expectingPeerClose: true)
                 XCTAssertEqual(events.count, 1)

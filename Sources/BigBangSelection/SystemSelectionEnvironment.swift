@@ -211,7 +211,7 @@ import BigBangCore
     func sendCopy(pid: Int32) throws {
         guard let capturedFocus, capturedFocus.target.pid == pid,
               frontmostPID == capturedFocus.workspacePID else {
-            throw ValidationError("前台应用已改变，请重新选择并触发。")
+            throw ValidationError("已切换应用，请重新选中文本并按快捷键。")
         }
         guard let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: 8, keyDown: true),

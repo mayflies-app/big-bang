@@ -26,7 +26,7 @@ import BigBangSelection
             let independent = StickyWindow(preset: a, source: "independent-note", offset: 1)
             independent.model.output = "Independent output"
             note.configureProcessing(configuration: { configuration }, readKey: {
-                if rejectKey { throw ValidationError("请先在设置中保存 API Key。") }
+                if rejectKey { throw ValidationError("请前往“设置 → 模型服务”保存 API 密钥。") }
                 return "local-test-key"
             }, start: { sticky, config, key in
                 starts.append(sticky.model.preset.prompt)
@@ -137,7 +137,7 @@ import BigBangSelection
                     scroll.contentView.scroll(to: NSPoint(x: scroll.documentVisibleRect.minX, y: 0))
                     scroll.reflectScrolledClipView(scroll.contentView)
                 }
-                let expectedReason = L10n.string("请先在设置中保存 API Key。", language: language)
+                let expectedReason = L10n.string("请前往“设置 → 模型服务”保存 API 密钥。", language: language)
                 let indicatorReady = await waitFor {
                     guard let indicator = element(in: note.window, identifier: "sticky.error-state"),
                           let label = accessibilityLabel(indicator) else { return false }
@@ -1327,7 +1327,7 @@ extension StickyPresetSwitchVerification {
                     guard let action = element(in: editing.window, identifier: "sticky.arrow.uturn.backward") else { return false }
                     let selector = NSSelectorFromString("accessibilityLabel")
                     guard action.responds(to: selector) else { return false }
-                    return action.perform(selector)?.takeUnretainedValue() as? String == L10n.string("回退并编辑", language: language)
+                    return action.perform(selector)?.takeUnretainedValue() as? String == L10n.string("编辑原文", language: language)
                 }
             }
             checks["editSecondReturnUsesLatestSubmission"] = await press(in: editing.window, identifier: "sticky.arrow.uturn.backward") &&

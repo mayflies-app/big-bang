@@ -30,7 +30,7 @@ The app bundle is named `BigBang.app`; its English display name is **Big Bang**.
 
 1. To use selection reading, allow Big Bang in **System Settings → Privacy & Security → Accessibility**. Follow any macOS instruction to relaunch after granting permission.
 2. Open Settings and enter the service's API key, model, base URL and interface type. Changes save automatically after a short typing pause; switches and preset changes save immediately. Invalid settings retain the last valid configuration.
-3. Press a preset shortcut. For presets that read selected text, select text first. With copy fallback enabled, release the keys and stay in the source app until copying finishes.
+3. Press a preset shortcut. For presets that read selected text, select text first. With **Read via Clipboard** enabled, release the keys and stay in the source app until copying finishes.
 
 | Default shortcut | Preset |
 | --- | --- |
@@ -45,11 +45,11 @@ Upgrades remove the untouched Visualize preset and keep edited versions as custo
 
 Turn on **Direct Input** for any preset in **Settings → Presets**. Its shortcut opens a blank note with the input field focused and skips selection capture. Assistant has Direct Input on by default. Other presets start with it off. In selection mode, the shortcut shows the note while reading. If no text can be captured, the note becomes a text editor. Choose a preset, type or paste your text, then click **Submit** or press **⌘Enter**. Return inserts a newline. Active input-method composition is never submitted. Blank input is not submitted. Input over 100 KB or a credential error keeps your draft available to correct and try again.
 
-Selection capture follows keyboard focus, including nonactivating windows such as the preview opened from a screenshot thumbnail. If the focused control does not expose its selection through Accessibility, enabling Copy Fallback lets Big Bang send ⌘C to that control's application and restore the clipboard's original formats. Changing focus during capture cancels the read so text from another window is not used.
+Selection capture follows keyboard focus, including nonactivating windows such as the preview opened from a screenshot thumbnail. If the focused control does not expose its selection through Accessibility, enabling **Read via Clipboard** lets Big Bang send ⌘C to that control's application and restore the clipboard's original formats. Changing focus during capture cancels the read so text from another window is not used.
 
 Select a different preset in a note's title to replace its result using the same original input. A running request is cancelled before the replacement starts. Retry uses the current preset and its latest saved prompt. To process text selected inside a note in a new note, use a shortcut whose preset has Direct Input off.
 
-Click **Back to Edit** beside Retry to return the note's latest submitted input to the text editor. This cancels any running request and keeps the current preset. Choose **Back to Result** to discard draft changes and restore the previous result, preset, reading position and text selection without another request; a cancelled request stays stopped. Returning also restores keyboard focus to the result unless you have moved focus elsewhere. Or edit the text, then click **Submit** or press **⌘Enter** to replace the result in the same note. Subsequent retries use the edited input.
+Click **Edit Input** beside Retry to return the note's latest submitted input to the text editor. This cancels any running request and keeps the current preset. Choose **Back to Result** to discard draft changes and restore the previous result, preset, reading position and text selection without another request; a cancelled request stays stopped. Returning also restores keyboard focus to the result unless you have moved focus elsewhere. Or edit the text, then click **Submit** or press **⌘Enter** to replace the result in the same note. Subsequent retries use the edited input.
 
 Notes grow with streaming text, then scroll when they reach the available height. Scrolling away from the bottom or selecting text pauses following. Click **Jump to Latest** to return to the bottom and resume following; the context menu also controls Follow Output. Stopping a request keeps its partial result and shows **Stopped** in the header; retrying clears the notice. Copy Result copies the original Markdown. Closing a note cancels its request and discards its contents. Up to eight notes can stay open.
 
@@ -73,7 +73,7 @@ In **Settings → Model Service**, scroll below the API key to adjust how respon
 - **Reasoning Effort** defaults to **Service Default**, which omits the parameter. Choose a level supported by the model. Higher levels can take longer and cost more.
 - **Thinking** appears for custom Chat Completions endpoints that use the `thinking.type` extension. Leave it at **Service Default** unless your provider documents that extension. **Off** suppresses the effort parameter.
 
-All presets follow the global settings by default. In **Settings → Presets**, turn on **Custom Reasoning** beside **Direct Input** to choose a separate effort and, where supported, Thinking mode. For example, choose **Off (none)** for translation on a model supporting `none`, or set **Thinking** to **Off** on a service using that extension. Choose **medium** for explanation or summarization. **Service Default** omits the corresponding parameter. Turn off **Custom Reasoning** to follow the global settings again without losing your choices. Streaming remains global.
+All presets follow the global settings by default. In **Settings → Presets**, turn on **Custom Reasoning** beside **Direct Input** to choose a separate effort and, where supported, Thinking mode. For example, choose **Off** for translation on a model supporting `none`, or set **Thinking** to **Off** on a service using that extension. Choose **medium** for explanation or summarization. **Service Default** omits the corresponding parameter. Turn off **Custom Reasoning** to follow the global settings again without losing your choices. Streaming remains global.
 
 The app does not automatically resend a rejected request. If a provider rejects an option, restore the service defaults and retry.
 

@@ -98,19 +98,19 @@ private final class SelectionCopyCancellation: @unchecked Sendable {
         let selection = await environment.selection(pid: pid)
         try Task.checkCancellation()
         guard let target = selection.target else {
-            throw ValidationError("当前应用没有提供可读取的选中文本。可在设置中启用复制回退，或换一个支持辅助功能的应用。")
+            throw ValidationError("当前应用没有提供可读取的选中文本。请检查“文本读取”设置，或将文本粘贴到便签中。")
         }
         guard target.pid != environment.ownPID else { throw ValidationError("请先在其他应用中选中文本，再按快捷键。") }
         try await verifyTarget(target, workspacePID: pid, environment: environment)
         try Task.checkCancellation()
         guard !selection.isSecure else { throw ValidationError("密码输入框中的文本不会被读取。") }
         guard !selection.isSecureCheckUncertain else {
-            throw ValidationError("当前应用没有提供可读取的选中文本。可在设置中启用复制回退，或换一个支持辅助功能的应用。")
+            throw ValidationError("当前应用没有提供可读取的选中文本。请检查“文本读取”设置，或将文本粘贴到便签中。")
         }
         // An empty AX attribute can describe an editor's hidden input, not its selection.
         if let text = selection.text, hasText(text) { return try checked(text) }
         if let text = selection.rangeText, (selection.rangeLength ?? 0) > 0, hasText(text) { return try checked(text) }
-        guard copyFallback else { throw ValidationError("当前应用没有提供可读取的选中文本。可在设置中启用复制回退，或换一个支持辅助功能的应用。") }
+        guard copyFallback else { throw ValidationError("当前应用没有提供可读取的选中文本。请检查“文本读取”设置，或将文本粘贴到便签中。") }
         let cancellation = SelectionCopyCancellation()
         return try await withTaskCancellationHandler {
             // An unstructured task does not inherit the caller's cancellation.
@@ -141,7 +141,7 @@ private final class SelectionCopyCancellation: @unchecked Sendable {
         guard environment.frontmostPID == workspacePID,
               await environment.isCurrentTarget(target),
               environment.frontmostPID == workspacePID else {
-            throw ValidationError("文本焦点已改变，请重新选择并触发。")
+            throw ValidationError("文本焦点已改变，请重新选中文本并按快捷键。")
         }
     }
 
@@ -176,7 +176,7 @@ private final class SelectionCopyCancellation: @unchecked Sendable {
         // Do not suspend between snapshot and posting: a clipboard write during
         // asynchronous focus verification must become the snapshot we restore.
         saved = environment.clipboardSnapshot()
-        guard environment.frontmostPID == workspacePID else { throw ValidationError("前台应用已改变，请重新选择并触发。") }
+        guard environment.frontmostPID == workspacePID else { throw ValidationError("已切换应用，请重新选中文本并按快捷键。") }
         environment.installMarker(marker)
         markerInstalled = true
         ownedCount = environment.clipboard.changeCount

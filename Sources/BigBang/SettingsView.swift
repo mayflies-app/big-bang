@@ -233,10 +233,10 @@ private final class RecorderTitleLabel: NSTextField {
         }
         var detail: String {
             switch self {
-            case .general: "设置界面语言和登录时启动。"
+            case .general: "选择显示语言和启动方式。"
             case .connection: "设置模型服务的地址、类型和凭据。"
-            case .presets: "预设作为系统指令发送，所选或输入的文本作为用户消息单独发送。"
-            case .selection: "管理文本读取权限和方式。"
+            case .presets: "为每个预设设置指令和快捷键。"
+            case .selection: "选择如何读取其他应用中的选中文本。"
             }
         }
     }
@@ -387,7 +387,7 @@ private final class RecorderTitleLabel: NSTextField {
 
     private var generalPane: some View {
         VStack(alignment: .leading, spacing: 28) {
-            field(tr("界面语言"), detail: tr("立即切换界面语言和未修改的内置预设。")) {
+            field(tr("界面语言"), detail: tr("立即更新界面和默认预设，保留自定义内容。")) {
                 HStack(spacing: 3) {
                     languageButton(.simplifiedChinese, title: "简体中文", action: .languageChinese, identifier: "settings.language.zh-Hans")
                     languageButton(.english, title: "English", action: .languageEnglish, identifier: "settings.language.en")
@@ -400,7 +400,7 @@ private final class RecorderTitleLabel: NSTextField {
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(tr("登录时启动")).font(.system(size: 13, weight: .semibold))
-                    Text(tr("登录 Mac 后自动启动大爆炸。"))
+                    Text(tr("登录 Mac 时自动打开大爆炸。"))
                         .font(.system(size: 12)).foregroundStyle(palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -451,12 +451,13 @@ private final class RecorderTitleLabel: NSTextField {
 
     private var connectionPane: some View {
         VStack(alignment: .leading, spacing: 23) {
-            field(tr("API 地址"), detail: tr("填写基础地址，例如 https://api.openai.com/v1。")) {
-                TextField(tr("API 地址"), text: $editor.draft.apiBaseURL,
+            Text(tr("服务连接")).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            field(tr("API 基础地址"), detail: tr("填写服务提供的基础地址，省略 /responses 或 /chat/completions。")) {
+                TextField(tr("API 基础地址"), text: $editor.draft.apiBaseURL,
                     prompt: Text("https://api.openai.com/v1").foregroundStyle(palette.secondary))
                     .modifier(SettingsInputSurface(palette: palette, focused: focusedField == .endpoint))
                     .focused($focusedField, equals: .endpoint)
-                    .accessibilityLabel(tr("API 地址"))
+                    .accessibilityLabel(tr("API 基础地址"))
                     .accessibilityIdentifier("settings.endpoint")
             }
             field(tr("API 类型")) {
@@ -477,38 +478,38 @@ private final class RecorderTitleLabel: NSTextField {
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.border).allowsHitTesting(false))
                     .accessibilityElement(children: .contain).accessibilityLabel(tr("API 类型"))
             }
-            field(tr("模型名称"), detail: tr("填写服务支持的模型名称。")) {
+            field(tr("模型名称"), detail: tr("填写服务提供的模型 ID。")) {
                 TextField(tr("模型名称"), text: $editor.draft.model,
                     prompt: Text(tr("模型名称")).foregroundStyle(palette.secondary))
                     .modifier(SettingsInputSurface(palette: palette, focused: focusedField == .model))
                     .focused($focusedField, equals: .model).accessibilityLabel(tr("模型名称"))
                     .accessibilityIdentifier("settings.model")
             }
-            field("API Key", detail: editor.hasKey ? tr("留空保留已有 Key，输入新 Key 可替换。无认证服务请先删除 Key。") : tr("保存在系统钥匙串；无认证服务可留空。")) {
+            field(tr("API 密钥"), detail: editor.hasKey ? tr("留空沿用已保存的密钥，输入新密钥即可替换。无需密钥时，请删除已保存的密钥。") : tr("密钥保存在系统钥匙串中。服务无需密钥时可留空。")) {
                 HStack(spacing: 10) {
-                    SecureField("API Key", text: $editor.apiKeyInput, prompt: Text(""))
+                    SecureField(tr("API 密钥"), text: $editor.apiKeyInput, prompt: Text(""))
                         .overlay(alignment: .leading) {
                             if editor.apiKeyInput.isEmpty {
-                                Text(editor.hasKey ? tr("已保存在钥匙串") : tr("输入 API Key"))
+                                Text(editor.hasKey ? tr("已保存在钥匙串") : tr("输入密钥"))
                                     .foregroundStyle(palette.secondary)
                                     .allowsHitTesting(false).accessibilityHidden(true)
                             }
                         }
                         .modifier(SettingsInputSurface(palette: palette, focused: focusedField == .key))
-                        .focused($focusedField, equals: .key).accessibilityLabel("API Key")
+                        .focused($focusedField, equals: .key).accessibilityLabel(tr("API 密钥"))
                         .accessibilityIdentifier("settings.key")
                     if editor.hasKey {
                         Button { editor.deleteCredential() } label: {
                             Image(systemName: "trash").frame(width: 16)
                         }.buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .deleteKey))
                             .focused($focusedAction, equals: .deleteKey)
-                            .help(tr("删除已保存的 API Key")).accessibilityLabel(tr("删除已保存的 API Key"))
+                            .help(tr("删除已保存的密钥")).accessibilityLabel(tr("删除已保存的密钥"))
                     }
                 }
             }
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "lock.shield").font(.system(size: 12)).padding(.top, 1)
-                Text(tr("预设指令、原文和已保存的 Key 会发送到此 API 地址。"))
+                Text(tr("请求会将预设指令、原文和已保存的密钥发送到上述地址。"))
                     .fixedSize(horizontal: false, vertical: true)
             }.font(.system(size: 11)).foregroundStyle(palette.secondary).padding(.top, 1)
             Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
@@ -518,6 +519,7 @@ private final class RecorderTitleLabel: NSTextField {
 
     private var generationOptions: some View {
         VStack(alignment: .leading, spacing: 14) {
+            Text(tr("生成选项")).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
             HStack {
                 Text(tr("流式输出")).accessibilityHidden(true)
                 Spacer()
@@ -526,7 +528,7 @@ private final class RecorderTitleLabel: NSTextField {
                     .accessibilityIdentifier("settings.streaming")
             }
             reasoningControls($editor.draft.reasoning, prefix: "settings")
-            Text(tr("仅选择模型支持的参数。服务默认会省略对应参数。更高的推理等级可能增加等待时间和费用。"))
+            Text(tr("不确定时选“服务默认”。提高推理等级可能增加等待时间和费用。"))
                 .font(.system(size: 11)).foregroundStyle(palette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -537,9 +539,9 @@ private final class RecorderTitleLabel: NSTextField {
         return Group {
             if editor.draft.allowsThinkingExtension {
                 HStack {
-                    Text(tr("思考模式（Thinking）")).accessibilityHidden(true)
+                    Text(tr("思考模式")).accessibilityHidden(true)
                     Spacer()
-                    Picker(tr("思考模式（Thinking）"), selection: Binding(
+                    Picker(tr("思考模式"), selection: Binding(
                         get: { effectiveThinking },
                         set: { settings.wrappedValue.thinking = $0 }
                     )) {
@@ -557,7 +559,7 @@ private final class RecorderTitleLabel: NSTextField {
                 Spacer()
                 Picker(tr("推理等级"), selection: settings.effort) {
                     ForEach(ReasoningEffort.allCases, id: \.self) { effort in
-                        Text(effort == .automatic ? tr("服务默认") : effort == .none ? tr("关闭推理（none）") : effort.rawValue)
+                        Text(effort == .automatic ? tr("服务默认") : effort == .none ? tr("关闭推理") : effort.rawValue)
                             .tag(effort)
                             .disabled(effort == .none && effectiveThinking == .enabled)
                     }
@@ -575,7 +577,7 @@ private final class RecorderTitleLabel: NSTextField {
                 Button { restorePresets() } label: { Text(tr("恢复默认预设")) }
                     .buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .restore))
                     .focused($focusedAction, equals: .restore)
-                    .help(tr("补回缺失的默认预设，保留现有修改和自定义预设"))
+                    .help(tr("补回缺失的默认预设，保留现有预设及修改。"))
                     .accessibilityIdentifier("settings.preset.restore")
                 Button { confirmingClear = true } label: { Text(tr("清空预设")) }
                     .buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .clear))
@@ -591,7 +593,7 @@ private final class RecorderTitleLabel: NSTextField {
                             }
                         }
                     } message: {
-                        Text(tr("所有预设及其快捷键将被移除。添加或恢复预设前可以撤销。"))
+                        Text(tr("将移除所有预设和快捷键。添加或恢复预设、退出应用或关闭撤销提示后，将无法撤销。"))
                     }
                 Spacer()
                 Button { addPreset() } label: { Label(tr("添加预设"), systemImage: "plus") }
@@ -599,7 +601,7 @@ private final class RecorderTitleLabel: NSTextField {
                     .focused($focusedAction, equals: .add)
                     .accessibilityIdentifier("settings.preset.add")
             }
-            Text(editor.draft.presets.isEmpty ? tr("添加预设或恢复默认预设即可使用快捷键。") : tr("恢复只补回缺失的默认预设，保留已有修改。"))
+            Text(editor.draft.presets.isEmpty ? tr("添加预设或恢复默认预设即可使用快捷键。") : tr("恢复默认预设只会补回缺失项，保留已有修改。"))
                 .font(.system(size: 11)).foregroundStyle(palette.secondary)
             ForEach(editor.draft.presets) { preset in
                 let presetBinding = binding(for: preset)
@@ -649,17 +651,17 @@ private final class RecorderTitleLabel: NSTextField {
                     HStack(spacing: 22) {
                         Toggle(tr("直接输入"), isOn: presetBinding.directInput)
                             .toggleStyle(.switch).controlSize(.small)
-                            .help(tr("按此预设的快捷键时，跳过选区读取并聚焦输入框。"))
+                            .help(tr("按快捷键直接打开输入框，不读取选中文本。"))
                             .accessibilityLabel(trFormat("%@的直接输入", preset.name))
-                            .accessibilityHint(tr("按此预设的快捷键时，跳过选区读取并聚焦输入框。"))
+                            .accessibilityHint(tr("按快捷键直接打开输入框，不读取选中文本。"))
                             .accessibilityIdentifier("settings.preset.\(preset.id).directInput")
                         HStack(spacing: 8) {
                             Text(tr("单独设置推理")).accessibilityHidden(true)
                             Toggle(tr("单独设置推理"), isOn: presetBinding.customReasoning)
                                 .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                                .help(tr("关闭时跟随全局推理设置，保留此预设的独立选择。"))
+                                .help(tr("关闭后使用全局推理设置，并保留此预设的选择。"))
                                 .accessibilityLabel(trFormat("%@的独立推理设置", preset.name))
-                                .accessibilityHint(tr("关闭时跟随全局推理设置，保留此预设的独立选择。"))
+                                .accessibilityHint(tr("关闭后使用全局推理设置，并保留此预设的选择。"))
                                 .accessibilityIdentifier("settings.preset.\(preset.id).customReasoning")
                         }
                     }
@@ -672,7 +674,7 @@ private final class RecorderTitleLabel: NSTextField {
                 }
             }
             if !editor.draft.presets.isEmpty {
-                Text(tr("点击快捷键后，按包含 ⌃、⌥ 或 ⌘ 的组合键；按 Esc 取消。"))
+                Text(tr("点按快捷键，再按包含 ⌃、⌥ 或 ⌘ 的组合键。按 Esc 取消。"))
                     .font(.system(size: 11)).foregroundStyle(palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -711,7 +713,7 @@ private final class RecorderTitleLabel: NSTextField {
                         .font(.system(size: 24)).foregroundStyle(trusted ? palette.accent : palette.secondary)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(trusted ? tr("已授权") : tr("需要授权")).font(.system(size: 13, weight: .medium))
-                        Text(tr("读取其他应用中选中的文字。"))
+                        Text(tr("允许大爆炸读取你在其他应用中选中的文本。"))
                             .font(.system(size: 11)).foregroundStyle(palette.secondary)
                     }
                     Spacer(minLength: 4)
@@ -726,7 +728,7 @@ private final class RecorderTitleLabel: NSTextField {
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(tr("使用剪贴板读取")).font(.system(size: 13, weight: .semibold))
-                    Text(tr("无法直接读取选中文字时，自动复制并恢复剪贴板。"))
+                    Text(tr("无法直接读取选中文本时，自动按 ⌘C 复制，随后恢复剪贴板。"))
                         .font(.system(size: 12)).foregroundStyle(palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

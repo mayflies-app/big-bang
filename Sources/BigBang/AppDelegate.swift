@@ -289,7 +289,7 @@ import CryptoKit
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             do {
                 let key = try readKey()
-                guard !store.configuration.requiresAPIKey || !key.isEmpty else { throw ValidationError("请先在设置中保存 API Key。") }
+                guard !store.configuration.requiresAPIKey || !key.isEmpty else { throw ValidationError("请前往“设置 → 模型服务”保存 API 密钥。") }
                 sticky.model.acceptInput(text)
                 sticky.model.finishCapture()
                 start(sticky, store.configuration, key)
@@ -319,7 +319,7 @@ import CryptoKit
     @objc func showDemo() {
         guard stickies.count < 8 else { return }
         let language = L10n.currentLanguage
-        let sticky = createSticky(preset: Preset.defaults(for: language)[2], source: "Select any text. Press a shortcut. See your ideas unfold.")
+        let sticky = createSticky(preset: Preset.defaults(for: language)[2], source: L10n.string("demo.source", language: language))
         sticky.model.running = true; sticky.model.state = "演示 · 本地模拟"
         sticky.showWindow(nil); sticky.window?.orderFrontRegardless()
         Task { @MainActor [weak sticky] in
@@ -609,7 +609,7 @@ import CryptoKit
                 statusItem.menu?.items.contains(where: { $0.title == "My Custom Action    ⌃⌥4" }) == false &&
                 statusItem.button != nil && statusItem.button?.toolTip == nil
             _ = press("settings.section.connection")
-            checks["englishConnectionLabelsRendered"] = await waitFor { label(preview, "settings.endpoint") == "API URL" }
+            checks["englishConnectionLabelsRendered"] = await waitFor { label(preview, "settings.endpoint") == "API Base URL" }
             checks["englishStreamingLabel"] = label(preview, "settings.streaming") == "Stream Output"
             checks["englishGenerationOptions"] = await waitFor {
                 accessibilityElement(in: preview, identifier: "settings.reasoningEffort") != nil &&
@@ -1611,7 +1611,7 @@ import CryptoKit
                 let partial = cancelled.model.output
                 let finished = await waitFor { !first.model.running && !failure.model.running && !truncated.model.running }
                 modeChecks["streamsComplete"] = finished && first.model.state == "已完成" && first.model.output == "你好 🌍\n流式完成"
-                modeChecks["apiFailureVisible"] = failure.model.error?.contains("API Key") == true
+                modeChecks["apiFailureVisible"] = failure.model.error == L10n.string("API 密钥无效，请在“模型服务”中检查密钥。", language: configuration.language)
                 modeChecks["truncatedStreamPreservesOutput"] = truncated.model.error != nil && truncated.model.output == "部分结果"
                 try? await Task.sleep(for: .milliseconds(200))
                 modeChecks["cancelStopsFurtherUpdates"] = cancelled.model.output == partial && cancelled.model.state == "已停止"

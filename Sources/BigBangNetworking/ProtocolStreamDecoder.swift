@@ -53,7 +53,7 @@ enum ProtocolStreamDecoder {
             switch response.status {
             case "completed": events.append(.completed)
             case "incomplete", "failed":
-                events.append(.failed(RuntimeTranslations.message("模型响应失败或达到输出限制，可保留已有内容并重试。", language: language)))
+                events.append(.failed(RuntimeTranslations.message("模型响应失败或已达到输出上限。请复制需要保留的内容后重试。", language: language)))
             default: throw ModelProtocolFailure.failed
             }
             return events
