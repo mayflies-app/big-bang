@@ -2,20 +2,60 @@ import Foundation
 import OpenAI
 import BigBangCore
 
+public struct ModelUsage: Sendable, Equatable {
+    public let inputTokens: Int
+    public let cachedTokens: Int?
+    public let outputTokens: Int?
+
+    public init(inputTokens: Int, cachedTokens: Int?, outputTokens: Int?) {
+        self.inputTokens = inputTokens
+        self.cachedTokens = cachedTokens
+        self.outputTokens = outputTokens
+    }
+}
+
+// Usage is optional. Ignore malformed counters without dropping a valid answer.
+// Bound provider-supplied counts before accumulating them across requests.
+private struct Usage: Decodable {
+    let value: ModelUsage?
+    private enum Key: String, CodingKey {
+        case input_tokens, input_tokens_details, output_tokens
+        case prompt_tokens, prompt_tokens_details, completion_tokens, prompt_cache_hit_tokens, cached_tokens
+    }
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Key.self)
+        let chat = fields.contains(.prompt_tokens)
+        guard let input = try? fields.decode(UInt32.self, forKey: chat ? .prompt_tokens : .input_tokens) else {
+            value = nil
+            return
+        }
+        let details = try? fields.nestedContainer(keyedBy: Key.self, forKey: chat ? .prompt_tokens_details : .input_tokens_details)
+        let cached = (try? fields.decode(UInt32.self, forKey: .prompt_cache_hit_tokens))
+            ?? (try? details?.decode(UInt32.self, forKey: .cached_tokens))
+        let output = try? fields.decode(UInt32.self, forKey: chat ? .completion_tokens : .output_tokens)
+        value = ModelUsage(inputTokens: Int(input), cachedTokens: cached.flatMap { $0 <= input ? Int($0) : nil },
+                           outputTokens: output.map { Int($0) })
+    }
+}
+
 enum ModelProtocolFailure: Error { case failed }
 
 /// Only protocol semantics live here; framing, HTTP, cancellation and byte budgets are shared.
 enum ProtocolStreamDecoder {
-    static func events(from event: SSEEvent, mode: APIMode, language: AppLanguage) throws -> [StreamEvent] {
+    static func events(from event: SSEEvent, mode: APIMode, language: AppLanguage,
+                       onUsage: (ModelUsage) -> Void = { _ in }) throws -> [StreamEvent] {
         // Preserve empty SSE keepalives; they carry no protocol JSON or completion evidence.
         if event.data.isEmpty { return [] }
         if event.data.first != UInt8(ascii: "{"),
            String(data: event.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" { return [] }
         switch mode {
-        case .responses: return try JSONDecoder().decode(Response.self, from: event.data).events
+        case .responses:
+            let response = try JSONDecoder().decode(Response.self, from: event.data)
+            if let usage = response.usage { onUsage(usage) }
+            return response.events
         case .chatCompletions:
             guard event.name == "message" else { throw SSETransportFailure.invalidEvent }
-            return try chat(event.data, streaming: true, language: language)
+            return try chat(event.data, streaming: true, language: language, onUsage: onUsage)
         }
     }
 
@@ -23,7 +63,8 @@ enum ProtocolStreamDecoder {
     // can contain the entire response again, including large output and usage arrays.
     private struct Response: Decodable {
         let events: [StreamEvent]
-        private enum Key: CodingKey { case type, delta, response, status, error }
+        var usage: ModelUsage?
+        private enum Key: CodingKey { case type, delta, response, status, error, usage }
         init(from decoder: Decoder) throws {
             let event = try decoder.container(keyedBy: Key.self)
             switch try event.decode(String.self, forKey: .type) {
@@ -36,6 +77,7 @@ enum ProtocolStreamDecoder {
                     throw ModelProtocolFailure.failed
                 }
                 if response.contains(.error), try !response.decodeNil(forKey: .error) { throw ModelProtocolFailure.failed }
+                usage = try? response.decode(Usage.self, forKey: .usage).value
                 events = [.completed]
             case "response.failed", "response.incomplete", "error": throw ModelProtocolFailure.failed
             default: events = []
@@ -43,15 +85,18 @@ enum ProtocolStreamDecoder {
         }
     }
 
-    static func events(fromJSON data: Data, mode: APIMode, language: AppLanguage) throws -> [StreamEvent] {
+    static func events(fromJSON data: Data, mode: APIMode, language: AppLanguage,
+                       onUsage: (ModelUsage) -> Void = { _ in }) throws -> [StreamEvent] {
         switch mode {
-        case .chatCompletions: return try chat(data, streaming: false, language: language)
+        case .chatCompletions: return try chat(data, streaming: false, language: language, onUsage: onUsage)
         case .responses:
             let response = try JSONDecoder().decode(FullResponse.self, from: data)
             var events = response.output.flatMap(\.events)
             guard !events.isEmpty else { throw ModelProtocolFailure.failed }
             switch response.status {
-            case "completed": events.append(.completed)
+            case "completed":
+                if let usage = response.usage { onUsage(usage) }
+                events.append(.completed)
             case "incomplete", "failed":
                 events.append(.failed(RuntimeTranslations.message("模型响应失败或已达到输出上限。请复制需要保留的内容后重试。", language: language)))
             default: throw ModelProtocolFailure.failed
@@ -63,7 +108,8 @@ enum ProtocolStreamDecoder {
     private struct FullResponse: Decodable {
         let status: String
         let output: [Item]
-        private enum Key: CodingKey { case error, status, output }
+        let usage: ModelUsage?
+        private enum Key: CodingKey { case error, status, output, usage }
         init(from decoder: Decoder) throws {
             let body = try decoder.container(keyedBy: Key.self)
             status = try body.decode(String.self, forKey: .status)
@@ -71,6 +117,7 @@ enum ProtocolStreamDecoder {
             if status == "completed", body.contains(.error), try !body.decodeNil(forKey: .error) {
                 throw ModelProtocolFailure.failed
             }
+            usage = try? body.decode(Usage.self, forKey: .usage).value
             output = try body.decode([Item].self, forKey: .output)
         }
 
@@ -104,13 +151,15 @@ enum ProtocolStreamDecoder {
 
     private struct ChatChunk: Decodable {
         let choices: [Choice]
-        private enum Key: CodingKey { case error, choices }
+        let usage: ModelUsage?
+        private enum Key: CodingKey { case error, choices, usage }
         init(from decoder: Decoder) throws {
             let event = try decoder.container(keyedBy: Key.self)
             if event.contains(.error), try !event.decodeNil(forKey: .error) {
                 if let error = try? APIErrorResponse(from: decoder) { throw error }
                 throw ModelProtocolFailure.failed
             }
+            usage = try? event.decodeIfPresent(Usage.self, forKey: .usage)?.value
             choices = try event.decode([Choice].self, forKey: .choices)
         }
         struct Choice: Decodable {
@@ -123,7 +172,16 @@ enum ProtocolStreamDecoder {
         struct Message: Decodable { let role: String?; let content: String?; let refusal: String? }
     }
 
-    private static func chat(_ data: Data, streaming: Bool, language: AppLanguage) throws -> [StreamEvent] {
+    /// OpenAI places usage in a separate chunk with no choices after the stop reason.
+    /// A [DONE] sentinel or missing metadata ends the wait without contributing counters.
+    static func trailingChatUsage(_ event: SSEEvent) -> ModelUsage? {
+        guard event.name == "message", let chunk = try? JSONDecoder().decode(ChatChunk.self, from: event.data),
+              chunk.choices.isEmpty else { return nil }
+        return chunk.usage
+    }
+
+    private static func chat(_ data: Data, streaming: Bool, language: AppLanguage,
+                             onUsage: (ModelUsage) -> Void) throws -> [StreamEvent] {
         let chunk = try JSONDecoder().decode(ChatChunk.self, from: data)
         var events: [StreamEvent] = []
         for choice in chunk.choices where choice.index == 0 {
@@ -135,8 +193,10 @@ enum ProtocolStreamDecoder {
             if let refusal = message.refusal, !refusal.isEmpty { events.append(.delta(refusal)) }
             if let reason = choice.finishReason {
                 guard streaming || !events.isEmpty else { throw ModelProtocolFailure.failed }
-                if reason == "stop" { events.append(.completed) }
-                else {
+                if reason == "stop" {
+                    if let usage = chunk.usage { onUsage(usage) }
+                    events.append(.completed)
+                } else {
                     // Keep the former SDK's known reasons, without rendering arbitrary provider strings.
                     guard ["length", "content_filter", "tool_calls", "function_call"].contains(reason) else {
                         throw SSETransportFailure.invalidEvent

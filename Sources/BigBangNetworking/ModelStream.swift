@@ -2,6 +2,11 @@ import Foundation
 import OpenAI
 import BigBangCore
 
+// Mutated only by the per-request serial URLSession delegate queue, including onFailure.
+private final class ChatUsageTail: @unchecked Sendable {
+    var waiting = false
+}
+
 /// One request lifecycle and transport policy; protocol adapters only interpret model events.
 @MainActor public final class ModelStream {
     private var request: URLSessionDataTask?
@@ -9,7 +14,8 @@ import BigBangCore
     private var receivedOutput = false
     public init() {}
 
-    public func start(_ input: ModelRequest, receive: @escaping @MainActor (StreamEvent) -> Void) throws {
+    public func start(_ input: ModelRequest, onUsage: (@MainActor (ModelUsage) -> Void)? = nil,
+                      receive: @escaping @MainActor (StreamEvent) -> Void) throws {
         let language = input.configuration.language
         try input.configuration.validate()
         guard !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ValidationError("当前没有选中的文本。") }
@@ -19,7 +25,7 @@ import BigBangCore
         let token = UUID()
         session = token
         receivedOutput = false
-        let deliver: @Sendable (StreamEvent) -> Void = { [weak self] event in
+        let deliver: @Sendable (StreamEvent, ModelUsage?) -> Void = { [weak self] event, usage in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.session == token else { return }
                 switch event {
@@ -27,7 +33,11 @@ import BigBangCore
                     self.cancel()
                     receive(.failed(Self.safeErrorMessage(ModelProtocolFailure.failed, language: language)))
                     return
-                case .completed, .failed: self.cancel()
+                case .completed:
+                    if let usage { onUsage?(usage) }
+                    guard self.session == token else { return }
+                    self.cancel()
+                case .failed: self.cancel()
                 case .delta: self.receivedOutput = true
                 }
                 receive(event)
@@ -35,18 +45,39 @@ import BigBangCore
         }
         let mode = input.configuration.apiMode
         let decodeJSON: @Sendable (Data) throws -> Void = { data in
-            for update in try ProtocolStreamDecoder.events(fromJSON: data, mode: mode, language: language) {
-                deliver(update)
+            var usage: ModelUsage?
+            let events = try ProtocolStreamDecoder.events(fromJSON: data, mode: mode, language: language) { usage = $0 }
+            for update in events {
+                deliver(update, usage)
             }
         }
+        let tail = input.configuration.requestsStreamUsage && onUsage != nil ? ChatUsageTail() : nil
         request = SSETransport.start(urlRequest, onJSON: input.configuration.streaming ? nil : decodeJSON, onEvent: { event in
-            for update in try ProtocolStreamDecoder.events(from: event, mode: mode, language: language) {
-                deliver(update)
+            if tail?.waiting == true {
+                guard !event.data.isEmpty else { return false }
+                // The stop has already been validated. Ignore any post-stop text or malformed metadata.
+                deliver(.completed, ProtocolStreamDecoder.trailingChatUsage(event))
+                return true
+            }
+            var usage: ModelUsage?
+            let events = try ProtocolStreamDecoder.events(from: event, mode: mode, language: language) { usage = $0 }
+            for update in events {
+                if case .completed = update, usage == nil, let tail {
+                    tail.waiting = true
+                    // Never hold a valid answer open for an optional usage frame. The session
+                    // token suppresses this fallback after delivery, cancellation or restart.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(400)) {
+                        deliver(.completed, nil)
+                    }
+                    return false
+                }
+                deliver(update, usage)
                 switch update { case .completed, .failed: return true; case .delta: break }
             }
             return false
         }, onFailure: { error in
-            deliver(.failed(Self.safeErrorMessage(error, language: language)))
+            if tail?.waiting == true { deliver(.completed, nil) }
+            else { deliver(.failed(Self.safeErrorMessage(error, language: language)), nil) }
         })
     }
 

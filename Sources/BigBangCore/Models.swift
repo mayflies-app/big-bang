@@ -95,6 +95,7 @@ public struct ReasoningSettings: Codable, Equatable, Sendable {
 }
 
 public struct Configuration: Codable, Equatable {
+    public var includeStreamUsage = false
     public var model = "gpt-4.1-mini"
     public var apiBaseURL = "https://api.openai.com/v1"
     public var apiMode: APIMode = .responses
@@ -110,12 +111,14 @@ public struct Configuration: Codable, Equatable {
         presets = Preset.defaults(for: language)
     }
     private enum CodingKeys: String, CodingKey {
+        case includeStreamUsage
         case model, apiBaseURL, apiMode, streaming, reasoningEffort, thinking
         case copyFallback, language, presets, presetPromptVersion
     }
     public init(from decoder: Decoder) throws {
         self.init()
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        includeStreamUsage = try values.decodeIfPresent(Bool.self, forKey: .includeStreamUsage) ?? includeStreamUsage
         model = try values.decodeIfPresent(String.self, forKey: .model) ?? model
         apiBaseURL = try values.decodeIfPresent(String.self, forKey: .apiBaseURL) ?? apiBaseURL
         apiMode = try values.decodeIfPresent(APIMode.self, forKey: .apiMode) ?? apiMode
@@ -158,6 +161,15 @@ public struct Configuration: Codable, Equatable {
     }
 
     public var isOpenAIEndpoint: Bool { (try? APIEndpoint(apiBaseURL).host.lowercased()) == "api.openai.com" }
+    // Restrict automatic provider extensions to the official API. Other services can opt in.
+    public var usesOfficialOpenAIAPI: Bool {
+        guard let endpoint = try? APIEndpoint(apiBaseURL) else { return false }
+        return endpoint.scheme == "https" && endpoint.host.lowercased() == "api.openai.com" &&
+            endpoint.port == 443 && endpoint.basePath == "/v1"
+    }
+    public var requestsStreamUsage: Bool {
+        streaming && apiMode == .chatCompletions && (usesOfficialOpenAIAPI || includeStreamUsage)
+    }
     public var requiresAPIKey: Bool { isOpenAIEndpoint }
     // The top-level thinking object is a provider extension, separate from OpenAI effort.
     public var allowsThinkingExtension: Bool { apiMode == .chatCompletions && !isOpenAIEndpoint }

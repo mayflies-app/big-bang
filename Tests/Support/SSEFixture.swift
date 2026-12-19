@@ -202,6 +202,23 @@ public final class SSEFixture: @unchecked Sendable {
         }
         let cookie = scenario == "transport-cookie-set" ? "Set-Cookie: \(transportCookieName)=private; Path=/proxy/openai/v1\r\n" : ""
         send(connection, data: Data("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\(cookie)Connection: close\r\n\r\n".utf8))
+        if chat && scenario.hasPrefix("transport-usage-") {
+            var data = delta("answer", chat: true, sequence: 1)
+            if scenario != "transport-usage-no-stop" {
+                data.append(sse(["choices": [["index": 0, "delta": [:], "finish_reason": "stop"]]]))
+            }
+            switch scenario {
+            case "transport-usage-held": send(connection, data: data)
+            case "transport-usage-eof": send(connection, data: data, final: true)
+            case "transport-usage-malformed": send(connection, data: data + Data("data: {bad}\n\n".utf8))
+            case "transport-usage-done": send(connection, data: data + Data("data: [DONE]\n\n".utf8))
+            default:
+                data.append(sse(["choices": [], "usage": ["prompt_tokens": 200, "completion_tokens": 5,
+                                                           "prompt_tokens_details": ["cached_tokens": 120]]]))
+                send(connection, data: data, final: scenario == "transport-usage-no-stop")
+            }
+            return
+        }
         if scenario == "transport-reasoning-only" {
             let reasoning: [String: Any] = chat
                 ? ["choices": [["index": 0, "delta": ["reasoning_content": "hidden"]]]]
@@ -372,6 +389,7 @@ public final class SSEFixture: @unchecked Sendable {
     private func terminal(chat: Bool, incomplete: Bool) -> Data {
         if chat {
             var result = sse(["id": "chatcmpl_test", "object": "chat.completion.chunk", "created": 1, "model": "test-model",
+                              "usage": ["prompt_tokens": 128, "prompt_cache_hit_tokens": 96, "completion_tokens": 8],
                               "choices": [["index": 0, "delta": [:], "finish_reason": incomplete ? "length" : "stop"]]])
             result.append(Data("data: [DONE]\n\n".utf8)); return result
         }

@@ -40,7 +40,7 @@ extension ModelRequest {
             let query = ChatQuery(
                 messages: [instruction, .user(.init(content: .string(text)))], model: model,
                 reasoningEffort: effort == .automatic || thinking == .disabled ? nil : .customValue(effort.rawValue),
-                stream: streams
+                stream: streams, streamOptions: configuration.requestsStreamUsage ? .init(includeUsage: true) : nil
             )
             request.httpBody = try JSONEncoder().encode(ChatBody(query: query, thinking: thinking))
         }
