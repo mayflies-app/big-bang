@@ -37,6 +37,6 @@
 		<true/>
 	</dict>
 	<key>NSAccessibilityUsageDescription</key>
-	<string>通过快捷键读取当前应用中你选中的文本。</string>
+	<string>Big Bang reads the selected text in the current app when you press a preset shortcut.</string>
 </dict>
 </plist>
