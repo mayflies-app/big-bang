@@ -9,13 +9,39 @@ struct SelectionTarget: Sendable, Equatable {
 
 struct AccessibilitySelection: Sendable {
     var target: SelectionTarget?
-    var isSecure = false
-    var isSecureCheckUncertain = false
-    var text: String?
-    var rangeLength: Int?
-    var rangeText: String?
-    // Give an editor's optional copy metadata a short opportunity to arrive.
-    var isEditorInput = false
+    var focusState: AXFocusIdentity.State = .ordinary
+    enum Content: Equatable, Sendable {
+        case text(String)
+        case empty
+        case tooLarge
+        case unavailable
+        case copy(editor: Bool)
+    }
+    var content: Content = .copy(editor: false)
+}
+
+public enum SelectionCapture: Equatable, Sendable {
+    public static let maximumInputBytes = 100_000
+
+    case automatic(String)
+    case review(String)
+
+    var text: String {
+        switch self {
+        case .automatic(let text), .review(let text): return text
+        }
+    }
+}
+
+public enum SelectionCaptureError: LocalizedError {
+    case focusChanged
+    case composing
+    public var errorDescription: String? {
+        switch self {
+        case .focusChanged: L10n.string(.selectionFocusChanged)
+        case .composing: L10n.string(.selectionComposing)
+        }
+    }
 }
 
 struct SelectionClipboard {

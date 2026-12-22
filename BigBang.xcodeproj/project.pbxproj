@@ -33,6 +33,7 @@
 		8450FD1F3356A884A435B620 /* Markdown in Resources */ = {isa = PBXBuildFile; fileRef = D532453B0E705DD4EE0CB6CD /* Markdown */; };
 		85AC6B58A04E3C454AD38C06 /* SettingsEditorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13D7AEAE7EB0859097329D9D /* SettingsEditorTests.swift */; };
 		872076021CDFEFB71A6AF77F /* StickyWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46C13325B40F1B7CEE2F5991 /* StickyWindow.swift */; };
+		AE02845B6D71E380DDF79F6A /* AXSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 804FC8153687D2B7188F6D1F /* AXSelectionTests.swift */; };
 		89949C4993AB165AFC6A8541 /* SelectionReaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC38A2BA1E7F56C188A486F2 /* SelectionReaderTests.swift */; };
 		8D394FE97C7A1FB8E2DB52EA /* MacAppDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29B5E149790084D62A0AD990 /* MacAppDesign.swift */; };
 		A420BF1B5688147AF2B81A87 /* StickyPresetSwitchVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DF7F9356BC93DD9B3BFE5A5 /* StickyPresetSwitchVerification.swift */; };
@@ -82,6 +83,7 @@
 		DB43809A2696F8A271F3F969 /* BigBang.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BigBang.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DC3FD01143B606EE510D02CD /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		E1DFE3F54E23F9C328BD4A76 /* LoginItemService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItemService.swift; sourceTree = "<group>"; };
+		804FC8153687D2B7188F6D1F /* AXSelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AXSelectionTests.swift; sourceTree = "<group>"; };
 		EC38A2BA1E7F56C188A486F2 /* SelectionReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionReaderTests.swift; sourceTree = "<group>"; };
 		FAEA61B65E398E680AE6615F /* StickyMarkdownVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StickyMarkdownVerification.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -216,6 +218,7 @@
 			isa = PBXGroup;
 			children = (
 				082847F8E9FD5B8A4E3F9CFB /* EditorClipboardMetadataTests.swift */,
+				804FC8153687D2B7188F6D1F /* AXSelectionTests.swift */,
 				EC38A2BA1E7F56C188A486F2 /* SelectionReaderTests.swift */,
 				11080661D24DABDCA710D3B5 /* SystemClipboardTests.swift */,
 			);
@@ -431,6 +434,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				258E33346CC199C97DCC90B4 /* EditorClipboardMetadataTests.swift in Sources */,
+				AE02845B6D71E380DDF79F6A /* AXSelectionTests.swift in Sources */,
 				89949C4993AB165AFC6A8541 /* SelectionReaderTests.swift in Sources */,
 				4BF89249721490923FFF0B30 /* SystemClipboardTests.swift in Sources */,
 			);

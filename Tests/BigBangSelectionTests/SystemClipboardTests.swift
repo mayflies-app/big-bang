@@ -5,10 +5,10 @@ import XCTest
 final class SystemClipboardTests: XCTestCase {
     @MainActor func testEditorMetadataGraceFollowsFocusedInputNotApplication() {
         for marker in ["inputarea", "native-edit-context", "ime-text-area"] {
-            XCTAssertTrue(SystemSelectionEnvironment.isEditorInput(classes: [marker, "monaco-mouse-cursor-text"]))
+            XCTAssertTrue(AXSelection.isEditorInput(classes: [marker, "monaco-mouse-cursor-text"]))
         }
         for classes in [["xterm-helper-textarea"], ["input"], ["monaco-inputbox"], ["monaco-editor"], []] {
-            XCTAssertFalse(SystemSelectionEnvironment.isEditorInput(classes: classes))
+            XCTAssertFalse(AXSelection.isEditorInput(classes: classes))
         }
     }
     @MainActor func testPrivatePasteboardMarkerAndMultipleFormatsRoundTrip() throws {
