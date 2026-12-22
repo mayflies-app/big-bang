@@ -218,6 +218,24 @@ final class SelectionReaderTests: XCTestCase {
         XCTAssertLessThan(f.checkedTargets.count, 20)
     }
 
+    @MainActor func testNonTextWriteEndsCopyBeforeLaterTextCanBeClaimed() async {
+        let fixture = SelectionFixture()
+        fixture.onPause = { state in
+            state.clipboard = state.pauses == 1
+                ? .init(changeCount: 9, text: nil, types: ["public.png"])
+                : .init(changeCount: 10, text: "another owner")
+        }
+        do {
+            _ = try await SelectionReader.capture(copyFallback: true, environment: fixture)
+            XCTFail("A later writer cannot supply the selection")
+        } catch let error as AppError {
+            XCTAssertEqual(error.key, .selectionNotText)
+        } catch { XCTFail("Unexpected error: \(error)") }
+        XCTAssertEqual(fixture.pauses, 1)
+        XCTAssertEqual(fixture.restores, 0)
+        XCTAssertEqual(fixture.clipboard.types, ["public.png"])
+    }
+
     @MainActor func testSnapshotErrorAndTimeoutDoNotStealNewFocus() async {
         for snapshotFailure in [true, false] {
             let f = SelectionFixture()

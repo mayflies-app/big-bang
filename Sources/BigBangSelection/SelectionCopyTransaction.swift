@@ -138,8 +138,11 @@ private final class SelectionCopyCancellation: @unchecked Sendable {
                 throw AppError(.selectionClipboardChanged)
             }
             guard let board = candidate, board.isStable, let text = board.text, text != marker else {
-                if first != nil, candidate?.isStable == true {
-                    throw AppError(.selectionClipboardChanged)
+                if let candidate, candidate.isStable {
+                    if first != nil { throw AppError(.selectionClipboardChanged) }
+                    // A cleared board can precede the editor's text. A populated
+                    // non-text board ends this attempt before another writer arrives.
+                    if !candidate.types.isEmpty { throw AppError(.selectionNotText) }
                 }
                 if last { break }
                 if poll % 4 == 0 || environment.frontmostPID != source.workspacePID {
