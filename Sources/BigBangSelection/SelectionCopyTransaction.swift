@@ -28,8 +28,8 @@ private final class SelectionCopyCancellation: @unchecked Sendable {
     let onCopiedClipboard: ((SelectionCopyObservation) -> Void)?
     private var environment: any SelectionEnvironment { source.environment }
 
-    func read() async throws -> String {
-        try await waitForRelease()
+    func read(waitForKeyRelease: (@MainActor () async -> Void)?) async throws -> String {
+        try await waitForRelease(waitForKeyRelease)
         let cancellation = SelectionCopyCancellation()
         return try await withTaskCancellationHandler {
             // Once posted, observe and restore even if the note has been closed.
@@ -42,8 +42,10 @@ private final class SelectionCopyCancellation: @unchecked Sendable {
         }
     }
 
-    private func waitForRelease() async throws {
+    private func waitForRelease(_ signal: (@MainActor () async -> Void)?) async throws {
         let releaseDeadline = ContinuousClock.now.advanced(by: .seconds(2))
+        // Carbon reports release of the hotkey before all modifiers are necessarily up.
+        if environment.shortcutIsHeld(keyCode: triggerKeyCode) { await signal?() }
         try Task.checkCancellation()
         for poll in 0..<100 {
             guard environment.frontmostPID == source.workspacePID else { throw SelectionCaptureError.focusChanged }

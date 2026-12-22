@@ -285,6 +285,36 @@ final class SelectionReaderTests: XCTestCase {
         }
     }
 
+    @MainActor func testReleaseSignalIsOnlyUsedForHeldCopyAndDoesNotOverrideModifiers() async throws {
+        let f = SelectionFixture()
+        f.heldForPauses = 2
+        var waits = 0
+        let wait: @MainActor () async -> Void = { waits += 1 }
+        f.ax.content = .text("direct")
+        _ = try await SelectionReader.capture(copyFallback: true, environment: f, waitForKeyRelease: wait)
+        XCTAssertEqual(waits, 0)
+        f.ax.content = .copy(editor: false)
+        _ = try await SelectionReader.capture(copyFallback: true, environment: f, waitForKeyRelease: wait)
+        XCTAssertEqual(waits, 1)
+        XCTAssertFalse(f.sentWhileHeld)
+        _ = try await SelectionReader.capture(copyFallback: true, environment: f, waitForKeyRelease: wait)
+        XCTAssertEqual(waits, 1)
+    }
+
+    @MainActor func testCancelledCarbonWaitNeverStartsCopy() async {
+        let f = SelectionFixture()
+        f.heldForPauses = 1
+        let task = Task {
+            try await SelectionReader.capture(copyFallback: true, environment: f, waitForKeyRelease: {
+                withUnsafeCurrentTask { $0?.cancel() }
+            })
+        }
+        do { _ = try await task.value; XCTFail() } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertFalse(f.copySent)
+        XCTAssertEqual(f.snapshots, 0)
+        XCTAssertEqual(f.pauses, 0)
+    }
+
     @MainActor func testPollingUnchangedMarkerOnlyReadsVersion() async {
         let f = SelectionFixture()
         var before = 0

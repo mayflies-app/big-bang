@@ -927,11 +927,19 @@ import CryptoKit
             var child: StickyWindow?
             var failure: String?
             var eventCount = 0
+            var releaseCheck: Task<Bool, Never>?
             var credentialReads = 0
             var probe = Preset.defaults[1]
             probe.shortcut = .init(keyCode: 25, modifiers: UInt32(cmdKey | controlKey | optionKey | shiftKey), label: "Test ⌃⌥⇧⌘9")
             hotKeys.onTrigger = { preset in
                 eventCount += 1
+                guard window.isKeyWindow, textView.isOutputFocused else {
+                    failure = "Owned note lost keyboard focus"
+                    return
+                }
+                if eventCount == 1, let release = self.hotKeys.currentRelease {
+                    releaseCheck = Task { await release.wait() }
+                }
                 self.beginTrigger(preset, readKey: {
                     credentialReads += 1
                     return "local-fixture-key"
@@ -971,6 +979,7 @@ import CryptoKit
                 await postShortcut()
                 _ = await waitFor { child != nil || failure != nil }
                 checks["physicalHotkeyReachesCarbonHandler"] = eventCount == 1
+                checks["physicalReleaseWakesWaiterWithoutRetriggering"] = await releaseCheck?.value == true && eventCount == 1
                 diagnostics["carbonCountAfterSelection"] = eventCount
                 diagnostics["selectionTriggerFailure"] = failure
                 checks["newNoteUsesOwnRenderedSelection"] = child?.model.source == selected && child?.model.preset.id == probe.id

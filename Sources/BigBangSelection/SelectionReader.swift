@@ -118,11 +118,12 @@ typealias ClipboardSnapshot = [[ClipboardRepresentation]]
     public static var isTrusted: Bool { SystemSelectionEnvironment().isTrusted }
     public static func requestPermission() { SystemSelectionEnvironment.requestPermission() }
     public func capture(copyFallback: Bool, triggerKeyCode: UInt16? = nil, expectedWorkspacePID: Int32,
+                        waitForKeyRelease: (@MainActor () async -> Void)? = nil,
                         onClipboardPhase: (@MainActor (SelectionClipboardPhase) -> Void)? = nil,
                         onCopiedClipboard: ((SelectionCopyObservation) -> Void)? = nil) async throws -> SelectionCapture {
         try await Self.capture(copyFallback: copyFallback, triggerKeyCode: triggerKeyCode,
                                expectedWorkspacePID: expectedWorkspacePID, environment: environment,
-                               onClipboardPhase: onClipboardPhase, onCopiedClipboard: onCopiedClipboard)
+                               waitForKeyRelease: waitForKeyRelease, onClipboardPhase: onClipboardPhase, onCopiedClipboard: onCopiedClipboard)
     }
 
     /// Diagnostics only. Automatic submission must retain the capture disposition.
@@ -143,6 +144,7 @@ typealias ClipboardSnapshot = [[ClipboardRepresentation]]
 
     static func capture(copyFallback: Bool, triggerKeyCode: UInt16? = nil, expectedWorkspacePID: Int32? = nil,
                         environment: any SelectionEnvironment,
+                        waitForKeyRelease: (@MainActor () async -> Void)? = nil,
                         onClipboardPhase: (@MainActor (SelectionClipboardPhase) -> Void)? = nil,
                         onCopiedClipboard: ((SelectionCopyObservation) -> Void)? = nil) async throws -> SelectionCapture {
         try Task.checkCancellation()
@@ -182,7 +184,7 @@ typealias ClipboardSnapshot = [[ClipboardRepresentation]]
             let copy = SelectionCopyTransaction(source: source, triggerKeyCode: triggerKeyCode,
                                                 isEditor: editor, onClipboardPhase: onClipboardPhase,
                                                 onCopiedClipboard: onCopiedClipboard)
-            return .review(try checked(await copy.read()))
+            return .review(try checked(await copy.read(waitForKeyRelease: waitForKeyRelease)))
         }
     }
 
