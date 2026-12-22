@@ -62,13 +62,18 @@ struct AXFocusIdentity: @unchecked Sendable {
         // Safari can return a non-focusable document as the system's focused
         // element while AXFocused stays false. Require marker evidence below.
         let webDocument = systemFocus && role == "AXWebArea" && window != nil
-        if (focused == false && !webDocument) || batch.failed(kAXFocusedAttribute) || batch.failed(kAXWindowAttribute) ||
-           batch.failed(kAXTextInputMarkedTextMarkerRangeAttribute) {
+        let failedFocus = [kAXFocusedAttribute, kAXWindowAttribute].filter(batch.failed)
+        if (focused == false && !webDocument) || batch.failed(kAXTextInputMarkedTextMarkerRangeAttribute) ||
+           failedFocus.contains(where: { batch.errors[$0] != .cannotComplete }) {
             state = .invalidated
         } else if subrole == kAXSecureTextFieldSubrole {
             state = .secure
         } else if batch.values[kAXTextInputMarkedTextMarkerRangeAttribute] != nil {
             state = .composing
+        } else if !failedFocus.isEmpty {
+            // SelectionReader rechecks the target before offering manual input.
+            // A timeout alone cannot establish either focus loss or a safe read.
+            state = .unknown
         } else if role != nil, subrole != nil || status == .attributeUnsupported || status == .noValue {
             state = .ordinary
         } else {

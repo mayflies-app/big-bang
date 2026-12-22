@@ -165,9 +165,9 @@ import BigBangCore
 
     private nonisolated static func attributes(_ element: AXUIElement, _ names: [String],
                                               deadline: ContinuousClock.Instant) -> AXAttributeBatch {
-        guard setMessageTimeout(element, deadline: deadline) else { return AXAttributeBatch(names: names) }
-        var raw: CFArray?
-        let status = AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &raw)
+        let (status, raw): (AXError, CFArray?) = read(element, deadline: deadline) {
+            AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &$0)
+        }
         if status == .success, let slots = raw as? [AnyObject] {
             return AXAttributeBatch(names: names, slots: slots)
         }
@@ -179,11 +179,9 @@ import BigBangCore
 
     private nonisolated static func parameterized(_ element: AXUIElement, _ name: String,
                                                  _ argument: CFTypeRef, deadline: ContinuousClock.Instant) -> CFTypeRef? {
-        guard setMessageTimeout(element, deadline: deadline) else { return nil }
-        var value: CFTypeRef?
-        guard AXUIElementCopyParameterizedAttributeValue(element, name as CFString, argument, &value) == .success
-        else { return nil }
-        return value
+        read(element, deadline: deadline) {
+            AXUIElementCopyParameterizedAttributeValue(element, name as CFString, argument, &$0)
+        }.1
     }
 
     private nonisolated static func setMessageTimeout(_ element: AXUIElement, deadline: ContinuousClock.Instant) -> Bool {
@@ -196,10 +194,20 @@ import BigBangCore
 
     private nonisolated static func attribute(_ element: AXUIElement, _ name: String,
                                              deadline: ContinuousClock.Instant) -> (AXError, CFTypeRef?) {
-        guard setMessageTimeout(element, deadline: deadline) else { return (.cannotComplete, nil) }
-        var value: CFTypeRef?
-        let status = AXUIElementCopyAttributeValue(element, name as CFString, &value)
-        return (status, value)
+        read(element, deadline: deadline) { AXUIElementCopyAttributeValue(element, name as CFString, &$0) }
+    }
+
+    // Retry only a failed IPC read, never a partial response, changed selection
+    // or notification. Each attempt spends the same capture or validation budget.
+    nonisolated static func read<Value>(_ element: AXUIElement, deadline: ContinuousClock.Instant,
+                                        operation: (inout Value?) -> AXError) -> (AXError, Value?) {
+        for _ in 0..<2 {
+            guard setMessageTimeout(element, deadline: deadline) else { break }
+            var value: Value?
+            let status = operation(&value)
+            if status != .cannotComplete { return (status, status == .success ? value : nil) }
+        }
+        return (.cannotComplete, nil)
     }
 
     func shortcutIsHeld(keyCode: UInt16?) -> Bool {

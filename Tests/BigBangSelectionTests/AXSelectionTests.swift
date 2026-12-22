@@ -50,6 +50,43 @@ final class AXSelectionTests: XCTestCase {
         XCTAssertFalse(focus.matches(composing))
     }
 
+    func testReadRetriesOnlyTransientAXFailuresWithinOriginalDeadline() {
+        let element = AXUIElementCreateApplication(getpid())
+        func attempts(_ errors: [AXError], deadline: ContinuousClock.Instant = .now + .seconds(1)) -> Int {
+            var calls = 0
+            let (status, result): (AXError, CFTypeRef?) = SystemSelectionEnvironment.read(element, deadline: deadline) { value in
+                defer { calls += 1 }
+                let error = errors[calls]
+                if error == .success { value = "ok" as NSString }
+                return error
+            }
+            XCTAssertEqual(status, calls == 0 ? .cannotComplete : errors[calls - 1])
+            XCTAssertEqual(result as? String, status == .success ? "ok" : nil)
+            return calls
+        }
+        XCTAssertEqual(attempts([.cannotComplete, .success]), 2)
+        XCTAssertEqual(attempts([.cannotComplete, .cannotComplete, .success]), 2)
+        XCTAssertEqual(attempts([.invalidUIElement, .success]), 1)
+        XCTAssertEqual(attempts([.attributeUnsupported, .success]), 1)
+        XCTAssertEqual(attempts([.success], deadline: .now), 0)
+    }
+
+    func testFocusTimeoutWithoutCompositionIsUnknownUntilTheTargetIsChecked() {
+        for key in [kAXWindowAttribute, kAXFocusedAttribute] {
+            func identity(_ error: AXError, marked: AnyObject = NSNull()) -> AXFocusIdentity {
+                let names = AXFocusIdentity.attributes
+                var slots: [AnyObject] = [kAXTextAreaRole as NSString, axError(.noValue),
+                                          AXUIElementCreateApplication(getpid()), NSNumber(value: true), marked]
+                slots[names.firstIndex(of: key)!] = axError(error)
+                return AXFocusIdentity(AXAttributeBatch(names: names, slots: slots))
+            }
+            XCTAssertEqual(identity(.cannotComplete).state, .unknown)
+            XCTAssertEqual(identity(.invalidUIElement).state, .invalidated)
+            XCTAssertEqual(identity(.cannotComplete, marked: range(1, 1)).state, .composing)
+            XCTAssertEqual(identity(.cannotComplete, marked: axError(.cannotComplete)).state, .invalidated)
+        }
+    }
+
     func testSystemFocusedWebDocumentCanProveItsSelectionEvenWhenAXFocusedIsFalse() {
         let window = AXUIElementCreateApplication(getpid())
         func identity(role: String = "AXWebArea", system: Bool = true, inWindow: Bool = true,
