@@ -892,30 +892,49 @@ import CryptoKit
         }
         var preset = Preset.defaults[0]
         preset.shortcut = .init(keyCode: 25, modifiers: 6144, label: "⌃⌥9")
+        let targetPID = argument("--target-pid").map { Int32($0) ?? -1 }
         hotKeys.onTrigger = { [weak self] _ in
             guard let self, !self.reading else { return }
+            let release = self.hotKeys.currentRelease
+            let workspacePID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
+            let started = ProcessInfo.processInfo.systemUptime
             self.reading = true
+            let reader = SelectionReader(expectedTargetPID: targetPID)
+            reader.prepare(expectedWorkspacePID: workspacePID)
             Task { @MainActor in
                 var observations: [[String: Any]] = []
                 var report: [String: Any] = ["ready": true, "expectedSHA256": digest(expected), "modelRequests": 0]
                 do {
-                    let text = try await SelectionReader.read(copyFallback: !CommandLine.arguments.contains("--no-copy-fallback"),
-                                                             triggerKeyCode: 25, onCopiedClipboard: { copy in
-                        var observation: [String: Any] = ["types": copy.types, "textMatchesFixture": copy.text == expected,
+                    let capture = try await reader.capture(copyFallback: !CommandLine.arguments.contains("--no-copy-fallback"),
+                        triggerKeyCode: 25, expectedWorkspacePID: workspacePID,
+                        waitForKeyRelease: { report["releaseDelivered"] = await release?.wait() == true },
+                        onClipboardPhase: self.clipboardPhase,
+                        onCopiedClipboard: { copy in
+                        let exact = copy.text?.utf8.elementsEqual(expected.utf8) == true
+                        var observation: [String: Any] = ["types": copy.types, "textMatchesFixture": exact,
                             "dataBytes": copy.customData.mapValues(\.count)]
                         // Only save metadata produced while copying our exact known fixture.
-                        if copy.text == expected { observation["fixtureMetadataBase64"] = copy.customData.mapValues { $0.base64EncodedString() } }
+                        if exact { observation["fixtureMetadataBase64"] = copy.customData.mapValues { $0.base64EncodedString() } }
                         if observations.count < 3 { observations.append(observation) }
                         else { observations[2] = observation }
                     })
-                    report["textMatchesFixture"] = text == expected
-                    report["actualSHA256"] = digest(text)
+                    let text: String
+                    switch capture {
+                    case .automatic(let result): text = result; report["disposition"] = "automatic"
+                    case .review(let result): text = result; report["disposition"] = "review"
+                    }
+                    let matches = text.utf8.elementsEqual(expected.utf8)
+                    let current = await reader.sourceIsCurrent()
+                    report["sourceStillCurrent"] = current
+                    report["textMatchesFixture"] = matches
+                    if matches { report["actualSHA256"] = digest(text) }
                     report["actualUTF8Bytes"] = text.utf8.count
-                    report["success"] = text == expected
+                    report["success"] = matches && current
                 } catch {
                     report["success"] = false
                     report["error"] = error.localizedDescription
                 }
+                report["millisecondsFromShortcut"] = (ProcessInfo.processInfo.systemUptime - started) * 1000
                 report["clipboardObservations"] = observations
                 save(report)
                 NSApp.terminate(nil)

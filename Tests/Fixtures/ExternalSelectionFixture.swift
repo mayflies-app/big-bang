@@ -21,6 +21,10 @@ import AppKit
         copyOnly ? NSRange(location: NSNotFound, length: 0) : super.accessibilitySelectedTextRange()
     }
 
+    override func accessibilitySelectedTextRanges() -> [NSValue]? {
+        copyOnly ? nil : super.accessibilitySelectedTextRanges()
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // A nonactivating panel can own input while another app owns the menu
         // bar. Dispatch this real local shortcut through NSTextView's copy path.
@@ -92,32 +96,48 @@ import AppKit
         window.title = "External Selection Fixture"
         window.isReleasedWhenClosed = false
         window.center()
-        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 160))
-        scrollView.autoresizingMask = [.width, .height]
-        scrollView.hasVerticalScroller = true
-        scrollView.drawsBackground = true
-        let textView: NSTextView
-        if nonactivating || copyOnly {
-            let native = ExternalSelectionTextView(frame: scrollView.contentView.bounds)
-            native.copyOnly = copyOnly
-            textView = native
-        } else {
-            textView = NSTextView(frame: scrollView.contentView.bounds)
-        }
-        textView.autoresizingMask = [.width, .height]
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.font = .systemFont(ofSize: 18)
-        textView.textContainerInset = NSSize(width: 20, height: 24)
-        textView.string = selectedText
-        textView.setAccessibilityIdentifier("fixture.external-selection")
-        scrollView.documentView = textView
-        window.contentView = scrollView
         self.window = window
+        let secure = CommandLine.arguments.contains("--secure-field")
+        let multiple = CommandLine.arguments.contains("--multiple-ranges")
+        let textView: NSTextView
+        let ranges: [NSRange]
+        if secure {
+            let field = NSSecureTextField(frame: NSRect(x: 24, y: 62, width: 352, height: 28))
+            field.stringValue = selectedText
+            window.contentView?.addSubview(field)
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(field)
+            guard let editor = field.currentEditor() as? NSTextView else { NSApp.terminate(nil); return }
+            textView = editor
+            ranges = [NSRange(location: 0, length: selectedText.utf16.count)]
+        } else {
+            let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 160))
+            scrollView.autoresizingMask = [.width, .height]
+            scrollView.hasVerticalScroller = true
+            if nonactivating || copyOnly {
+                let native = ExternalSelectionTextView(frame: scrollView.contentView.bounds)
+                native.copyOnly = copyOnly
+                textView = native
+            } else {
+                textView = NSTextView(frame: scrollView.contentView.bounds)
+            }
+            textView.autoresizingMask = [.width, .height]
+            textView.isEditable = false
+            textView.isSelectable = true
+            textView.font = .systemFont(ofSize: 18)
+            textView.textContainerInset = NSSize(width: 20, height: 24)
+            textView.string = multiple ? "外部🌏略过原始选区" : selectedText
+            let document = textView.string as NSString
+            ranges = multiple ? [document.range(of: "外部🌏"), document.range(of: "原始选区")] :
+                [NSRange(location: 0, length: selectedText.utf16.count)]
+            textView.setAccessibilityIdentifier("fixture.external-selection")
+            scrollView.documentView = textView
+            window.contentView = scrollView
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(textView)
+        }
         self.textView = textView
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(textView)
-        textView.setSelectedRange(NSRange(location: 0, length: selectedText.utf16.count))
+        textView.setSelectedRanges(ranges.map(NSValue.init(range:)), affinity: .downstream, stillSelecting: false)
         if !nonactivating { NSApp.activate(ignoringOtherApps: true) }
         readyTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -131,17 +151,32 @@ import AppKit
                     workspacePID == ProcessInfo.processInfo.processIdentifier
                 if correctWorkspace,
                    window.isVisible, window.isKeyWindow, window.firstResponder === textView,
-                   textView.selectedRange() == NSRange(location: 0, length: self.selectedText.utf16.count) {
+                   textView.selectedRanges.map(\.rangeValue) == ranges {
                     window.displayIfNeeded()
                     do {
                         fputs("fixture-ready pid=\(ProcessInfo.processInfo.processIdentifier) windowNumber=\(window.windowNumber) frame=\(NSStringFromRect(window.frame))\n", stderr)
                         let json = try JSONSerialization.data(withJSONObject: [
                             "ready": true, "pid": ProcessInfo.processInfo.processIdentifier,
                             "workspacePID": workspacePID ?? -1, "windowNumber": window.windowNumber,
-                            "selectedUTF16Length": textView.selectedRange().length,
+                            "selectedUTF16Length": ranges.reduce(0) { $0 + $1.length },
+                            "rangeCount": ranges.count, "secure": secure,
                             "nonactivating": self.nonactivating, "copyOnly": self.copyOnly
                         ], options: [.sortedKeys])
                         try json.write(to: self.readyURL, options: .atomic)
+                        if CommandLine.arguments.contains("--transient-selection") {
+                            let command = self.readyURL.appendingPathExtension("change")
+                            for _ in 0..<300 {
+                                try await Task.sleep(for: .milliseconds(10))
+                                guard FileManager.default.fileExists(atPath: command.path) else { continue }
+                                let original = textView.selectedRange()
+                                textView.setSelectedRange(NSRange(location: 1, length: 1))
+                                try await Task.sleep(for: .milliseconds(40))
+                                textView.setSelectedRange(original)
+                                guard textView.selectedRange() == original, textView.window?.isKeyWindow == true else { return }
+                                try Data().write(to: self.readyURL.appendingPathExtension("restored"), options: .atomic)
+                                return
+                            }
+                        }
                     } catch {
                         fputs("Fixture readiness write failed: \(error.localizedDescription)\n", stderr)
                         NSApp.terminate(nil)
@@ -176,7 +211,7 @@ import AppKit
             app.run()
             withExtendedLifetime(delegate) {}
         } else {
-            fputs("Usage: ExternalSelectionFixture --ready /absolute/path/ready.json [--nonactivating] [--copy-only]\n", stderr)
+            fputs("Usage: ExternalSelectionFixture --ready /absolute/path/ready.json [--nonactivating] [--copy-only] [--multiple-ranges|--secure-field|--transient-selection]\n", stderr)
             exit(2)
         }
     }

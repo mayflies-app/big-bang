@@ -807,7 +807,8 @@ extension StickyPresetSwitchVerification {
         var notes: [StickyWindow] = []
         if let index = CommandLine.arguments.firstIndex(of: "--fixture-app") {
             if CommandLine.arguments.indices.contains(index + 1) {
-                let result = await verifyNativeAX(fixturePath: CommandLine.arguments[index + 1], reportURL: reportURL)
+                let result = await verifyNativeAX(fixturePath: CommandLine.arguments[index + 1], reportURL: reportURL,
+                                                  clipboardPhase: clipboardPhase)
                 checks.merge(result.checks) { _, new in new }
                 diagnostics.merge(result.diagnostics) { _, new in new }
             } else {
@@ -816,6 +817,17 @@ extension StickyPresetSwitchVerification {
             }
         } else {
             diagnostics["nativeAX.included"] = false
+        }
+        if CommandLine.arguments.contains("--capture-focus-only") {
+            let report: [String: Any] = ["passed": !checks.isEmpty && checks.values.allSatisfy { $0 },
+                "checks": checks, "diagnostics": diagnostics,
+                "scope": "Production selection-to-note path with a gated selection and native owned windows. User takeover and return, focus loss, explicit clipboard review, destination changes and capture hints. In-memory draft and request sink. Optional --fixture-app checks native AX, nonactivating windows, targeted copy and clipboard restoration. No Keychain, settings writes or model calls."]
+            do {
+                try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+                    .write(to: reportURL, options: .atomic)
+            } catch { fputs("Capture focus report: \(error)\n", stderr) }
+            NSApp.terminate(nil)
+            return
         }
         let frontmostApplication = NSWorkspace.shared.frontmostApplication
         let frontmost = frontmostApplication?.processIdentifier
@@ -1495,7 +1507,8 @@ extension StickyPresetSwitchVerification {
         NSApp.terminate(nil)
     }
 
-    private static func verifyNativeAX(fixturePath: String, reportURL: URL) async ->
+    private static func verifyNativeAX(fixturePath: String, reportURL: URL,
+                                       clipboardPhase: @escaping @MainActor (SelectionClipboardPhase) -> Void) async ->
         (checks: [String: Bool], diagnostics: [String: Any]) {
         var checks: [String: Bool] = [:]
         var diagnostics: [String: Any] = ["nativeAX.included": true, "nativeAX.trusted": SelectionReader.isTrusted]
@@ -1507,7 +1520,6 @@ extension StickyPresetSwitchVerification {
                     ["nativeAX.included": true, "nativeAX.error": "Expected the owned external selection fixture bundle"])
         }
         checks["nativeAX.fixtureArgumentIsValid"] = true
-        let expected = "外部原始选区"
         // Diagnostic samples only: never use these later observations to change
         // SelectionReader's verdict or infer what its private snapshot captured.
         func focusedUISnapshot() -> (element: AXUIElement?, metadata: [String: Any]) {
@@ -1550,12 +1562,13 @@ extension StickyPresetSwitchVerification {
         }
         // Materialize every representation in memory. Only comparison booleans
         // enter the report; SelectionReader alone owns clipboard restoration.
-        func clipboardSnapshot() -> (items: [[String: Data]], complete: Bool) {
+        func clipboardSnapshot() -> (items: [[String: Data]], order: [[String]], complete: Bool) {
             let board = NSPasteboard.general
             let change = board.changeCount
             var items: [[String: Data]] = []
             var complete = true
-            for item in board.pasteboardItems ?? [] {
+            guard let contents = board.pasteboardItems else { return ([], [], false) }
+            for item in contents {
                 var representations: [String: Data] = [:]
                 for type in item.types {
                     if let data = item.data(forType: type) { representations[type.rawValue] = data }
@@ -1563,14 +1576,21 @@ extension StickyPresetSwitchVerification {
                 }
                 items.append(representations)
             }
-            return (items, complete && board.changeCount == change)
+            return (items, contents.map { $0.types.map(\.rawValue) }, complete && board.changeCount == change)
         }
-        let scenarios: [(name: String, nonactivating: Bool, copyOnly: Bool)] = [
-            ("", false, false), ("nonactivating.", true, false), ("nonactivatingCopyOnly.", true, true)
+        let scenarios: [(name: String, nonactivating: Bool, copyOnly: Bool, mode: String?)] = [
+            ("", false, false, "--transient-selection"),
+            ("multiple.", false, false, "--multiple-ranges"),
+            ("secure.", false, false, "--secure-field"),
+            ("nonactivating.", true, false, nil),
+            ("nonactivatingCopyOnly.", true, true, "--copy-only")
         ]
         for scenario in scenarios {
             // Keep the ordinary scenario's original check and diagnostic keys.
             let prefix = "nativeAX." + scenario.name
+            let multiple = scenario.mode == "--multiple-ranges"
+            let secure = scenario.mode == "--secure-field"
+            let expected = multiple ? "外部🌏\n原始选区" : "外部原始选区"
             let previousFrontmost = NSWorkspace.shared.frontmostApplication
             let originalWorkspacePID = previousFrontmost?.processIdentifier
             let readyURL = reportURL.deletingLastPathComponent()
@@ -1578,7 +1598,7 @@ extension StickyPresetSwitchVerification {
             let fixture = Process()
             fixture.executableURL = fixtureURL.appendingPathComponent("Contents/MacOS/ExternalSelectionFixture")
             fixture.arguments = ["--ready", readyURL.path] +
-                (scenario.nonactivating ? ["--nonactivating"] : []) + (scenario.copyOnly ? ["--copy-only"] : [])
+                (scenario.nonactivating ? ["--nonactivating"] : []) + [scenario.mode].compactMap { $0 }
             var launched = false
             do {
                 try FileManager.default.createDirectory(at: readyURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -1594,7 +1614,9 @@ extension StickyPresetSwitchVerification {
                           (report["pid"] as? NSNumber)?.int32Value == fixture.processIdentifier,
                           report["nonactivating"] as? Bool == scenario.nonactivating,
                           report["copyOnly"] as? Bool == scenario.copyOnly,
-                          (report["selectedUTF16Length"] as? NSNumber)?.intValue == expected.utf16.count,
+                          (report["selectedUTF16Length"] as? NSNumber)?.intValue == expected.utf16.count - (multiple ? 1 : 0),
+                          (report["rangeCount"] as? NSNumber)?.intValue == (multiple ? 2 : 1),
+                          report["secure"] as? Bool == secure,
                           (report["windowNumber"] as? NSNumber)?.intValue ?? 0 > 0 else { return false }
                     let workspacePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
                     if scenario.nonactivating {
@@ -1612,6 +1634,8 @@ extension StickyPresetSwitchVerification {
                     var phases: [String] = []
                     var copiedTypes: [[String]] = []
                     var copiedExpected: [Bool] = []
+                    let workspacePID = scenario.nonactivating ? originalWorkspacePID ?? -1 : fixture.processIdentifier
+                    let reader = SelectionReader(expectedTargetPID: fixture.processIdentifier)
                     let began = ProcessInfo.processInfo.systemUptime
                     do {
                         if scenario.copyOnly {
@@ -1620,26 +1644,51 @@ extension StickyPresetSwitchVerification {
                                 defer {
                                     diagnostics[prefix + "axOnlyProbeFocus"] = focusComparison(focusBefore, focusedUISnapshot())
                                 }
-                                let unexpected = try await SelectionReader.read(copyFallback: false)
+                                _ = try await SelectionReader(expectedTargetPID: fixture.processIdentifier)
+                                    .capture(copyFallback: false, expectedWorkspacePID: workspacePID)
                                 checks[prefix + "axOnlyRejectsHiddenSelection"] = false
-                                diagnostics[prefix + "unexpectedAXSelectionUTF8Bytes"] = unexpected.utf8.count
                             } catch {
                                 checks[prefix + "axOnlyRejectsHiddenSelection"] = true
                                 diagnostics[prefix + "axOnlyError"] = error.localizedDescription
                             }
                         }
                         // Never enter a copy transaction after an incomplete snapshot.
-                        if !scenario.copyOnly || before.complete {
+                        if secure {
+                            let version = NSPasteboard.general.changeCount
+                            do {
+                                _ = try await reader.capture(copyFallback: before.complete, expectedWorkspacePID: workspacePID,
+                                    onClipboardPhase: { phase in
+                                        phases.append("unexpected")
+                                        clipboardPhase(phase)
+                                    })
+                                checks[prefix + "passwordFieldRejected"] = false
+                            } catch let error as AppError {
+                                checks[prefix + "passwordFieldRejected"] = error.key == .selectionPassword
+                                diagnostics[prefix + "rejection"] = error.localizedDescription
+                            }
+                            checks[prefix + "clipboardNeverChanged"] = NSPasteboard.general.changeCount == version
+                        } else if !scenario.copyOnly || before.complete {
                             let focusBefore = focusedUISnapshot()
                             defer {
                                 diagnostics[prefix + "selectionReadFocus"] = focusComparison(focusBefore, focusedUISnapshot())
                             }
-                            let selection = try await SelectionReader.read(copyFallback: scenario.copyOnly,
-                                onClipboardPhase: { phase in phases.append(phase == .began ? "began" : "ended") },
+                            let capture = try await reader.capture(copyFallback: scenario.copyOnly,
+                                expectedWorkspacePID: workspacePID,
+                                onClipboardPhase: { phase in
+                                    phases.append(phase == .began ? "began" : "ended")
+                                    clipboardPhase(phase)
+                                },
                                 onCopiedClipboard: { observation in
                                     copiedTypes.append(observation.types.sorted())
                                     copiedExpected.append(observation.text == expected)
                                 })
+                            let selection: String
+                            switch capture {
+                            case .automatic(let text): selection = text
+                            case .review(let text): selection = text
+                            }
+                            checks[prefix + "submissionPolicy"] = capture == (scenario.copyOnly ? .review(expected) : .automatic(expected))
+                            checks[prefix + "sourceStillCurrent"] = await reader.sourceIsCurrent()
                             checks[prefix + "realSelectionMatchesFixture"] = selection == expected
                             diagnostics[prefix + "selectionUTF8Bytes"] = selection.utf8.count
                         } else { checks[prefix + "realSelectionMatchesFixture"] = false }
@@ -1648,6 +1697,28 @@ extension StickyPresetSwitchVerification {
                         diagnostics[prefix + "error"] = error.localizedDescription
                     }
                     diagnostics[prefix + "millisecondsToRead"] = (ProcessInfo.processInfo.systemUptime - began) * 1000
+                    if scenario.mode == "--transient-selection", checks[prefix + "sourceStillCurrent"] == true {
+                        // The original range and text match again by the time we revalidate.
+                        // Only a notification observed during this capture reveals the change.
+                        try Data().write(to: readyURL.appendingPathExtension("change"), options: .atomic)
+                        let restored = await waitFor {
+                            FileManager.default.fileExists(atPath: readyURL.appendingPathExtension("restored").path)
+                        }
+                        checks[prefix + "fixtureRestoredSelection"] = restored
+                        checks[prefix + "transientSelectionInvalidatesCapture"] = await !reader.sourceIsCurrent()
+                        let fresh = try await SelectionReader(expectedTargetPID: fixture.processIdentifier)
+                            .capture(copyFallback: false, expectedWorkspacePID: workspacePID)
+                        checks[prefix + "nextCaptureAcceptsRestoredSelection"] = fresh == .automatic(expected)
+                        do {
+                            _ = try await SelectionReader(expectedTargetPID: ProcessInfo.processInfo.processIdentifier)
+                                .capture(copyFallback: true, expectedWorkspacePID: workspacePID,
+                                         onClipboardPhase: { phase in
+                                             phases.append("unexpected")
+                                             clipboardPhase(phase)
+                                         })
+                            checks[prefix + "refusesDifferentTargetPID"] = false
+                        } catch { checks[prefix + "refusesDifferentTargetPID"] = true }
+                    }
                     diagnostics[prefix + "clipboardPhases"] = phases
                     diagnostics[prefix + "copiedTypes"] = copiedTypes
                     if scenario.copyOnly {
@@ -1660,6 +1731,7 @@ extension StickyPresetSwitchVerification {
                     let after = clipboardSnapshot()
                     checks[prefix + "clipboardSnapshotAfterComplete"] = after.complete
                     checks[prefix + "clipboardPreservesEveryRepresentation"] = before.complete && after.complete && before.items == after.items
+                    checks[prefix + "clipboardPreservesFormatOrder"] = before.complete && after.complete && before.order == after.order
                     if scenario.nonactivating {
                         let workspacePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
                         checks[prefix + "workspaceRemainsDifferentFromFixture"] = workspacePID == originalWorkspacePID &&
