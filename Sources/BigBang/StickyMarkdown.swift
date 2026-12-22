@@ -379,7 +379,7 @@ struct StickyMarkdownView: NSViewRepresentable {
         // copy when local assets fail. Source is text, never executable HTML.
         loadHTMLString("""
             <!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
-            <style>html,body{margin:0;background:transparent;overflow:hidden}pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/18px -apple-system}</style>
+            <style>html,body{margin:0;background:transparent;overflow:hidden}pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/21px -apple-system}</style>
             <pre id="markdown-root">\(escaped)</pre><script>
             const root=document.getElementById('markdown-root');let revision=0,restoredSelection=null;
             const post=m=>window.webkit.messageHandlers.sticky.postMessage(m);
