@@ -8,17 +8,26 @@ The app supports Simplified Chinese (`zh-Hans`) and English (`en`). On first lau
 
 An explicit selection is saved immediately. Existing windows, menus, app-generated notices, errors and accessibility labels update without restarting. macOS-owned permission dialogs use the system language.
 
-Language changes update untouched built-in preset names and prompts. Customized names, prompts, presets, UUIDs, order and shortcuts are preserved. Generated note text remains unchanged. The `preset.legacy.*` and `preset.v1.*` strings identify exact previous defaults during upgrades. Keep their original values intact.
+Language changes update untouched built-in preset names and prompts. Customized names, prompts, presets, UUIDs, order and shortcuts are preserved. Generated note text remains unchanged.
 
 ## Adding UI Copy
 
-Store app-owned translations in `Sources/BigBangCore/Resources/en.lproj/Localizable.strings` and `Sources/BigBangCore/Resources/zh-Hans.lproj/Localizable.strings`. Both tables must contain the same keys and compatible format arguments. Existing Chinese source phrases are valid resource keys; built-in preset names and instructions use stable `preset.*` keys. Keep translated values out of Swift code.
+### Resource tables
 
-Use `L10n` with the explicit application language. `LocalizationResources.swift` is shared with the other apps and resolves the requested language, then English, then the key. The packaged app loads `BigBang_BigBangCore.bundle` from its own resources; SwiftPM tests use `Bundle.module`. Xcode builds obtain the same resource bundle through the local `BigBangCore` package product.
+| Table | Purpose |
+| --- | --- |
+| `Resources/{en,zh-Hans}.lproj/InfoPlist.strings` | macOS reads the system keys `CFBundleName`, `CFBundleDisplayName` and `NSAccessibilityUsageDescription`. Keep the display name and permission fallback in `Resources/Info.plist` aligned with English. Preserve the unlocalized bundle identity `BigBang`. |
+| `Sources/BigBangCore/Resources/{en,zh-Hans}.lproj/Localizable.strings` | Current UI, built-in preset names (`builtin.*`), instructions (`prompt.*`) and local preview. Translate `demo.output` as a complete Markdown document. The preview splits it for playback. |
+| `Sources/BigBangCore/Resources/{en,zh-Hans}.lproj/PresetHistory.strings` | Frozen defaults for comparing saved presets during upgrades. Keep the exact text and whitespace for each version and language. Missing history leaves the saved text intact. |
 
-`RuntimeTranslations` recognizes only known app-owned status and failure messages. Preserve user content and unknown errors when switching languages. Keep format arguments and accessibility labels aligned in both languages.
+### Keys and display
 
-`Resources/en.lproj/InfoPlist.strings` and `Resources/zh-Hans.lproj/InfoPlist.strings` contain localized bundle display and permission strings. Use `BigBang` for code and bundle identity, **Big Bang** for the English display name and **大爆炸** for Simplified Chinese.
+1. Use two lower camel case segments, such as `general.language` or `api.status`. Choose a stable feature and purpose. Keep punctuation and placeholders in the translation. Reuse a key when the meaning and grammatical context match.
+2. Add a case to [L10n.Key](../Sources/BigBangCore/LocalizationKey.swift) and insert the key in sorted order in both active tables. Match argument types and order across languages. Use a complete phrase so translators control word order and punctuation.
+3. For labels use `L10n.string(.generalLanguage, language: language)`. For formatted text use `L10n.format(.appVersion, version, language: language)`. Language names always resolve in their own language. Keep API parameters, persisted values and accessibility identifiers separate from display labels.
+4. Pass errors as `AppError(.apiStatus, String(status))` or `AppError(.selectionEmpty)`. Compare the key for control flow and render with `message(language:)` when displaying the error. Preserve unknown messages with `AppError.literal`. Never look up model output, user content or rendered messages as keys.
+
+The shared `LocalizationResources.swift` resolves the requested language, then English, then the key. The packaged app loads `BigBang_BigBangCore.bundle` from its own resources. SwiftPM tests use `Bundle.module`. Xcode builds obtain the same resource bundle through the local `BigBangCore` package product.
 
 ## Validation
 

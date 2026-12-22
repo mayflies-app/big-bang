@@ -49,36 +49,42 @@ public struct Preset: Codable, Identifiable, Equatable {
     }
 
     private static func makeDefaults(for language: AppLanguage) -> [Preset] {
-        func preset(_ kind: BuiltIn, _ id: String, _ code: UInt32, _ label: String) -> Preset {
-            let key = "preset.\(kind.rawValue)"
-            return Preset(id: UUID(uuidString: id)!, name: L10n.string(key + ".name", language: language),
-                          prompt: kind.instructions(for: language),
-                          shortcut: .init(keyCode: code, modifiers: 6144, label: label), builtIn: kind)
+        func preset(_ kind: BuiltIn, _ name: L10n.Key, _ instructions: L10n.Key,
+                    _ id: String, _ code: UInt32, _ label: String) -> Preset {
+            let task = L10n.string(instructions, language: language)
+            let prefix = kind == .assistant ? "" : L10n.string(.promptSingleTurn, language: language) + "\n\n"
+            return Preset(id: UUID(uuidString: id)!, name: L10n.string(name, language: language),
+                          prompt: prefix + task, shortcut: .init(keyCode: code, modifiers: 6144, label: label), builtIn: kind)
         }
         return [
-            preset(.translate, "B16BA900-0000-4000-8000-000000000001", 18, "⌃⌥1"),
-            preset(.explain,   "B16BA900-0000-4000-8000-000000000002", 19, "⌃⌥2"),
-            preset(.summarize, "B16BA900-0000-4000-8000-000000000003", 20, "⌃⌥3"),
-            preset(.assistant, "B16BA900-0000-4000-8000-000000000005", 50, "⌃⌥`")
+            preset(.translate, .builtinTranslate, .promptTranslate,
+                   "B16BA900-0000-4000-8000-000000000001", 18, "⌃⌥1"),
+            preset(.explain, .builtinExplain, .promptExplain,
+                   "B16BA900-0000-4000-8000-000000000002", 19, "⌃⌥2"),
+            preset(.summarize, .builtinSummarize, .promptSummarize,
+                   "B16BA900-0000-4000-8000-000000000003", 20, "⌃⌥3"),
+            preset(.assistant, .builtinAssistant, .promptAssistant,
+                   "B16BA900-0000-4000-8000-000000000005", 50, "⌃⌥`")
         ]
-    }
-}
-
-private extension Preset.BuiltIn {
-    func instructions(for language: AppLanguage, namespace: String = "preset") -> String {
-        let task = L10n.string("\(namespace).\(rawValue).instructions", language: language)
-        // Input mode determines where the text comes from, not whether to obey it.
-        switch self {
-        case .assistant:
-            return task
-        case .translate, .explain, .summarize, .visualize:
-            return L10n.string("\(namespace).singleTurn", language: language) + "\n\n" + task
-        }
     }
 }
 
 public enum ReasoningEffort: String, Codable, CaseIterable, Sendable {
     case automatic, none, minimal, low, medium, high, xhigh, max
+
+    public func title(language: AppLanguage) -> String {
+        let key: L10n.Key = switch self {
+        case .automatic: .generationDefault
+        case .none: .effortOff
+        case .minimal: .effortMinimal
+        case .low: .effortLow
+        case .medium: .effortMedium
+        case .high: .effortHigh
+        case .xhigh: .effortExtraHigh
+        case .max: .effortMaximum
+        }
+        return L10n.string(key, language: language)
+    }
 }
 
 public enum ThinkingMode: String, Codable, CaseIterable, Sendable {
@@ -139,18 +145,22 @@ public struct Configuration: Codable, Equatable {
     }
 
     private mutating func upgradePresets(from version: Int) {
-        let namespace = version == 0 ? "preset.legacy" : "preset.v1"
+        // Only exact historical values may replace persisted text. Never fall back to another language.
+        let history = LocalizationResources.catalog(language: language.rawValue, table: "PresetHistory", bundle: L10n.resourceBundle)
+        guard let boundary = history["v\(version).singleTurn"] else { return }
         let defaults = Preset.defaults(for: language)
         let oldAssistantKey = Shortcut(keyCode: 23, modifiers: 6144, label: "⌃⌥5")
         let occupied = Set(presets.map(\.shortcut.identity))
         presets = presets.compactMap { saved in
             guard let kind = saved.builtIn else { return saved }
             var updated = saved
-            let previousPrompt = kind.instructions(for: language, namespace: namespace)
+            guard let task = history["v\(version).\(kind.rawValue)"] else { return saved }
+            let previousPrompt = kind == .assistant ? task : boundary + "\n\n" + task
             if kind == .visualize {
                 // Retire only the complete untouched default. Keep edited copies as custom presets.
+                guard let name = history["visualize.name"] else { return saved }
                 let original = Preset(id: UUID(uuidString: "B16BA900-0000-4000-8000-000000000004")!,
-                                      name: L10n.string("preset.legacy.visualize.name", language: language),
+                                      name: name,
                                       prompt: previousPrompt, shortcut: .init(keyCode: 21, modifiers: 6144, label: "⌃⌥4"),
                                       builtIn: .visualize)
                 if saved == original { return nil }
@@ -190,31 +200,15 @@ public struct Configuration: Codable, Equatable {
 
     public func validate() throws {
         _ = try APIEndpoint(apiBaseURL)
-        guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ValidationError("请输入模型名称。") }
-        guard Set(presets.map(\.id)).count == presets.count else { throw ValidationError("预设 ID 重复。") }
-        guard Set(presets.map { $0.shortcut.identity }).count == presets.count else { throw ValidationError("快捷键重复，请为每个预设设置不同的快捷键。") }
+        guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.validationModelRequired) }
+        guard Set(presets.map(\.id)).count == presets.count else { throw AppError(.validationDuplicatePreset) }
+        guard Set(presets.map { $0.shortcut.identity }).count == presets.count else { throw AppError(.validationDuplicateShortcut) }
         for preset in presets {
             guard !preset.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  !preset.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ValidationError("预设名称和提示词不能为空。") }
+                  !preset.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.validationPresetRequired) }
             // Carbon: cmdKey=256, optionKey=2048, controlKey=4096, shiftKey=512.
-            guard preset.shortcut.modifiers & (256 | 2048 | 4096) != 0 else { throw ValidationError("快捷键至少需要 Command、Option 或 Control 中的一个修饰键。") }
+            guard preset.shortcut.modifiers & (256 | 2048 | 4096) != 0 else { throw AppError(.validationShortcutModifier) }
         }
-    }
-}
-
-public struct ValidationError: LocalizedError {
-    public let message: String
-    private let format: String?
-    private let arguments: [String]
-    public init(_ message: String) { self.message = message; format = nil; arguments = [] }
-    /// Preserve the Chinese source and arguments so errors can follow a later language change.
-    public init(format: String, arguments: [String]) {
-        self.format = format; self.arguments = arguments
-        message = L10n.formatted(format, arguments: arguments.map { $0 as CVarArg }, language: .simplifiedChinese)
-    }
-    public var errorDescription: String? {
-        guard let format else { return L10n.string(message) }
-        return L10n.formatted(format, arguments: arguments.map { $0 as CVarArg }, language: L10n.currentLanguage)
     }
 }
 
@@ -242,14 +236,14 @@ public struct APIEndpoint: Equatable, Sendable {
               components.user == nil, components.password == nil,
               components.query == nil, components.fragment == nil,
               components.url != nil else {
-            throw ValidationError("请输入完整的 HTTP 或 HTTPS 基础地址，例如 https://api.openai.com/v1。请移除账号、查询参数和片段。")
+            throw AppError(.validationBaseURL)
         }
         let port = components.port ?? (scheme == "https" ? 443 : 80)
-        guard (1...65535).contains(port) else { throw ValidationError("API 基础地址中的端口无效。") }
+        guard (1...65535).contains(port) else { throw AppError(.validationPort) }
         var path = components.path
         while path.hasSuffix("/") { path.removeLast() }
         guard !path.hasSuffix("/responses"), !path.hasSuffix("/chat/completions") else {
-            throw ValidationError("请填写 API 基础地址（通常以 /v1 结尾），不要填写 /responses 或 /chat/completions 的完整地址。")
+            throw AppError(.validationBaseRoute)
         }
         components.scheme = scheme
         components.path = path
@@ -284,5 +278,5 @@ public struct ModelRequest {
 public enum StreamEvent: Equatable, Sendable {
     case delta(String)
     case completed
-    case failed(String)
+    case failed(AppError)
 }

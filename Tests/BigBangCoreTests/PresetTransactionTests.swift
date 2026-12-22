@@ -10,7 +10,7 @@ import XCTest
     init(_ configuration: Configuration = Configuration(language: .simplifiedChinese)) { self.configuration = configuration }
     func editor(saveDelay: Duration = .seconds(30)) -> SettingsEditor {
         SettingsEditor(configuration: configuration, hasKey: true, saveDelay: saveDelay, save: { candidate, key in
-            if self.fail { throw ValidationError("保存失败") }
+            if self.fail { throw AppError.literal("保存失败") }
             try candidate.validate()
             self.configuration = candidate; self.writes += 1
             if !key.isEmpty { self.keys.append(key); self.keyDidSave?() }

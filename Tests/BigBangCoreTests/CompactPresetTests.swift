@@ -11,23 +11,18 @@ final class CompactPresetTests: XCTestCase {
     func testBothPreviousCatalogsMigrateWithoutRecreatingDeletedDefaults() throws {
         for language in AppLanguage.allCases {
             for version in [0, 1] {
-                let namespace = version == 0 ? "preset.legacy" : "preset.v1"
-                func oldPrompt(_ name: String) -> String {
-                    let prefix = name == "assistant" ? "" : L10n.string(namespace + ".singleTurn", language: language) + "\n\n"
-                    return prefix + L10n.string(namespace + "." + name + ".instructions", language: language)
-                }
                 var settings = Configuration(language: language)
                 settings.presets.remove(at: 1)
                 settings.presets[0].customReasoning = true
                 settings.presets[0].reasoning.effort = .none
                 let expected = settings
                 for index in settings.presets.indices {
-                    settings.presets[index].prompt = oldPrompt(try XCTUnwrap(settings.presets[index].builtIn).rawValue)
+                    settings.presets[index].prompt = try historicalPrompt(version: version, name: XCTUnwrap(settings.presets[index].builtIn).rawValue, language: language)
                 }
                 settings.presets[2].shortcut = .init(keyCode: 23, modifiers: 6144, label: "⌃⌥5")
                 let old = Preset(id: UUID(uuidString: "B16BA900-0000-4000-8000-000000000004")!,
                                  name: language == .english ? "📊 Visualize" : "📊 可视化",
-                                 prompt: oldPrompt("visualize"), shortcut: .init(keyCode: 21, modifiers: 6144, label: "⌃⌥4"),
+                                 prompt: try historicalPrompt(version: version, name: "visualize", language: language), shortcut: .init(keyCode: 21, modifiers: 6144, label: "⌃⌥4"),
                                  builtIn: .visualize)
                 settings.presets.insert(old, at: 0)
                 XCTAssertEqual(try upgraded(settings, version: version), expected)
@@ -55,7 +50,7 @@ final class CompactPresetTests: XCTestCase {
         let original = saved
         var fail = true
         let editor = SettingsEditor(configuration: saved, save: { candidate, _ in
-            if fail { throw ValidationError("fixture") }
+            if fail { throw AppError.literal("fixture") }
             saved = candidate
         }, deleteKey: {})
         XCTAssertFalse(editor.clearPresets())

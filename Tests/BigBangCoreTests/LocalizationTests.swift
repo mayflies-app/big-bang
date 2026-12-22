@@ -10,7 +10,7 @@ import XCTest
     init(_ configuration: Configuration = Configuration(language: .simplifiedChinese)) { self.configuration = configuration }
     func editor(saveDelay: Duration = .seconds(30)) -> SettingsEditor {
         SettingsEditor(configuration: configuration, saveDelay: saveDelay, save: { candidate, key in
-            if self.fail { throw ValidationError("保存失败") }
+            if self.fail { throw AppError.literal("保存失败") }
             self.configuration = candidate; self.writes += 1
             if !key.isEmpty {
                 self.keyWrites += 1
@@ -18,6 +18,12 @@ import XCTest
             }
         }, deleteKey: {})
     }
+}
+
+func historicalPrompt(version: Int, name: String, language: AppLanguage) throws -> String {
+    let history = LocalizationResources.catalog(language: language.rawValue, table: "PresetHistory", bundle: L10n.resourceBundle)
+    let prefix = name == "assistant" ? "" : try XCTUnwrap(history["v\(version).singleTurn"]) + "\n\n"
+    return prefix + (try XCTUnwrap(history["v\(version).\(name)"]))
 }
 
 final class LocalizationTests: XCTestCase {
@@ -62,10 +68,14 @@ final class LocalizationTests: XCTestCase {
 
     func testSourcePresetsUseOneSharedBoundaryAndOneTask() throws {
         for language in AppLanguage.allCases {
-            let boundary = L10n.string("preset.singleTurn", language: language)
+            let boundary = L10n.string(.promptSingleTurn, language: language)
             for preset in Preset.defaults(for: language) where preset.builtIn != .assistant {
                 let kind = try XCTUnwrap(preset.builtIn)
-                let task = L10n.string("preset.\(kind.rawValue).instructions", language: language)
+                let tasks: [Preset.BuiltIn: L10n.Key] = [
+                    .translate: .promptTranslate, .explain: .promptExplain,
+                    .summarize: .promptSummarize
+                ]
+                let task = L10n.string(try XCTUnwrap(tasks[kind]), language: language)
                 XCTAssertEqual(preset.prompt, boundary + "\n\n" + task)
             }
         }
@@ -81,8 +91,7 @@ final class LocalizationTests: XCTestCase {
             var old = current
             for index in old.presets.indices {
                 let kind = try XCTUnwrap(old.presets[index].builtIn)
-                let prefix = kind == .assistant ? "" : L10n.string("preset.legacy.singleTurn", language: language) + "\n\n"
-                let legacy = prefix + L10n.string("preset.legacy.\(kind.rawValue).instructions", language: language)
+                let legacy = try historicalPrompt(version: 0, name: kind.rawValue, language: language)
                 XCTAssertNotEqual(legacy, current.presets[index].prompt)
                 old.presets[index].prompt = legacy
             }
@@ -109,37 +118,76 @@ final class LocalizationTests: XCTestCase {
     func testAssistantUsesStandaloneInstructionsForDirectRequests() throws {
         for language in AppLanguage.allCases {
             let assistant = try XCTUnwrap(Preset.defaults(for: language).first { $0.builtIn?.rawValue == "assistant" })
-            XCTAssertEqual(assistant.prompt, L10n.string("preset.assistant.instructions", language: language))
-            XCTAssertFalse(assistant.prompt.contains(L10n.string("preset.singleTurn", language: language)))
+            XCTAssertEqual(assistant.prompt, L10n.string(.promptAssistant, language: language))
+            XCTAssertFalse(assistant.prompt.contains(L10n.string(.promptSingleTurn, language: language)))
         }
     }
 
     func testLocalizationUsesExplicitLanguageAndErrorsTranslateDynamically() throws {
-        XCTAssertEqual(L10n.string("请输入模型名称。", language: .english), "Enter a model name.")
-        XCTAssertEqual(L10n.string("未登记内容", language: .english), "未登记内容")
-        let error = ValidationError(format: "钥匙串操作失败（%@）。请检查系统钥匙串授权。", arguments: ["100% 中文"])
-        XCTAssertEqual(error.message, "钥匙串操作失败（100% 中文）。请检查系统钥匙串授权。")
+        XCTAssertEqual(L10n.string(.validationModelRequired, language: .english), "Enter a model name.")
+        XCTAssertEqual(AppError.literal("app.name").localizedDescription, "app.name")
+        let error = AppError(.errorKeychain, "100% 中文")
+        XCTAssertEqual(error.message(language: .simplifiedChinese), "钥匙串操作失败（100% 中文）。请检查系统钥匙串授权。")
         L10n.currentLanguage = .english
         XCTAssertEqual(error.localizedDescription, "Keychain operation failed (100% 中文). Check your Keychain permissions.")
-        XCTAssertEqual(L10n.format("API 请求失败（HTTP %@），请检查服务状态。", "503", language: .english),
+        XCTAssertEqual(L10n.format(.apiStatus, "503", language: .english),
                        "The API request failed (HTTP 503). Check the service status.")
         L10n.currentLanguage = .simplifiedChinese
         XCTAssertEqual(error.localizedDescription, "钥匙串操作失败（100% 中文）。请检查系统钥匙串授权。")
     }
 
+    func testLanguageNamesAndReasoningLevelsUseDisplayText() {
+        XCTAssertEqual(AppLanguage.english.title, "English")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.title, "简体中文")
+        let levels = ReasoningEffort.allCases
+        XCTAssertEqual(levels.map { $0.title(language: .english) },
+                       ["Service Default", "Off", "Minimal", "Low", "Medium", "High", "Extra High", "Maximum"])
+        XCTAssertEqual(levels.map { $0.title(language: .simplifiedChinese) },
+                       ["服务默认", "关闭推理", "最低", "低", "中", "高", "极高", "最高"])
+    }
+
+    func testSourceTablesDeclareEachKeyOnceInBothLanguages() throws {
+        // Property-list decoding collapses duplicate keys, so inspect the source declarations too.
+        let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/BigBangCore/Resources")
+        for table in ["Localizable", "PresetHistory"] {
+            for language in AppLanguage.allCases {
+                let url = resources.appendingPathComponent("\(language.rawValue).lproj/\(table).strings")
+                let source = try String(contentsOf: url, encoding: .utf8)
+                let keys = source.matches(of: #/(?m)^\s*"([^"]+)"\s*=/#).map { String($0.1) }
+                let catalog = LocalizationResources.catalog(language: language.rawValue, table: table, bundle: L10n.resourceBundle)
+                XCTAssertEqual(keys, catalog.keys.sorted(), url.lastPathComponent)
+            }
+        }
+    }
+
     func testResourceCatalogsHaveMatchingKeysAndFormatArguments() throws {
         let english = LocalizationResources.catalog(language: "en", bundle: L10n.resourceBundle)
         let chinese = LocalizationResources.catalog(language: "zh-Hans", bundle: L10n.resourceBundle)
-        XCTAssertFalse(english.isEmpty)
+        XCTAssertEqual(Set(english.keys), Set(L10n.Key.allCases.map(\.rawValue)))
+        for (key, value) in english {
+            XCTAssertNotNil(key.range(of: #"^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*$"#, options: .regularExpression), key)
+            XCTAssertFalse(value.isEmpty, key)
+            XCTAssertFalse(chinese[key, default: ""].isEmpty, key)
+            XCTAssertNil(value.range(of: #"\p{Han}"#, options: .regularExpression), key)
+        }
         XCTAssertEqual(Set(english.keys), Set(chinese.keys))
-        XCTAssertEqual(english["界面语言"], "Interface Language")
-        XCTAssertEqual(chinese["界面语言"], "界面语言")
-        XCTAssertEqual(L10n.string("preset.translate.name", language: .english), "🌐 Translate")
-        for catalog in [english, chinese] {
-            for index in 1...7 {
-                let chunk = try XCTUnwrap(catalog["demo.chunk.\(index)"])
-                XCTAssertFalse(chunk.isEmpty)
+        for language in AppLanguage.allCases {
+            let history = LocalizationResources.catalog(language: language.rawValue, table: "PresetHistory", bundle: L10n.resourceBundle)
+            XCTAssertEqual(history.count, 13)
+            for version in 0...1 {
+                for name in ["assistant", "translate", "explain", "summarize", "visualize"] {
+                    XCTAssertFalse(try historicalPrompt(version: version, name: name, language: language).isEmpty)
+                }
             }
+        }
+        XCTAssertEqual(english["general.language"], "Interface Language")
+        XCTAssertEqual(chinese["general.language"], "界面语言")
+        XCTAssertEqual(L10n.string(.builtinTranslate, language: .english), "🌐 Translate")
+        for language in AppLanguage.allCases {
+            let preview = L10n.string(.demoOutput, language: language)
+            XCTAssertEqual(preview.components(separatedBy: "\n\n").count, 4)
+            XCTAssertTrue(preview.hasPrefix("**"))
         }
         let placeholder = try NSRegularExpression(pattern: #"%(?:[0-9]+\$)?[-+ #0]*[0-9]*(?:\.[0-9]+)?[hlLzjt]*[@diuoxXfFeEgGaAcCsSp]"#)
         func arguments(_ value: String) -> [String] {
