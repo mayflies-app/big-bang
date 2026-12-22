@@ -208,47 +208,95 @@ import BigBangCore
             keyCode.map { CGEventSource.keyState(.combinedSessionState, key: $0) } == true
     }
 
-    func clipboardSnapshot() -> ClipboardSnapshot {
-        (pasteboard.pasteboardItems ?? []).map { item in
-            var snapshot: [String: Data] = [:]
-            for type in item.types { if let data = item.data(forType: type) { snapshot[type.rawValue] = data } }
-            return snapshot
+    var canPostCopy: Bool { CGPreflightPostEventAccess() }
+    var clipboardVersion: Int { pasteboard.changeCount }
+
+    func clipboardSnapshot() async throws -> ClipboardSnapshot {
+        // Promised formats may synchronously call another process. Open the
+        // pasteboard by name on the worker and return only immutable data.
+        let name = pasteboard.name.rawValue
+        return try await Task.detached(priority: .userInitiated) {
+            try Self.snapshot(NSPasteboard(name: .init(name)))
+        }.value
+    }
+
+    private nonisolated static func snapshot(_ pasteboard: NSPasteboard) throws -> ClipboardSnapshot {
+        let version = pasteboard.changeCount
+        let unavailable = AppError(.selectionSnapshotFailed)
+        if #available(macOS 15.4, *), pasteboard.accessBehavior == .alwaysDeny { throw unavailable }
+        guard let items = pasteboard.pasteboardItems else { throw unavailable }
+        let snapshot = try items.map { item in
+            let types = item.types
+            guard !types.isEmpty else { throw unavailable }
+            return try types.map { type in
+                guard let data = item.data(forType: type) else { throw unavailable }
+                return ClipboardRepresentation(type: type.rawValue, data: data)
+            }
         }
+        guard pasteboard.changeCount == version else { throw unavailable }
+        return snapshot
     }
     var clipboard: SelectionClipboard {
-        let board = pasteboard
+        get async {
+            let name = pasteboard.name.rawValue
+            return await Task.detached(priority: .userInitiated) {
+                Self.candidate(NSPasteboard(name: .init(name)))
+            }.value
+        }
+    }
+
+    private nonisolated static func candidate(_ board: NSPasteboard) -> SelectionClipboard {
         let count = board.changeCount
         let text = board.string(forType: .string)
         let types = (board.types ?? []).map(\.rawValue)
         var customData: [String: Data] = [:]
-        for name in types where name.contains("chromium") || name == "vscode-editor-data" || name == "application/vnd.code.copymetadata" {
+        for name in types where EditorClipboardMetadata.supportedTypes.contains(name) {
             if let data = board.data(forType: .init(name)) { customData[name] = data }
         }
         return SelectionClipboard(changeCount: count, text: text, customData: customData, isStable: board.changeCount == count, types: types)
     }
-    func installMarker(_ marker: String) {
-        pasteboard.clearContents()
-        pasteboard.setString(marker, forType: .init("app.mayfiles.BigBang.selection-probe"))
+
+    private func prepareLocalWrite() throws -> Int {
+        // The snapshot cannot tell whether the previous owner restricted sharing.
+        // Never republish its data to Universal Clipboard during restoration.
+        let version = pasteboard.prepareForNewContents(with: .currentHostOnly)
+        guard clipboardVersion == version else { throw AppError(.selectionClipboardChanged) }
+        return version
     }
-    func restoreClipboard(_ snapshot: ClipboardSnapshot) {
-        let board = pasteboard
-        board.clearContents()
-        let items = snapshot.map { types -> NSPasteboardItem in
+
+    func installMarker(_ marker: String, restoring snapshot: ClipboardSnapshot) throws -> Int {
+        let type = NSPasteboard.PasteboardType("app.mayfiles.BigBang.selection-probe")
+        let version = try prepareLocalWrite()
+        guard pasteboard.setString(marker, forType: type),
+              pasteboard.string(forType: type) == marker, clipboardVersion == version else {
+            if clipboardVersion == version { try restoreClipboard(snapshot, expectedVersion: version) }
+            throw AppError(.selectionClipboardChanged)
+        }
+        return version
+    }
+
+    func restoreClipboard(_ snapshot: ClipboardSnapshot, expectedVersion: Int) throws {
+        let failed = AppError(.selectionRestoreFailed)
+        let items = try snapshot.map { types -> NSPasteboardItem in
             let item = NSPasteboardItem()
-            for (type, data) in types { item.setData(data, forType: .init(type)) }
+            for representation in types {
+                guard item.setData(representation.data, forType: .init(representation.type)) else { throw failed }
+            }
             return item
         }
-        if !items.isEmpty { board.writeObjects(items) }
+        guard clipboardVersion == expectedVersion else { throw AppError(.selectionClipboardChanged) }
+        _ = try prepareLocalWrite()
+        guard items.isEmpty || pasteboard.writeObjects(items) else { throw failed }
     }
     func sendCopy(pid: Int32) throws {
-        guard let capturedFocus, capturedFocus.target.pid == pid,
+        guard !focusChanged, let capturedFocus = captured?.focus, capturedFocus.target.pid == pid,
               frontmostPID == capturedFocus.workspacePID else {
-            throw ValidationError("已切换应用，请重新选中文本并按快捷键。")
+            throw SelectionCaptureError.focusChanged
         }
         guard let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: 8, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: 8, keyDown: false) else {
-            throw ValidationError("无法发送复制快捷键。")
+            throw AppError(.selectionCopyUnavailable)
         }
         down.flags = .maskCommand; up.flags = .maskCommand
         down.postToPid(pid); up.postToPid(pid)

@@ -5,6 +5,7 @@ internal enum EditorClipboardMetadata {
     private static let nativeType = "vscode-editor-data"
     private static let copyMetadataType = "application/vnd.code.copymetadata"
     private static let chromiumType = "org.chromium.web-custom-data"
+    static let supportedTypes: Set<String> = [nativeType, copyMetadataType, chromiumType]
     private static let maximumBytes = 1_048_576
     private static let maximumPairs: UInt32 = 256
 

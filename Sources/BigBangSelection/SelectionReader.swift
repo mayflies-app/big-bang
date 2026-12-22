@@ -44,7 +44,7 @@ public enum SelectionCaptureError: LocalizedError {
     }
 }
 
-struct SelectionClipboard {
+struct SelectionClipboard: Sendable {
     var changeCount: Int
     var text: String?
     var customData: [String: Data] = [:]
@@ -66,25 +66,13 @@ public enum SelectionClipboardPhase: Sendable, Equatable {
     case ended
 }
 
-typealias ClipboardSnapshot = [[String: Data]]
-
-/// A posted copy cannot be recalled. Cancellation may prevent posting, but must
-/// let an already posted transaction finish observing and restoring the clipboard.
-private final class SelectionCopyCancellation: @unchecked Sendable {
-    private let lock = NSLock()
-    private var isCancelled = false
-
-    func cancel() { lock.withLock { isCancelled = true } }
-    func check() throws {
-        try lock.withLock { if isCancelled { throw CancellationError() } }
-    }
-    func post(_ action: () throws -> Void) throws {
-        try lock.withLock {
-            if isCancelled { throw CancellationError() }
-            try action()
-        }
-    }
+/// The first supported representation can be the receiving app's preferred one.
+/// Preserve the order of both pasteboard items and each item's declared types.
+struct ClipboardRepresentation: Equatable, Sendable {
+    let type: String
+    let data: Data
 }
+typealias ClipboardSnapshot = [[ClipboardRepresentation]]
 
 /// OS boundary: tests exercise the same read/copy transaction without TCC or global input.
 @MainActor protocol SelectionEnvironment {
@@ -94,10 +82,12 @@ private final class SelectionCopyCancellation: @unchecked Sendable {
     func selection(pid: Int32) async -> AccessibilitySelection
     func isCurrent(_ target: SelectionTarget, checking: SelectionCheck) async -> Bool
     func shortcutIsHeld(keyCode: UInt16?) -> Bool
-    func clipboardSnapshot() -> ClipboardSnapshot
-    var clipboard: SelectionClipboard { get }
-    func installMarker(_ marker: String)
-    func restoreClipboard(_ snapshot: ClipboardSnapshot)
+    var canPostCopy: Bool { get }
+    var clipboardVersion: Int { get }
+    func clipboardSnapshot() async throws -> ClipboardSnapshot
+    var clipboard: SelectionClipboard { get async }
+    func installMarker(_ marker: String, restoring snapshot: ClipboardSnapshot) throws -> Int
+    func restoreClipboard(_ snapshot: ClipboardSnapshot, expectedVersion: Int) throws
     func sendCopy(pid: Int32) throws
     func pause(milliseconds: Int) async throws
 }
@@ -181,7 +171,6 @@ private final class SelectionCopyCancellation: @unchecked Sendable {
         guard selection.focusState == .ordinary else {
             throw AppError(.selectionUnknownSecurity)
         }
-        let metadataGrace: Int
         switch selection.content {
         case .empty: throw AppError(.selectionEmpty)
         case .tooLarge: throw AppError(.selectionTooLarge)
@@ -189,23 +178,11 @@ private final class SelectionCopyCancellation: @unchecked Sendable {
         case .text(let text): return .automatic(try checked(text))
         case .copy(let editor):
             guard copyFallback else { throw AppError(.selectionUnavailable) }
-            metadataGrace = editor ? 3 : 0
-        }
-        let cancellation = SelectionCopyCancellation()
-        return try await withTaskCancellationHandler {
-            // An unstructured task does not inherit the caller's cancellation.
-            // Once copy is posted, keep its original observation/restore lifetime.
-            let transaction = Task { @MainActor in
-                try await copiedSelection(target: target, workspacePID: pid, triggerKeyCode: triggerKeyCode,
-                    metadataGracePolls: metadataGrace,
-                    environment: environment, cancellation: cancellation,
-                    onClipboardPhase: onClipboardPhase, onCopiedClipboard: onCopiedClipboard)
-            }
-            let result = await transaction.result
-            try Task.checkCancellation()
-            return .review(try result.get())
-        } onCancel: {
-            cancellation.cancel()
+            guard environment.canPostCopy else { throw AppError(.selectionCopyUnavailable) }
+            let copy = SelectionCopyTransaction(source: source, triggerKeyCode: triggerKeyCode,
+                                                isEditor: editor, onClipboardPhase: onClipboardPhase,
+                                                onCopiedClipboard: onCopiedClipboard)
+            return .review(try checked(await copy.read()))
         }
     }
 
@@ -213,104 +190,6 @@ private final class SelectionCopyCancellation: @unchecked Sendable {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.selectionEmpty) }
         guard text.utf8.count <= SelectionCapture.maximumInputBytes else { throw AppError(.selectionTooLarge) }
         return text
-    }
-
-    private static func verifyTarget(_ target: SelectionTarget, workspacePID: Int32,
-                                     environment: any SelectionEnvironment) async throws {
-        guard environment.frontmostPID == workspacePID,
-              await environment.isCurrent(target, checking: .target),
-              environment.frontmostPID == workspacePID else {
-            throw ValidationError("文本焦点已改变，请重新选中文本并按快捷键。")
-        }
-    }
-
-    private static func copiedSelection(target: SelectionTarget, workspacePID: Int32,
-                                        triggerKeyCode: UInt16?, metadataGracePolls: Int,
-                                        environment: any SelectionEnvironment, cancellation: SelectionCopyCancellation,
-                                        onClipboardPhase: (@MainActor (SelectionClipboardPhase) -> Void)?,
-                                        onCopiedClipboard: ((SelectionCopyObservation) -> Void)?) async throws -> String {
-        // Carbon fires on key-down. Don't send Command-C while the triggering chord is held.
-        let releaseDeadline = ContinuousClock.now.advanced(by: .seconds(2))
-        for _ in 0..<100 {
-            try cancellation.check()
-            try await verifyTarget(target, workspacePID: workspacePID, environment: environment)
-            if !environment.shortcutIsHeld(keyCode: triggerKeyCode) { break }
-            if ContinuousClock.now >= releaseDeadline { break }
-            try await environment.pause(milliseconds: 20)
-        }
-        guard !environment.shortcutIsHeld(keyCode: triggerKeyCode) else { throw ValidationError("请松开快捷键后重新触发，以便复制选中文本。") }
-        try cancellation.check()
-        var saved: ClipboardSnapshot?
-        let marker = UUID().uuidString
-        var ownedCount = 0
-        var markerInstalled = false
-        defer {
-            if markerInstalled, let saved, environment.clipboard.changeCount == ownedCount { environment.restoreClipboard(saved) }
-            onClipboardPhase?(.ended)
-        }
-        onClipboardPhase?(.began)
-        try cancellation.check()
-        try await verifyTarget(target, workspacePID: workspacePID, environment: environment)
-        try cancellation.check()
-        // Do not suspend between snapshot and posting: a clipboard write during
-        // asynchronous focus verification must become the snapshot we restore.
-        saved = environment.clipboardSnapshot()
-        guard environment.frontmostPID == workspacePID else { throw ValidationError("已切换应用，请重新选中文本并按快捷键。") }
-        environment.installMarker(marker)
-        markerInstalled = true
-        ownedCount = environment.clipboard.changeCount
-        // This lock defines the atomic cancellation boundary: cancellation that
-        // wins it prevents posting; once posting wins, polling is allowed to drain.
-        try cancellation.post { try environment.sendCopy(pid: target.pid) }
-        var changed = false
-        var firstTextPoll: Int?
-        var focusError: Error?
-        let copyDeadline = ContinuousClock.now.advanced(by: .milliseconds(1200))
-        for poll in 0..<40 {
-            try await environment.pause(milliseconds: 30)
-            if focusError == nil {
-                do { try await verifyTarget(target, workspacePID: workspacePID, environment: environment) }
-                catch { focusError = error }
-            }
-            let clipboard = environment.clipboard
-            if let focusError {
-                // A posted copy may still arrive after focus is lost. Do not
-                // restore the marker early and let that late write overwrite it.
-                // New writes now have uncertain ownership, so preserve them.
-                if clipboard.changeCount != ownedCount || ContinuousClock.now >= copyDeadline || poll == 39 {
-                    throw focusError
-                }
-                continue
-            }
-            guard clipboard.isStable else {
-                if ContinuousClock.now >= copyDeadline { break }
-                continue
-            }
-            if clipboard.changeCount != ownedCount {
-                ownedCount = clipboard.changeCount
-                changed = true
-            }
-            if changed, let text = clipboard.text, text != marker {
-                onCopiedClipboard?(.init(types: clipboard.types, text: text, customData: clipboard.customData))
-                if firstTextPoll == nil { firstTextPoll = poll }
-                switch EditorClipboardMetadata.inspect(clipboard.customData) {
-                case .emptySelection:
-                    throw ValidationError("当前没有选中的文本。编辑器复制的整行不会被读取。")
-                case .invalid:
-                    throw ValidationError("编辑器提供的复制元数据无效或矛盾，请重新选择并复制。")
-                case .absent:
-                    // Electron's native copy workaround and extensions may only write text.
-                    // Give delayed metadata a short opportunity, then accept the fresh copy.
-                    if poll - (firstTextPoll ?? poll) < metadataGracePolls,
-                       ContinuousClock.now < copyDeadline { continue }
-                case .selection: break
-                }
-                return try checked(text)
-            }
-            if ContinuousClock.now >= copyDeadline { break }
-        }
-        if changed { throw ValidationError("选择的内容不是文本，或复制尚未完成。") }
-        throw ValidationError("未能复制选中文本。请确认当前应用支持 ⌘C 且已选中文本。")
     }
 }
 

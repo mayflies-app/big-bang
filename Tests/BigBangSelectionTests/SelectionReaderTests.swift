@@ -4,7 +4,11 @@ import BigBangCore
 
 @MainActor private final class SelectionFixture: SelectionEnvironment {
     var isTrusted = true
+    var canPostCopy = true
     var selectionMatches = true
+    var onSnapshot: (() throws -> Void)?
+    var restorationFails = false
+    var clipboardVersion: Int { board.changeCount }
     var frontmostPID: Int32? = 42
     var ownPID: Int32 = 99
     var ax = AccessibilitySelection()
@@ -15,8 +19,19 @@ import BigBangCore
     var events: [String] = []
     var snapshotContents: [ClipboardSnapshot] = []
     private var selectionWorkspacePID: Int32?
-    var clipboard = SelectionClipboard(changeCount: 7, text: "Old clipboard")
-    var storedClipboard: ClipboardSnapshot = [["public.utf8-plain-text": Data("Old clipboard".utf8), "public.rtf": Data([1, 2, 3])]]
+    var clipboardReads = 0
+    var beforeCandidateRead: (() -> Void)?
+    private var board = SelectionClipboard(changeCount: 7, text: "Old clipboard")
+    var clipboard: SelectionClipboard {
+        get {
+            if copySent { beforeCandidateRead?() }
+            clipboardReads += 1
+            return board
+        }
+        set { board = newValue }
+    }
+    var storedClipboard: ClipboardSnapshot = [[.init(type: "public.utf8-plain-text", data: Data("Old clipboard".utf8)),
+                                              .init(type: "public.rtf", data: Data([1, 2, 3]))]]
     var copiedText: String? = "Selected in editor"
     var copiedCustomData: [String: Data] = [:]
     var heldForPauses = 0
@@ -50,13 +65,16 @@ import BigBangCore
         return valid
     }
     func shortcutIsHeld(keyCode: UInt16?) -> Bool { pauses < heldForPauses }
-    func clipboardSnapshot() -> ClipboardSnapshot {
+    func clipboardSnapshot() throws -> ClipboardSnapshot {
+        try onSnapshot?()
         events.append("snapshot"); snapshots += 1; snapshotContents.append(storedClipboard); return storedClipboard
     }
-    func installMarker(_ marker: String) { events.append("marker"); markerWrites += 1; clipboard = .init(changeCount: clipboard.changeCount + 1, text: nil) }
-    func restoreClipboard(_ snapshot: ClipboardSnapshot) {
+    func installMarker(_ marker: String, restoring snapshot: ClipboardSnapshot) throws -> Int { events.append("marker"); markerWrites += 1; clipboard = .init(changeCount: clipboard.changeCount + 1, text: nil); return clipboard.changeCount }
+    func restoreClipboard(_ snapshot: ClipboardSnapshot, expectedVersion: Int) throws {
+        if restorationFails { throw CocoaError(.fileWriteUnknown) }
         restores += 1; storedClipboard = snapshot; clipboard.changeCount += 1
-        clipboard.text = snapshot.first?["public.utf8-plain-text"].flatMap { String(data: $0, encoding: .utf8) }
+        clipboard.text = snapshot.first?.first(where: { $0.type == "public.utf8-plain-text" })
+            .flatMap { String(data: $0.data, encoding: .utf8) }
     }
     func sendCopy(pid: Int32) throws {
         events.append("copy"); copiedPIDs.append(pid)
@@ -67,7 +85,7 @@ import BigBangCore
         pauses += 1
         pausedMilliseconds += milliseconds
         if let onPause { try onPause(self) }
-        else if copySent, let copiedText {
+        else if copySent, board.text == nil, let copiedText {
             clipboard = .init(changeCount: clipboard.changeCount + 1, text: copiedText, customData: copiedCustomData)
         }
     }
@@ -85,6 +103,22 @@ final class SelectionReaderTests: XCTestCase {
     override func tearDown() {
         if let savedLanguage { L10n.currentLanguage = savedLanguage }
         super.tearDown()
+    }
+
+    @MainActor func testClipboardRequiresReviewEvenWithReplayedEditorMetadata() async throws {
+        let f = SelectionFixture()
+        f.ax.content = .text("  hello 🌍  ")
+        let direct = try await SelectionReader.capture(copyFallback: true, environment: f)
+        XCTAssertEqual(direct, .automatic("  hello 🌍  "))
+        f.ax.content = .copy(editor: false)
+        let plain = try await SelectionReader.capture(copyFallback: true, environment: f)
+        XCTAssertEqual(plain, .review("Selected in editor"))
+        f.copiedCustomData["vscode-editor-data"] = Data(#"{"version":1,"isFromEmptySelection":false}"#.utf8)
+        let unrelated = try await SelectionReader.capture(copyFallback: true, environment: f)
+        XCTAssertEqual(unrelated, .review("Selected in editor"))
+        f.ax.content = .copy(editor: true)
+        let editor = try await SelectionReader.capture(copyFallback: true, environment: f)
+        XCTAssertEqual(editor, .review("Selected in editor"))
     }
 
     @MainActor func testChangedApplicationBeforeCaptureNeverStartsDiscovery() async {
@@ -109,6 +143,109 @@ final class SelectionReaderTests: XCTestCase {
             XCTAssertEqual(f.snapshots, 0)
             XCTAssertTrue(f.copiedPIDs.isEmpty)
         }
+    }
+
+    @MainActor func testUnusableSourceOrClipboardNeverPosts() async {
+        for scenario in ["empty", "whitespace", "permission", "incomplete", "changed", "lostDuringSnapshot", "reselected"] {
+            let f = SelectionFixture()
+            switch scenario {
+            case "empty": f.ax.content = .empty
+            case "whitespace": f.ax.content = .text("  ")
+            case "permission": f.canPostCopy = false
+            case "incomplete": f.onSnapshot = { throw CocoaError(.fileReadUnknown) }
+            case "lostDuringSnapshot": f.onSnapshot = { [unowned f] in f.currentTarget = nil }
+            case "changed": f.onSnapshot = { [unowned f] in f.clipboard.changeCount += 1 }
+            default: f.heldForPauses = 1; f.onPause = { $0.selectionMatches = false }
+            }
+            do {
+                _ = try await SelectionReader.capture(copyFallback: true, environment: f)
+                XCTFail(scenario)
+            } catch {}
+            XCTAssertFalse(f.copySent, scenario)
+            XCTAssertEqual(f.markerWrites, 0, scenario)
+        }
+    }
+
+    @MainActor func testCompetingWriteDuringMetadataWaitIsPreserved() async {
+        let f = SelectionFixture()
+        f.ax.content = .copy(editor: true)
+        f.onPause = { state in
+            state.clipboard = .init(changeCount: state.clipboard.changeCount + 1,
+                                    text: state.pauses == 1 ? "selection" : "other app")
+        }
+        do {
+            _ = try await SelectionReader.capture(copyFallback: true, environment: f)
+            XCTFail("A conflicting replacement must not be used")
+        } catch {}
+        XCTAssertEqual(f.restores, 0)
+        XCTAssertEqual(f.clipboard.text, "other app")
+    }
+
+    @MainActor func testCopyCannotAdoptAnotherWriteDuringTargetValidation() async {
+        for isEditor in [true, false] {
+            let f = SelectionFixture()
+            f.ax.content = .copy(editor: isEditor)
+            f.onPause = { state in
+                if state.pauses == 1 { state.clipboard = .init(changeCount: 9, text: "selected") }
+            }
+            f.onTargetCheck = { state, _ in
+                if state.copySent { state.clipboard = .init(changeCount: 10, text: "other owner") }
+                return true
+            }
+            do { _ = try await SelectionReader.capture(copyFallback: true, environment: f); XCTFail() } catch {}
+            XCTAssertEqual(f.restores, 0)
+            XCTAssertEqual(f.clipboard.text, "other owner")
+        }
+    }
+
+    @MainActor func testSameTextRewrittenWithoutEditorMetadataIsNotOwned() async {
+        let f = SelectionFixture()
+        f.ax.content = .copy(editor: true)
+        f.onPause = { state in
+            state.clipboard = .init(changeCount: state.pauses == 1 ? 9 : 10, text: "selected",
+                                    types: state.pauses == 1 ? ["public.utf8-plain-text"] : ["public.rtf"])
+        }
+        do { _ = try await SelectionReader.capture(copyFallback: true, environment: f); XCTFail() } catch {}
+        XCTAssertEqual(f.restores, 0)
+        XCTAssertEqual(f.clipboard.types, ["public.rtf"])
+    }
+
+    @MainActor func testNonTextClipboardChangeIsNotOwned() async {
+        let f = SelectionFixture()
+        f.onPause = { $0.clipboard = .init(changeCount: 9, text: nil, types: ["public.png"]) }
+        do { _ = try await SelectionReader.capture(copyFallback: true, environment: f); XCTFail() } catch {}
+        XCTAssertEqual(f.restores, 0)
+        XCTAssertLessThan(f.checkedTargets.count, 20)
+    }
+
+    @MainActor func testSnapshotErrorAndTimeoutDoNotStealNewFocus() async {
+        for snapshotFailure in [true, false] {
+            let f = SelectionFixture()
+            if snapshotFailure {
+                f.onSnapshot = { [unowned f] in
+                    f.frontmostPID = 73
+                    throw AppError.literal("snapshot")
+                }
+            } else {
+                f.onPause = { state in
+                    if state.pausedMilliseconds >= 1200 { state.currentTarget = nil }
+                }
+            }
+            do { _ = try await SelectionReader.capture(copyFallback: true, environment: f); XCTFail() }
+            catch { XCTAssertTrue(error is SelectionCaptureError) }
+            XCTAssertEqual(f.restores, snapshotFailure ? 0 : 1)
+        }
+    }
+
+    @MainActor func testRestoreFailurePreventsReturningText() async {
+        let f = SelectionFixture()
+        f.restorationFails = true
+        var phases: [SelectionClipboardPhase] = []
+        do {
+            _ = try await SelectionReader.capture(copyFallback: true, environment: f, onClipboardPhase: { phases.append($0) })
+            XCTFail()
+        } catch {}
+        XCTAssertEqual(phases, [.began, .ended])
     }
 
     @MainActor func testEmptyAXTextFallsBackToActualEditorSelection() async throws {
@@ -146,6 +283,25 @@ final class SelectionReaderTests: XCTestCase {
             XCTAssertEqual(fixture.snapshots, 0)
             XCTAssertFalse(fixture.copySent)
         }
+    }
+
+    @MainActor func testPollingUnchangedMarkerOnlyReadsVersion() async {
+        let f = SelectionFixture()
+        var before = 0
+        f.onPause = { state in
+            if state.pauses == 1 { before = state.clipboardReads }
+            XCTAssertEqual(state.clipboardReads, before)
+        }
+        do { _ = try await SelectionReader.read(copyFallback: true, environment: f); XCTFail() } catch {}
+        XCTAssertEqual(f.restores, 1)
+        XCTAssertGreaterThanOrEqual(f.pausedMilliseconds, 1200)
+        XCTAssertLessThan(f.checkedTargets.count, 20)
+    }
+
+    @MainActor func testFastCopyDoesNotWaitAFullPollingInterval() async throws {
+        let f = SelectionFixture()
+        _ = try await SelectionReader.read(copyFallback: true, environment: f)
+        XCTAssertLessThan(f.pausedMilliseconds, 30)
     }
 
     @MainActor func testCopyWaitsForTriggerKeyAndModifiersToBeReleased() async throws {
@@ -227,7 +383,7 @@ final class SelectionReaderTests: XCTestCase {
         fixture.onPause = { state in
             if state.pauses == 1 { task.cancel() }
             XCTAssertEqual(state.restores, 0, "Do not restore before the posted copy arrives")
-            if state.pauses == 5 {
+            if state.pausedMilliseconds >= 150 {
                 state.clipboard = .init(changeCount: state.clipboard.changeCount + 1, text: "Late selection")
             }
         }
@@ -235,14 +391,14 @@ final class SelectionReaderTests: XCTestCase {
             try await SelectionReader.read(copyFallback: true, environment: fixture, onClipboardPhase: { phase in
                 phases.append(phase)
                 if phase == .ended {
-                    XCTAssertEqual(fixture.pausedMilliseconds, 150); XCTAssertEqual(fixture.restores, 1)
+                    XCTAssertGreaterThanOrEqual(fixture.pausedMilliseconds, 150); XCTAssertEqual(fixture.restores, 1)
                     XCTAssertEqual(fixture.storedClipboard, original)
                 }
             })
         }
         do { _ = try await task.value; XCTFail("Cancelled callers must not receive the late selection") }
         catch { XCTAssertTrue(error is CancellationError) }
-        XCTAssertTrue(fixture.copySent); XCTAssertEqual(fixture.pausedMilliseconds, 150)
+        XCTAssertTrue(fixture.copySent); XCTAssertGreaterThanOrEqual(fixture.pausedMilliseconds, 150)
         XCTAssertEqual(fixture.restores, 1); XCTAssertEqual(fixture.storedClipboard, original)
         XCTAssertEqual(fixture.clipboard.text, "Old clipboard")
         XCTAssertEqual(phases, [.began, .ended])
@@ -402,10 +558,41 @@ final class SelectionReaderTests: XCTestCase {
         XCTAssertEqual(fixture.pauses, 2)
     }
 
+    @MainActor func testEditorCanPublishMetadataDuringAXRevalidationOfFirstText() async throws {
+        for replacement in [false, true] {
+            let fixture = SelectionFixture()
+            fixture.ax.content = .copy(editor: true)
+            fixture.onPause = { state in
+                guard state.pauses == 1 else { return }
+                state.clipboard = .init(changeCount: 9, text: "selected")
+            }
+            var postedChecks = 0
+            fixture.onTargetCheck = { state, _ in
+                guard state.copySent else { return true }
+                postedChecks += 1
+                if postedChecks == 1 {
+                    state.clipboard = .init(changeCount: 10, text: replacement ? "other owner" : "selected",
+                        customData: ["vscode-editor-data": Data(#"{"version":1,"isFromEmptySelection":false}"#.utf8)])
+                }
+                return true
+            }
+            do {
+                let result = try await SelectionReader.capture(copyFallback: true, environment: fixture)
+                XCTAssertFalse(replacement)
+                XCTAssertEqual(result, .review("selected"))
+                XCTAssertEqual(fixture.restores, 1)
+            } catch {
+                guard replacement else { throw error }
+                XCTAssertEqual(fixture.restores, 0)
+                XCTAssertEqual(fixture.clipboard.text, "other owner")
+            }
+        }
+    }
+
     @MainActor func testEmptySelectionMetadataAtGraceBoundaryStillRejectsWholeLine() async {
         let fixture = SelectionFixture(); fixture.ax.content = .copy(editor: true)
         fixture.onPause = { state in
-            state.clipboard = .init(changeCount: state.clipboard.changeCount + 1, text: "Entire current line\n",
+            state.clipboard = .init(changeCount: state.pauses < 4 ? 9 : 10, text: "Entire current line\n",
                 customData: state.pauses < 4 ? [:] : ["vscode-editor-data": Data(#"{"version":1,"isFromEmptySelection":true}"#.utf8)])
         }
         do { _ = try await SelectionReader.read(copyFallback: true, environment: fixture); XCTFail("Metadata wins at grace boundary") }
@@ -416,11 +603,34 @@ final class SelectionReaderTests: XCTestCase {
     @MainActor func testLatePlainTextGetsItsOwnMetadataGracePeriod() async throws {
         let fixture = SelectionFixture(); fixture.ax.content = .copy(editor: true)
         fixture.onPause = { state in
-            state.clipboard = .init(changeCount: state.clipboard.changeCount + 1, text: state.pauses < 5 ? nil : "Late selected text")
+            state.clipboard = .init(changeCount: state.pauses < 5 ? 9 : 10, text: state.pauses < 5 ? nil : "Late selected text")
         }
         let text = try await SelectionReader.read(copyFallback: true, environment: fixture)
         XCTAssertEqual(text, "Late selected text"); XCTAssertEqual(fixture.pauses, 8)
         XCTAssertEqual(fixture.restores, 1)
+    }
+
+    @MainActor func testFirstEditorTextAtCopyDeadlineStillGetsFullMetadataGrace() async throws {
+        for empty in [true, false] {
+            let f = SelectionFixture()
+            f.ax.content = .copy(editor: true)
+            f.onPause = { state in
+                guard state.pausedMilliseconds >= 1200 else { return }
+                let reject = empty && state.pausedMilliseconds >= 1290
+                state.clipboard = .init(changeCount: reject ? 10 : 9, text: "late text",
+                    customData: reject ? ["vscode-editor-data": Data(#"{"version":1,"isFromEmptySelection":true}"#.utf8)] : [:])
+            }
+            do {
+                let result = try await SelectionReader.capture(copyFallback: true, environment: f)
+                XCTAssertFalse(empty)
+                XCTAssertEqual(result, .review("late text"))
+            } catch {
+                guard empty else { throw error }
+                XCTAssertTrue(error.localizedDescription.contains("没有选中"))
+            }
+            XCTAssertEqual(f.pausedMilliseconds, 1290)
+            XCTAssertEqual(f.restores, 1)
+        }
     }
 
     @MainActor func testMalformedMetadataIsNotTreatedAsPlainTextOnlyCopy() async {
@@ -483,6 +693,25 @@ final class SelectionReaderTests: XCTestCase {
         let fixture = SelectionFixture(); fixture.ax.content = .text(String(repeating: "a", count: 100_000))
         let text = try await SelectionReader.read(copyFallback: true, environment: fixture)
         XCTAssertEqual(text.utf8.count, 100_000); XCTAssertFalse(fixture.copySent)
+    }
+
+    @MainActor func testNewOwnerBeforeCandidateWorkerStartsIsNeverClaimed() async {
+        for stable in [true, false] {
+            let fixture = SelectionFixture()
+            fixture.onPause = { state in
+                if state.pauses == 1 { state.clipboard = .init(changeCount: 9, text: "original copy") }
+            }
+            fixture.beforeCandidateRead = { [unowned fixture] in
+                fixture.beforeCandidateRead = nil
+                fixture.clipboard = .init(changeCount: 10, text: "other writer", isStable: stable)
+            }
+            do {
+                _ = try await SelectionReader.capture(copyFallback: true, environment: fixture)
+                XCTFail("A worker must read the same version that woke the transaction")
+            } catch { XCTAssertTrue(error is AppError) }
+            XCTAssertEqual(fixture.restores, 0)
+            XCTAssertEqual(fixture.clipboard.text, "other writer")
+        }
     }
 
     @MainActor func testClipboardReadChangingMidSnapshotIsRetried() async throws {
@@ -601,14 +830,14 @@ final class SelectionReaderTests: XCTestCase {
         } catch { XCTAssertTrue(error.localizedDescription.contains("文本焦点")) }
         XCTAssertTrue(fixture.copySent)
         XCTAssertGreaterThanOrEqual(fixture.pauses, 2, "Drain the already posted transaction past the first failed target observation")
-        XCTAssertLessThanOrEqual(fixture.pauses, 40)
+        XCTAssertLessThanOrEqual(fixture.pausedMilliseconds, 1200)
         XCTAssertEqual(fixture.restores, 0)
         XCTAssertEqual(fixture.clipboard.text, "Late copy after focus loss")
     }
 
     @MainActor func testTargetLossAfterPostingWithoutWriteTimesOutAndRestoresEveryOriginalFormat() async {
         let fixture = SelectionFixture()
-        fixture.storedClipboard.append(["fixture.custom-format": Data([0, 255, 8, 9])])
+        fixture.storedClipboard.append([.init(type: "fixture.custom-format", data: Data([0, 255, 8, 9]))])
         let original = fixture.storedClipboard
         fixture.onPause = { state in
             state.currentTarget = nil
@@ -621,7 +850,7 @@ final class SelectionReaderTests: XCTestCase {
         } catch { XCTAssertTrue(error.localizedDescription.contains("文本焦点")) }
         XCTAssertTrue(fixture.copySent)
         XCTAssertGreaterThan(fixture.pauses, 1)
-        XCTAssertLessThanOrEqual(fixture.pauses, 40)
+        XCTAssertLessThanOrEqual(fixture.pausedMilliseconds, 1200)
         XCTAssertEqual(fixture.restores, 1)
         XCTAssertEqual(fixture.storedClipboard, original)
         XCTAssertEqual(fixture.clipboard.text, "Old clipboard")
@@ -642,16 +871,16 @@ final class SelectionReaderTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(fixture.checkedTargets.count, 2)
     }
 
-    @MainActor func testClipboardSnapshotFollowsFinalAsyncTargetCheckAndPreservesItsExternalUpdate() async throws {
+    @MainActor func testClipboardSnapshotPreservesExternalUpdateBeforeSnapshot() async throws {
         let fixture = SelectionFixture()
         var expected: ClipboardSnapshot = []
         fixture.onTargetCheck = { state, target in
-            XCTAssertTrue(state.snapshots == 0 || state.copySent, "No async target check may split snapshot/marker/post")
-            if !state.copySent {
+            if state.snapshots == 0 {
                 await Task.yield()
                 let value = "External clipboard updated during validation \(state.checkedTargets.count)"
-                expected = [["public.utf8-plain-text": Data(value.utf8), "public.rtf": Data([4, 5, 6]),
-                             "fixture.custom-format": Data([0, 255, 7])]]
+                expected = [[.init(type: "public.utf8-plain-text", data: Data(value.utf8)),
+                             .init(type: "public.rtf", data: Data([4, 5, 6])),
+                             .init(type: "fixture.custom-format", data: Data([0, 255, 7]))]]
                 state.storedClipboard = expected
                 state.clipboard = .init(changeCount: state.clipboard.changeCount + 1, text: value)
             }
@@ -668,6 +897,6 @@ final class SelectionReaderTests: XCTestCase {
         }
         XCTAssertGreaterThan(snapshotIndex, 0)
         XCTAssertEqual(fixture.events[snapshotIndex - 1], "target.end")
-        XCTAssertEqual(Array(fixture.events[snapshotIndex...copyIndex]), ["snapshot", "marker", "copy"])
+        XCTAssertEqual(Array(fixture.events[snapshotIndex...copyIndex]), ["snapshot", "target.begin", "target.end", "marker", "copy"])
     }
 }
