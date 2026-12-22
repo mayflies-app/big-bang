@@ -155,7 +155,7 @@ final class AXSelectionTests: XCTestCase {
         for bad in [batch(axError(.cannotComplete)), batch(axError(.invalidUIElement)), batch("bad" as NSString),
                     batch(axError(.noValue), classes: axError(.cannotComplete))] {
             let selection = AXSelection.decode(bad, identity: identity) { _, _ in nil }.0
-            guard case .copy = selection.content else { return XCTFail("Unverified text must not be sent") }
+            XCTAssertEqual(selection.content, .unavailable)
             XCTAssertFalse(evidence.matches(bad))
         }
     }
@@ -317,7 +317,7 @@ final class AXSelectionTests: XCTestCase {
                 kAXSelectedTextAttribute: "a" as NSString,
                 kAXSelectedTextMarkerRangeAttribute: AXTextMarkerRangeCreateWithBytes(nil, [0], 1, [1], 1)]
             let selection = AXSelection.decode(values) { _, _ in XCTFail("Invalid ranges"); return nil }.0
-            XCTAssertEqual(selection.content, .copy(editor: false))
+            XCTAssertEqual(selection.content, .unavailable)
         }
     }
 
@@ -355,6 +355,94 @@ final class AXSelectionTests: XCTestCase {
         content = "🌐"
         values[kAXSelectedTextRangeAttribute] = range(8, 2)
         XCTAssertFalse(evidence.matches(values, parameterized: lookup))
+    }
+
+    func testFocusedDocumentChecksBothTextSourcesBeforeReturningDirectText() {
+        let marker = AXTextMarkerRangeCreateWithBytes(nil, [1], 1, [5], 1)
+        var rendered = "body"
+        func lookup(_ name: String, _ argument: CFTypeRef) -> CFTypeRef? {
+            switch name {
+            case kAXLengthForTextMarkerRangeParameterizedAttribute: return NSNumber(value: 4)
+            case kAXStringForTextMarkerRangeParameterizedAttribute: return rendered as NSString
+            default: return nil
+            }
+        }
+        for role in ["AXWebArea", "AXGroup"] {
+            var values: [String: AnyObject] = [kAXRoleAttribute: role as NSString,
+                kAXStartTextMarkerAttribute: AXTextMarkerRangeCopyStartMarker(marker),
+                kAXEndTextMarkerAttribute: AXTextMarkerRangeCopyEndMarker(marker),
+                kAXSelectedTextMarkerRangeAttribute: marker, kAXSelectedTextAttribute: "body" as NSString]
+            for ordinary in [nil, range(0, 4)] {
+                values[kAXSelectedTextRangeAttribute] = ordinary
+                rendered = "body"
+                let (selection, evidence) = AXSelection.decode(values, parameterized: lookup)
+                XCTAssertEqual(selection.content, .text("body"))
+                rendered = "else"
+                XCTAssertFalse(evidence.matches(values, parameterized: lookup))
+                XCTAssertEqual(AXSelection.decode(values, parameterized: lookup).0.content, .unavailable)
+            }
+            values[kAXSelectedTextAttribute] = nil
+            values[kAXSelectedTextRangeAttribute] = range(0, 3)
+            XCTAssertEqual(AXSelection.decode(values, parameterized: lookup).0.content, .unavailable)
+            values[kAXSelectedTextRangeAttribute] = nil
+            rendered = "abc"
+            XCTAssertEqual(AXSelection.decode(values, parameterized: lookup).0.content, .unavailable)
+            XCTAssertEqual(AXSelection.decode(values) { _, _ in nil }.0.content, .unavailable)
+        }
+    }
+
+    func testRenderedSelectionInFocusedDocumentDescendant() {
+        let marker = AXTextMarkerRangeCreateWithBytes(nil, [1], 1, [5], 1)
+        var values: [String: AnyObject] = [kAXRoleAttribute: "AXGroup" as NSString,
+                                          kAXSelectedTextMarkerRangeAttribute: marker]
+        let bounds = AXTextMarkerRangeCreateWithBytes(nil, [0], 1, [9], 1)
+        values[kAXStartTextMarkerAttribute] = AXTextMarkerRangeCopyStartMarker(bounds)
+        values[kAXEndTextMarkerAttribute] = AXTextMarkerRangeCopyEndMarker(bounds)
+        var rendered = "• body"
+        func lookup(_ name: String, _ argument: CFTypeRef) -> CFTypeRef? {
+            switch name {
+            case kAXLengthForTextMarkerRangeParameterizedAttribute: return NSNumber(value: 4)
+            case kAXStringForTextMarkerRangeParameterizedAttribute: return rendered as NSString
+            case kAXAttributedStringForTextMarkerRangeParameterizedAttribute: return NSAttributedString(string: rendered)
+            default: return nil
+            }
+        }
+        let (result, evidence) = AXSelection.decode(values, parameterized: lookup)
+        XCTAssertEqual(result.content, .text(rendered))
+        XCTAssertTrue(evidence.matches(values, parameterized: lookup))
+        let names = AXSelection.attributes(for: "AXGroup")
+        let identity = AXFocusIdentity(AXAttributeBatch(names: [kAXRoleAttribute, kAXSubroleAttribute, kAXFocusedAttribute],
+                                                       slots: ["AXGroup" as NSString, "AXLandmarkMain" as NSString, NSNumber(value: true)]))
+        func batch(_ editability: AnyObject) -> AXAttributeBatch {
+            AXAttributeBatch(names: names, slots: names.map { name in
+                name == kAXEditableAncestorAttribute ? editability : values[name] ?? NSNull()
+            })
+        }
+        for key in [kAXStartTextMarkerAttribute, kAXEndTextMarkerAttribute, kAXEditableAncestorAttribute] {
+            XCTAssertTrue(names.contains(key))
+            XCTAssertTrue(evidence.requiredAttributes.contains(key))
+            XCTAssertFalse(AXSelection.attributes(for: kAXTextAreaRole).contains(key))
+        }
+        let ordinary = batch(axError(.noValue))
+        XCTAssertEqual(AXSelection.decode(ordinary, identity: identity, parameterized: lookup).0.content, .text(rendered))
+        XCTAssertTrue(evidence.matches(ordinary, parameterized: lookup))
+        let failed = batch(axError(.cannotComplete))
+        XCTAssertEqual(AXSelection.decode(failed, identity: identity, parameterized: lookup).0.content, .unavailable)
+        XCTAssertFalse(evidence.matches(failed, parameterized: lookup))
+        for role in ["AXGroup", kAXStaticTextRole, "AXHeading"] {
+            values[kAXRoleAttribute] = role as NSString
+            XCTAssertEqual(AXSelection.decode(values, parameterized: lookup).0.content, .text(rendered))
+        }
+        for key in [kAXStartTextMarkerAttribute, kAXEndTextMarkerAttribute, kAXEditableAncestorAttribute] {
+            var invalid = values
+            invalid[key] = key == kAXEditableAncestorAttribute ? AXUIElementCreateApplication(getpid()) : nil
+            XCTAssertFalse(evidence.matches(invalid, parameterized: lookup))
+            XCTAssertEqual(AXSelection.decode(invalid, parameterized: lookup).0.content, .unavailable)
+        }
+        values[kAXRoleAttribute] = kAXTextAreaRole as NSString
+        XCTAssertEqual(AXSelection.decode(values, parameterized: lookup).0.content, .unavailable)
+        rendered = "body"
+        XCTAssertEqual(AXSelection.decode(values, parameterized: lookup).0.content, .text(rendered))
     }
 
     func testWebMarkerPreservesRenderedTextRegardlessOfListStyle() {

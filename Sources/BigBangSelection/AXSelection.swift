@@ -5,8 +5,27 @@ import Foundation
 /// to revalidate that selection before copying or sending it to a model.
 enum AXSelection {
     private static let rangeAttributes = [kAXSelectedTextRangeAttribute, kAXSelectedTextRangesAttribute]
-    static let attributes = rangeAttributes + [kAXSelectedTextAttribute, kAXDOMClassListAttribute,
-                                               kAXSelectedTextMarkerRangeAttribute]
+    private static let documentAttributes = [kAXStartTextMarkerAttribute, kAXEndTextMarkerAttribute, kAXEditableAncestorAttribute]
+
+    static func attributes(for role: String?) -> [String] {
+        let common = rangeAttributes + [kAXSelectedTextAttribute, kAXDOMClassListAttribute, kAXSelectedTextMarkerRangeAttribute]
+        return canBeDocumentDescendant(role) ? common + documentAttributes : common
+    }
+
+    private static func canBeDocumentDescendant(_ role: String?) -> Bool {
+        guard let role else { return false }
+        return role != "AXWebArea" && role != kAXTextFieldRole && role != kAXTextAreaRole && role != kAXComboBoxRole
+    }
+
+    // AXWebConstants defines these markers for the entire document subtree.
+    // Read them on the focused element, without fetching parent or document text.
+    private static func hasDocumentBounds(_ values: [String: AnyObject]) -> Bool {
+        guard values[kAXEditableAncestorAttribute] == nil,
+              let start = values[kAXStartTextMarkerAttribute], CFGetTypeID(start) == AXTextMarkerGetTypeID(),
+              let end = values[kAXEndTextMarkerAttribute], CFGetTypeID(end) == AXTextMarkerGetTypeID() else { return false }
+        return !CFEqual(start, end)
+    }
+
     private static let limit = SelectionCapture.maximumInputBytes
     typealias Lookup = (String, CFTypeRef) -> CFTypeRef?
 
@@ -14,14 +33,14 @@ enum AXSelection {
     // is complete or that a web marker belongs to the focused editor.
     private static func reliable(_ batch: AXAttributeBatch) -> Bool {
         if let classes = batch.values[kAXDOMClassListAttribute], !(classes is [String]) { return false }
-        return !rangeAttributes.contains(where: batch.failed) && !batch.failed(kAXDOMClassListAttribute)
+        return !batch.errors.keys.contains(where: batch.failed)
     }
 
     static func decode(_ batch: AXAttributeBatch, identity: AXFocusIdentity,
                        parameterized: Lookup) -> (AccessibilitySelection, Evidence) {
         guard identity.state == .ordinary else { return (.init(focusState: identity.state), .unavailable) }
         guard reliable(batch) else {
-            return (.init(content: identity.requiresMarker ? .unavailable : .copy(editor: true)), .unavailable)
+            return (.init(content: .unavailable), .unavailable)
         }
         var values = batch.values
         values[kAXRoleAttribute] = identity.role as NSString?
@@ -31,22 +50,26 @@ enum AXSelection {
     struct MarkerRead {
         let text: String?
         let length: Int?
+        var conflict = false
     }
+
+    enum MarkerScope { case control, webArea, descendant }
 
     enum Evidence: @unchecked Sendable {
         case unavailable
         case ranges([NSRange], String?)
         case text(String, [NSRange], AXTextMarkerRange?)
-        case marker(AXTextMarkerRange, [NSRange], MarkerRead, webArea: Bool)
+        case marker(AXTextMarkerRange, [NSRange], MarkerRead, scope: MarkerScope)
 
         var requiredAttributes: [String] {
             switch self {
             case .unavailable: return []
             case .text(_, _, let marker):
                 return rangeAttributes + [kAXSelectedTextAttribute] + (marker == nil ? [] : [kAXSelectedTextMarkerRangeAttribute])
-            case .marker(_, _, _, let webArea):
-                return rangeAttributes + [kAXSelectedTextMarkerRangeAttribute, kAXDOMClassListAttribute]
-                    + (webArea ? [kAXSelectedTextAttribute] : [])
+            case .marker(_, _, _, let scope):
+                let names = rangeAttributes + [kAXSelectedTextMarkerRangeAttribute, kAXDOMClassListAttribute]
+                if scope == .control { return names }
+                return names + [kAXSelectedTextAttribute] + (scope == .descendant ? documentAttributes : [])
             case .ranges(let ranges, _):
                 return ranges.count > 1 ? rangeAttributes + [kAXSelectedTextAttribute] : rangeAttributes
             }
@@ -71,12 +94,13 @@ enum AXSelection {
                 let current = rangeText(expected, selected: values[kAXSelectedTextAttribute] as? String,
                                         parameterized: parameterized)
                 return current?.utf8.elementsEqual(text.utf8) == true
-            case .marker(let expected, let ranges, let read, let webArea):
+            case .marker(let expected, let ranges, let read, let scope):
                 guard AXSelection.ranges(values) == ranges,
                       !isEditorInput(classes: values[kAXDOMClassListAttribute] as? [String] ?? []),
                       let marker = selectedMarker(values), CFEqual(expected, marker) else { return false }
                 guard let text = read.text else { return true }
-                let current = markerSelection(marker, ranges: ranges, webArea: webArea,
+                if scope == .descendant && !hasDocumentBounds(values) { return false }
+                let current = markerSelection(marker, ranges: ranges, document: scope != .control,
                                               selected: values[kAXSelectedTextAttribute] as? String, parameterized: parameterized)
                 return current.length == read.length && current.text?.utf8.elementsEqual(text.utf8) == true
             }
@@ -119,7 +143,7 @@ enum AXSelection {
         return unsafeBitCast(marker, to: AXTextMarkerRange.self)
     }
 
-    private static func markerSelection(_ marker: AXTextMarkerRange, ranges: [NSRange], webArea: Bool,
+    private static func markerSelection(_ marker: AXTextMarkerRange, ranges: [NSRange], document: Bool,
                                         selected: String?, parameterized: Lookup) -> MarkerRead {
         let ordinary = ranges.first?.length
         let length = (parameterized(kAXLengthForTextMarkerRangeParameterizedAttribute, marker) as? NSNumber)?.intValue
@@ -136,10 +160,12 @@ enum AXSelection {
             // WebKit's marker length can omit generated content in the rendered
             // selection. Verify the two renderings of the same nonempty range
             // without guessing which characters the browser generated.
-            if webArea, let length, let plain, plain.utf16.count > length {
-                guard (ordinary ?? 0) == 0, plain.utf8.count <= limit,
+            if let length, let plain, plain.utf16.count > length {
+                guard document, (ordinary ?? 0) == 0, plain.utf8.count <= limit,
                       !CFEqual(AXTextMarkerRangeCopyStartMarker(marker), AXTextMarkerRangeCopyEndMarker(marker)),
-                      attributed?.string.utf8.elementsEqual(plain.utf8) == true else { return missing }
+                      attributed?.string.utf8.elementsEqual(plain.utf8) == true else {
+                    return MarkerRead(text: nil, length: length, conflict: true)
+                }
                 text = plain
             } else {
                 text = complete(attributed?.string, length: expected)
@@ -147,8 +173,8 @@ enum AXSelection {
         }
         // A document may expose both APIs. Never choose between two different
         // nonempty selections, even if their positions and lengths agree.
-        if webArea, let text, let selected, !selected.isEmpty, !selected.utf8.elementsEqual(text.utf8) {
-            return missing
+        if document, let text, let selected, !selected.isEmpty, !selected.utf8.elementsEqual(text.utf8) {
+            return MarkerRead(text: nil, length: length, conflict: true)
         }
         return MarkerRead(text: text, length: length)
     }
@@ -183,18 +209,25 @@ enum AXSelection {
         // A missing proof is not a focus change. Keep the note usable, but never
         // authorize Copy or return speculative text from a conflicting focus.
         let fallback = AccessibilitySelection(content: requiresMarker ? .unavailable : .copy(editor: editor))
-        guard let ranges = ranges(values) else { return (fallback, .unavailable) }
+        guard let ranges = ranges(values) else { return (.init(content: .unavailable), .unavailable) }
         let evidence: Evidence = ranges.isEmpty ? .unavailable : .ranges(ranges, nil)
         let length = ranges.reduce(0) { min(limit + 1, $0 + min($1.length, limit + 1)) }
         guard length <= limit else { return (.init(content: .tooLarge), evidence) }
 
         let role = values[kAXRoleAttribute] as? String
         let selected = values[kAXSelectedTextAttribute] as? String
-        if !requiresMarker {
+        let marker = ranges.count <= 1 && !editor ? selectedMarker(values) : nil
+        let scope: MarkerScope
+        if role == "AXWebArea" { scope = .webArea }
+        else if canBeDocumentDescendant(role), hasDocumentBounds(values) { scope = .descendant }
+        else { scope = .control }
+
+        // A document's direct text can be stale even when its length matches.
+        // Check the selected marker first whenever the two sources coexist.
+        if !requiresMarker && (marker == nil || scope == .control) {
             if ranges.count <= 1, let text = complete(selected, length: ranges.first?.length) {
                 // A marker can be the only way to distinguish identical text at two offsets.
-                let marker = ranges.isEmpty && !editor ? selectedMarker(values) : nil
-                return (.init(content: .text(text)), .text(text, ranges, marker))
+                return (.init(content: .text(text)), .text(text, ranges, ranges.isEmpty ? marker : nil))
             }
             if length > 0, let text = rangeText(ranges, selected: selected, parameterized: parameterized) {
                 guard text.utf8.count <= limit else { return (.init(content: .tooLarge), evidence) }
@@ -203,14 +236,17 @@ enum AXSelection {
         }
         let emptyField = !editor && selected == "" && !ranges.isEmpty && length == 0 &&
             (role == kAXTextFieldRole || role == kAXTextAreaRole)
-        if ranges.count <= 1, !editor, let marker = selectedMarker(values) {
-            let webArea = role == "AXWebArea"
-            let read = markerSelection(marker, ranges: ranges, webArea: webArea, selected: selected, parameterized: parameterized)
-            let proof = Evidence.marker(marker, ranges, read, webArea: webArea)
+        if let marker {
+            let read = markerSelection(marker, ranges: ranges, document: scope != .control,
+                                       selected: selected, parameterized: parameterized)
+            let proof = Evidence.marker(marker, ranges, read, scope: scope)
+            // A conflicting rendering must not trigger a simulated Copy.
+            if read.conflict { return (.init(content: .unavailable), proof) }
             if let text = read.text { return (.init(content: .text(text)), proof) }
             if read.length == 0 || (read.length == nil && emptyField) { return (.init(content: .empty), proof) }
             if let length = read.length, length > limit { return (.init(content: .tooLarge), proof) }
-            return (fallback, proof)
+            // An unreadable document marker is not permission to post Copy.
+            return (scope == .control ? fallback : .init(content: .unavailable), proof)
         }
         return (emptyField ? .init(content: .empty) : fallback, evidence)
     }

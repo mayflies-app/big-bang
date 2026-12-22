@@ -67,7 +67,7 @@ import BigBangCore
                 return AXRead(selection: AccessibilitySelection(target: focus.target, focusState: identity.state), focus: focus)
             }
             let observation = AXSelectionObservation(pid: focus.target.pid, element: element, deadline: deadline)
-            let batch = Self.attributes(element, AXSelection.attributes, deadline: deadline)
+            let batch = Self.attributes(element, AXSelection.attributes(for: identity.role), deadline: deadline)
             var (selection, evidence) = AXSelection.decode(batch, identity: identity) { name, argument in
                 Self.parameterized(element, name, argument, deadline: deadline)
             }
