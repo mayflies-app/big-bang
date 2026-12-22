@@ -10,6 +10,77 @@ import BigBangCore
         return ModelRequest(text: text, instructions: prompt, configuration: config, apiKey: key)
     }
 
+    func testStatisticsPersistAcrossLaunchesWithoutResultsAndResetDiscardsLateWork() async throws {
+        let suite = "BigBangTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var now = ContinuousClock.now
+        let note = UUID()
+        let cache = ModelCache(now: { now })
+        cache.enableStatisticsPersistence(in: defaults)
+        let first = try cache.begin(request(), note: note)
+        now += .milliseconds(100)
+        cache.complete(first, output: "answer", usage: .init(inputTokens: 100, cachedTokens: 80, outputTokens: 7),
+                       firstText: now - .milliseconds(60))
+        XCTAssertEqual(try cache.begin(request(), note: note).result, "answer")
+
+        let restored = ModelCache(now: { now })
+        restored.enableStatisticsPersistence(in: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        XCTAssertEqual(restored.statistics.localHits, 1)
+        XCTAssertEqual(restored.statistics.outputTokens, 7)
+        XCTAssertEqual(restored.statistics.cachedTokens, 80)
+        let next = try restored.begin(request(), note: note)
+        XCTAssertNil(next.result)
+        restored.invalidate()
+        now += .milliseconds(300)
+        restored.complete(next, output: "new", usage: .init(inputTokens: 300, cachedTokens: 0, outputTokens: nil),
+                          firstText: now - .milliseconds(220))
+        XCTAssertEqual(restored.statistics.completedRequests, 2)
+        XCTAssertEqual(restored.statistics.inputTokens, 400)
+        XCTAssertEqual(restored.statistics.hitRate, 0.2)
+        XCTAssertEqual(restored.statistics.averageFirstTextMS, 60)
+        XCTAssertEqual(restored.statistics.averageDurationMS, 200)
+
+        let domain = try XCTUnwrap(defaults.persistentDomain(forName: suite))
+        XCTAssertEqual(domain.count, 1)
+        let data = try XCTUnwrap(domain.values.first as? Data)
+        XCTAssertNoThrow(try JSONDecoder().decode([String: Int].self, from: data))
+        let pending = try restored.begin(request(), note: note, refresh: true)
+        restored.reset()
+        restored.complete(pending, output: "late")
+        let afterReset = ModelCache()
+        afterReset.enableStatisticsPersistence(in: defaults)
+        XCTAssertEqual(afterReset.statistics.completedRequests, 0)
+        XCTAssertEqual(afterReset.statistics.localHits, 0)
+        XCTAssertNil(afterReset.statistics.inputTokens)
+        XCTAssertNil(afterReset.statistics.hitRate)
+    }
+
+    func testInvalidSavedStatisticsAreIgnoredAndReplacedOnSuccess() async throws {
+        let suite = "BigBangTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cache = ModelCache()
+        cache.enableStatisticsPersistence(in: defaults)
+        cache.complete(try cache.begin(request(), note: UUID()), output: "one")
+        let domain = try XCTUnwrap(defaults.persistentDomain(forName: suite))
+        let key = try XCTUnwrap(domain.keys.first)
+        let data = try XCTUnwrap(defaults.data(forKey: key))
+        var values = try JSONDecoder().decode([String: Int].self, from: data)
+        values["completedRequests"] = Int.max
+        for invalid in [Data(), try JSONEncoder().encode(values)] {
+            defaults.set(invalid, forKey: key)
+            let restored = ModelCache()
+            restored.enableStatisticsPersistence(in: defaults)
+            XCTAssertEqual(restored.statistics.completedRequests, 0)
+            restored.complete(try restored.begin(request(), note: UUID()), output: "two")
+            let next = ModelCache()
+            next.enableStatisticsPersistence(in: defaults)
+            XCTAssertEqual(next.statistics.completedRequests, 1)
+            XCTAssertNil(next.statistics.inputTokens)
+        }
+    }
+
     func testScopeRefreshAndValidation() async throws {
         let cache = ModelCache(), a = UUID(), b = UUID()
         let first = try cache.begin(request(), note: a)

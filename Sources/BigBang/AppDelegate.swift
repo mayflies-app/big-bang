@@ -103,6 +103,7 @@ import CryptoKit
         else if args.contains("--integration-test") { runIntegrationTest() }
         else if args.contains("--smoke-test") { runSmokeTest() }
         else {
+            ModelCache.shared.enableStatisticsPersistence(in: .standard)
             do { try hotKeys.register(store.configuration.presets) } catch { notify(error.localizedDescription) }
             if args.contains("--demo") { showDemo(); return }
             if !launchedAtLogin { showSettings() }

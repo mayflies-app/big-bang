@@ -3,7 +3,7 @@ import Combine
 import CryptoKit
 import Foundation
 
-public struct CacheStatistics {
+public struct CacheStatistics: Codable {
     public fileprivate(set) var localHits = 0
     public fileprivate(set) var coalescedRequests = 0
     public fileprivate(set) var completedRequests = 0
@@ -14,6 +14,15 @@ public struct CacheStatistics {
     private var firstText = 0
     private var firstTextCount = 0
     private var duration = 0
+
+    fileprivate var isValid: Bool {
+        // Leave room for increments even if the preferences were edited externally.
+        let counters = [localHits, coalescedRequests, completedRequests, firstTextCount, firstText, duration]
+        return counters.allSatisfy { (0...Int.max / 2).contains($0) } &&
+            firstTextCount <= completedRequests && firstText <= duration &&
+            (outputTokens ?? 0) >= 0 && (cachedTokens ?? 0) >= 0 &&
+            (cachedTokens ?? 0) <= measuredInput && measuredInput <= (inputTokens ?? 0)
+    }
 
     public var hitRate: Double? {
         measuredInput > 0 ? Double(cachedTokens ?? 0) / Double(measuredInput) : nil
@@ -47,7 +56,28 @@ public struct CacheStatistics {
 /// Active notes share a transport only in All Notes mode. Completed entries are least recently used first.
 @MainActor public final class ModelCache: ObservableObject {
     public static let shared = ModelCache()
-    @Published public private(set) var statistics = CacheStatistics()
+    private static let statisticsKey = "usageStatistics.v1"
+    private var statisticsDefaults: UserDefaults?
+    @Published public private(set) var statistics = CacheStatistics() {
+        didSet {
+            guard let defaults = statisticsDefaults else { return }
+            if statistics.completedRequests == 0 && statistics.localHits == 0 && statistics.coalescedRequests == 0 {
+                defaults.removeObject(forKey: Self.statisticsKey)
+            } else if let data = try? JSONEncoder().encode(statistics) {
+                defaults.set(data, forKey: Self.statisticsKey)
+            }
+        }
+    }
+
+    /// Only normal launches opt in. Native fixtures also use the shared cache and reset it.
+    public func enableStatisticsPersistence(in defaults: UserDefaults) {
+        guard statisticsDefaults == nil else { return }
+        if let data = defaults.data(forKey: Self.statisticsKey),
+           let saved = try? JSONDecoder().decode(CacheStatistics.self, from: data), saved.isValid {
+            statistics = saved
+        }
+        statisticsDefaults = defaults
+    }
 
     fileprivate struct Key: Equatable {
         let note: UUID?

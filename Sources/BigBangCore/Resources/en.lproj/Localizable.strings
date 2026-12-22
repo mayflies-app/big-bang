@@ -254,7 +254,7 @@
 /* usage */
 "usage.cachedTokens" = "Cached input tokens";
 "usage.combined" = "Requests combined";
-"usage.detail" = "Totals start at launch or reset. The server hit rate is the share of input tokens served from cache, for requests with cache data. A dash means no data.";
+"usage.detail" = "Totals are saved on this Mac across launches until you reset them. The server hit rate is the share of input tokens served from cache, for requests with cache data. A dash means no data.";
 "usage.duration" = "Avg. request time";
 "usage.firstText" = "Avg. time to first text";
 "usage.hitRate" = "Server cache hit rate";

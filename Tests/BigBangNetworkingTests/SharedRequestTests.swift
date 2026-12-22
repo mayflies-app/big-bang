@@ -23,12 +23,19 @@ import BigBangTestSupport
     func testLastSubscriberClosesConnectionAndResetSeparatesRequests() async throws {
         let server = try SSEFixture(); defer { server.stop() }
         let cache = ModelCache(), a = UUID(), b = UUID(), c = UUID()
+        let suite = "BigBangTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        cache.enableStatisticsPersistence(in: defaults)
         let request = makeRequest(server)
         for id in [a, b] {
             XCTAssertNil(try cache.start(request, note: id) { _ in XCTFail("Cancelled") })
         }
         try await eventually { server.recordedRequests.count == 1 }
         XCTAssertEqual(cache.statistics.coalescedRequests, 1)
+        let restored = ModelCache()
+        restored.enableStatisticsPersistence(in: defaults)
+        XCTAssertEqual(restored.statistics.coalescedRequests, 1)
         cache.close(note: a)
         cache.reset()
         XCTAssertNil(try cache.start(request, note: c) { _ in XCTFail("Cancelled") })

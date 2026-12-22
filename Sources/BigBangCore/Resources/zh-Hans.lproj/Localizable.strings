@@ -254,7 +254,7 @@
 /* usage */
 "usage.cachedTokens" = "已缓存的输入 Token";
 "usage.combined" = "合并请求次数";
-"usage.detail" = "统计从启动或上次重置开始。“—”表示暂无数据。服务端缓存命中率按输入 Token 占比计算，仅包括返回缓存数据的请求。";
+"usage.detail" = "统计保存在本机，重启后继续累计，直到手动重置。“—”表示暂无数据。服务端缓存命中率按输入 Token 占比计算，仅包括返回缓存数据的请求。";
 "usage.duration" = "平均请求耗时";
 "usage.firstText" = "平均首字等待时间";
 "usage.hitRate" = "服务端缓存命中率";

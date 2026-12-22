@@ -6,7 +6,7 @@ API keys use the macOS Keychain service `app.mayfiles.BigBang.openai`. Model set
 
 With **All Notes**, notes making identical requests can share one model response. A note that joins while generation is in progress receives the text already generated. Stopping or closing one note ends its participation. Big Bang cancels the network request when the last participating note stops or closes. **Retry** always starts a new request.
 
-Cache and usage statistics stay in the app process. **Clear Local Cache and Reset Stats** removes cached outputs and counters without changing visible notes. Quitting clears both. Provider-side caching is independent of these controls.
+Quitting clears the in-memory result cache. Big Bang saves aggregate request, cache and token counts and timing totals in macOS user defaults across launches. These statistics contain no text, prompts, responses, request digests or API keys. **Clear Local Cache and Reset Stats** removes cached outputs and saved totals without changing visible notes. Provider-side caching is independent of these controls.
 
 Keys are not written to settings, command lines or logs. Changing another setting does not rewrite the key. The app does not display raw error response bodies.
 
