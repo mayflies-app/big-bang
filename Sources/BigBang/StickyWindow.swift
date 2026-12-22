@@ -2,12 +2,14 @@ import AppKit
 import SwiftUI
 import BigBangCore
 import BigBangNetworking
+import BigBangSelection
 
 @MainActor final class StickyModel: ObservableObject {
     @Published private(set) var preset: Preset
     @Published private(set) var availablePresets: [Preset] = []
     @Published private(set) var source: String
     @Published var draft = ""
+    @Published var captureHint: L10n.Key?
     @Published private(set) var awaitingInput: Bool
     @Published private(set) var capturingSelection: Bool
     var canSubmit: Bool { !capturingSelection && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -64,6 +66,7 @@ import BigBangNetworking
     }
     func beginManualInput() { awaitingInput = true }
     func acceptInput(_ text: String) {
+        captureHint = nil
         resultBeforeEditing = nil
         clearReadingRestoration()
         source = text
@@ -311,11 +314,12 @@ private struct StickyInputView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L10n.string("输入或粘贴文本", language: model.language))
+            let prompt = L10n.string(model.captureHint ?? .inputPlaceholder, language: model.language)
+            Text(prompt)
                 .font(.system(size: 12)).foregroundStyle(palette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             SettingsTextEditor(text: $model.draft, focused: editorFocus, palette: palette,
-                               label: L10n.string("输入或粘贴文本", language: model.language),
+                               label: prompt,
                                identifier: "sticky.input", onSubmit: { model.submit?() })
                 .frame(height: 148).padding(.horizontal, 11).padding(.vertical, 12)
                 .background(palette.field.opacity(colorScheme == .dark ? 0.5 : 0.75),
@@ -618,8 +622,8 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
             do {
                 if let input {
                     guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                    guard input.utf8.count <= 100_000 else {
-                        throw ValidationError("输入文本超过 100 KB，请缩小内容后重试。")
+                    guard input.utf8.count <= SelectionCapture.maximumInputBytes else {
+                        throw AppError(.inputTooLarge)
                     }
                 }
                 let key = try readKey()
@@ -745,7 +749,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         let view = try focusedOutput()
         let selected = try await view.selectionSnapshot()
         guard view.window === window, window?.isKeyWindow == true, view.isOutputFocused else {
-            throw ValidationError("请先在便签正文中选中文字，再按快捷键。")
+            throw SelectionCaptureError.focusChanged
         }
         return try validateSelection(selected)
     }
@@ -753,8 +757,8 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         guard !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AppError(.selectionNoteEmpty)
         }
-        guard selected.utf8.count <= 100_000 else {
-            throw ValidationError("选中文本超过 100 KB，请缩小选择范围。")
+        guard selected.utf8.count <= SelectionCapture.maximumInputBytes else {
+            throw AppError(.selectionTooLarge)
         }
         return selected
     }
