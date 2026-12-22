@@ -14,6 +14,7 @@ import CryptoKit
     private var settingsEditor: SettingsEditor?
     private var stickies: [UUID: StickyWindow] = [:]
     private var reading = false
+    private var quitAfterCopy = false
     private var escapeMonitor: Any?
     private lazy var loginItems = LoginItemService.controller()
 
@@ -104,6 +105,27 @@ import CryptoKit
         settingsWindow?.title = L10n.string(.settingsTitle)
         for sticky in stickies.values { sticky.updateConfiguration(configuration) }
     }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard ClipboardAccessGate.shared.isBusy else { return .terminateNow }
+        // terminateLater can block main-queue continuations in AppKit's nested
+        // run loop. Resume a normal quit only after restoration has finished.
+        quitAfterCopy = true
+        for note in stickies.values where note.model.capturingSelection { note.cancelSelectionCapture() }
+        return .terminateCancel
+    }
+
+    private func clipboardPhase(_ phase: SelectionClipboardPhase) {
+        let gate = ClipboardAccessGate.shared
+        switch phase {
+        case .began: gate.begin()
+        case .ended:
+            gate.end()
+            if quitAfterCopy, !gate.isBusy {
+                DispatchQueue.main.async { NSApp.terminate(nil) }
+            }
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         settingsEditor?.flush()
         for sticky in stickies.values { sticky.model.stop() }
@@ -234,7 +256,7 @@ import CryptoKit
                               start: @escaping (StickyWindow, Configuration, String) -> Void,
                               failure: @escaping (String) -> Void) {
         // Taking keyboard focus now could interrupt an in-flight copy and clipboard restoration.
-        guard !reading else { return }
+        guard !reading, !quitAfterCopy else { return }
         guard stickies.count < 8 else { failure(L10n.string("最多同时打开 8 个便签，请先关闭部分便签。")); return }
         if preset.directInput {
             let sticky = createTriggeredSticky(preset, capturingSelection: false, readKey: readKey, start: start)
@@ -250,12 +272,7 @@ import CryptoKit
                     if let focusedSticky { return try await focusedSticky.selectedOutputTextSnapshot() }
                     return try await SelectionReader.read(copyFallback: self.store.configuration.copyFallback,
                                                           triggerKeyCode: UInt16(exactly: preset.shortcut.keyCode),
-                                                          onClipboardPhase: { phase in
-                        switch phase {
-                        case .began: ClipboardAccessGate.shared.begin()
-                        case .ended: ClipboardAccessGate.shared.end()
-                        }
-                    })
+                                                          onClipboardPhase: self.clipboardPhase)
                 }, readKey: readKey, start: start)
             } catch { failure(error.localizedDescription) }
         }
@@ -1707,13 +1724,26 @@ import CryptoKit
                 modeChecks["allPanelsReleased"] = stickies.isEmpty
                 for (name, passed) in modeChecks { checks[mode.rawValue + "." + name] = passed }
             }
+            // Exercise a real AppKit quit while an isolated probe owns the gate.
+            // Writing the report and exiting both require main-queue cleanup to run.
+            let pending = createSticky(preset: configuration.presets[0], source: "", capturingSelection: true)
+            var cancelled = false
+            pending.cancelCapture = { cancelled = true }
+            clipboardPhase(.began)
+            NSApp.terminate(nil)
+            await Task.yield()
+            checks["capture.quitWaitsForClipboard"] = cancelled && quitAfterCopy && ClipboardAccessGate.shared.isBusy
+            pending.window?.close()
+            clipboardPhase(.ended)
+            checks["capture.quitReleasesClipboard"] = !ClipboardAccessGate.shared.isBusy
             var report: [String: Any] = checks
             report["passed"] = checks.values.allSatisfy { $0 }
             report["scope"] = "Native NSPanel + shared model transport + loopback SSE server for Responses and Chat Completions; no live API, system selection, or TCC authorization"
             if let reportURL, let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
                 try? data.write(to: reportURL)
             }
-            NSApp.terminate(nil)
+            // The deferred quit is scheduled by clipboardPhase(.ended).
+            if !quitAfterCopy { NSApp.terminate(nil) }
         }
     }
     private func waitFor(_ condition: () -> Bool) async -> Bool {
