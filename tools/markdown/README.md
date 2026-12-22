@@ -33,6 +33,9 @@ strikethrough, disabled task checkboxes and autolinks; footnotes; GitHub alerts
 highlight.js languages (unknown languages fall back to escaped source); inline
 `$...$` and `\(...\)` math, display `$$...$$` and `\[...\]` math (including
 multiline content beside the delimiters); closed `math` fences and fenced Mermaid.
+Single newlines in prose, list continuations and quotes render as visible line
+breaks. Blank lines still separate paragraphs. Both soft and hard breaks emit a
+bare `<br>` so that native selection offsets count each break once.
 Attribute-free `<br>`, `<br/>` and `<br />` tags produce line breaks, including in
 table cells; tags inside code stay literal. Headings and footnotes use distinct
 anchors, and alert blocks retain working footnote references and return links.

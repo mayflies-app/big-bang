@@ -115,6 +115,15 @@ check('Closed math fences render formulas and incomplete or invalid fences stay 
   assert.ok(invalid.querySelector('.math-source')?.textContent.includes('\\notacommand{x}'));
   assert.equal(invalid.querySelectorAll('.katex').length, 0);
 });
+check('Single newlines preserve response lines within paragraphs, lists and quotes', () => {
+  const source = '原文\r\n**Translation**\n\n- 一\n  说明\n- 二\n\n> A\n> B\n\n~~~\nA\nB\n~~~';
+  const doc = new JSDOM(render(source).html).window.document;
+  assert.equal(doc.querySelector('p').innerHTML, '原文<br><strong>Translation</strong>');
+  assert.equal(doc.querySelectorAll('li').length, 2);
+  assert.equal(doc.querySelector('li').innerHTML, '一<br>说明');
+  assert.equal(doc.querySelector('blockquote p').innerHTML, 'A<br>B');
+  assert.equal(doc.querySelector('pre code').textContent, 'A\nB\n');
+});
 check('Only plain br tags become hard line breaks outside code', () => {
   const source = '| Text |\n| --- |\n| first<br>second<BR/>third<br />fourth |\n\nplain<br>line\n\n`<br>`\n\n```html\n<br>\n```\n\n<br onclick="alert(1)"> <br class=x> <span>safe</span> <script>bad</script>';
   const document = new JSDOM(render(source).html).window.document;
@@ -249,6 +258,10 @@ document.scripts[0].onerror();
 await tick();
 assert.equal(sticky.inspect().diagramSources, 1);
 assert.match(sticky.inspect().text, /A --> B/);
+check('Each visible line break contributes one newline to the native selection index', () => {
+  sticky.render({text: '一\n二  \n三\\\n四<br>五'});
+  assert.equal(sticky.inspect().text.trim(), '一\n二\n三\n四\n五');
+});
 check('Streaming selection keeps the same repeated fragment and clears removed content', () => {
   sticky.render({text: 'A word B word C'});
   sticky.selectRange(9, 4);

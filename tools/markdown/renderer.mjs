@@ -81,7 +81,7 @@ function mathPlugin(md) {
 }
 
 export function createRenderer() {
-  const md = new MarkdownIt({html: false, linkify: true, breaks: false, typographer: false});
+  const md = new MarkdownIt({html: false, linkify: true, breaks: true, typographer: false});
   md.use(footnote).use(taskLists, {enabled: false, label: false}).use(mathPlugin);
   // Keep native table layout for content-aware column sizing. Only unusually
   // dense tables need a local scroll container after their text has wrapped.
@@ -97,6 +97,7 @@ export function createRenderer() {
   // BR already contributes a visible newline to the native selection index.
   // A formatting newline in the HTML would count the same break twice.
   md.renderer.rules.hardbreak = () => '<br>';
+  md.renderer.rules.softbreak = md.renderer.rules.hardbreak;
   md.validateLink = value => safeLink(value) || safeLink(value, true);
   const renderLink = md.renderer.rules.link_open || ((tokens, index, options, env, self) => self.renderToken(tokens, index, options));
   md.renderer.rules.link_open = (tokens, index, options, env, self) => {

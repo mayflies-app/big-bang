@@ -423,6 +423,9 @@ import BigBangCore
         > [!NOTE]
         > **提示**包含脚注[^note]，再次引用[^note]和内联脚注^[内联脚注内容]。
 
+        **原文** Good morning.
+        **译文** 早上好。
+
         外部引用[^note]。
 
         $$x^2 +
@@ -480,6 +483,10 @@ import BigBangCore
         checks["syntax.streamingRevisionRendered"] = await rendered(text, source: note.model.output)
         checks["syntax.streamingKeepsTableSelection"] = text.selectedText == selected && text.selectedRange() == range
         checks["syntax.screenshotSaved"] = await snapshot(text, reportURL: reportURL, name: "markdown-extended-syntax.png")
+        let translation = "原文 Good morning.\n译文 早上好。"
+        let translationRange = (text.renderedText as NSString).range(of: translation)
+        if translationRange.location != NSNotFound { text.setSelectedRange(translationRange) }
+        checks["syntax.singleNewlineSelection"] = await wait { text.selectedText == translation && text.selectedRange() == translationRange }
         let hardbreak = "标准换行第一行\n标准换行第二行"
         text.setSelectedRange((text.renderedText as NSString).range(of: hardbreak))
         checks["syntax.commonMarkHardbreakSelection"] = await wait { text.selectedText == hardbreak }
