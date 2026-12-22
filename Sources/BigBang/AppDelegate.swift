@@ -946,7 +946,8 @@ import CryptoKit
         } catch { save(["ready": false, "error": error.localizedDescription]); NSApp.terminate(nil) }
     }
     private func runStickySelectionTest() {
-        // Own two local test processes. No API, keychain, clipboard, TCC, or settings writes.
+        // Own two local test processes. No live API, keychain, TCC, or settings writes.
+        store.configuration = Configuration(language: .simplifiedChinese)
         guard let path = argument("--report"), let fixturePath = argument("--fixture-app") else { NSApp.terminate(nil); return }
         let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
         let ready = folder.appendingPathComponent("external-fixture-ready.json")
@@ -992,7 +993,9 @@ import CryptoKit
             diagnostics["nativeKeyDownCount"] = nativeKeyDownCount
             diagnostics["nativeKeyUpCount"] = nativeKeyUpCount
             report["diagnostics"] = diagnostics
-            report["scope"] = "Packaged application, nonactivating panel selection and direct input, separate frontmost fixture, posted physical key events, Carbon handler, simulated model start. No API or user data writes."
+            report["scope"] = self.fixtureBaseURL != nil ?
+                "Owned external selection, posted Carbon shortcut, production AX capture and streaming to a loopback fixture. Synthetic credential, no saved settings or live model." :
+                "Packaged application, nonactivating panel selection and direct input, separate frontmost fixture, posted physical key events, Carbon handler, simulated model start. No API or user data writes."
             if let problem { report["error"] = problem }
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
                 try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
@@ -1005,6 +1008,43 @@ import CryptoKit
                 FileManager.default.fileExists(atPath: ready.path) && NSWorkspace.shared.frontmostApplication?.processIdentifier == fixture.processIdentifier
             }
             guard checks["externalFixtureIsFrontmost"] == true else { problem = "Fixture did not acquire foreground"; finish(); return }
+            if let base = fixtureBaseURL {
+                // Exercise the real trigger through HTTP, without forwarding anything
+                // except the exact owned fixture text to the local server.
+                defer { finish() }
+                let shortcut = Shortcut(keyCode: 25, modifiers: UInt32(cmdKey | controlKey | optionKey | shiftKey), label: "Test ⌃⌥⇧⌘9")
+                let preset = Preset(name: "Fixture", prompt: "fixture-selection", shortcut: shortcut)
+                var config = Configuration(language: .simplifiedChinese)
+                config.apiBaseURL = base
+                config.model = "test-model"
+                config.copyFallback = false
+                config.presets = [preset]
+                store.configuration = config
+                var starts = 0
+                var result: StickyWindow?
+                hotKeys.onTrigger = { received in
+                    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == fixture.processIdentifier else { return }
+                    self.beginTrigger(received, readKey: { "" }, readAutomaticKey: { await Task.yield(); return "" },
+                        expectedTargetPID: fixture.processIdentifier,
+                        start: { note, configuration, key in
+                            starts += 1
+                            guard note.model.source == "外部原始选区", note.model.preset == preset,
+                                  configuration == config, key.isEmpty else { return }
+                            result = note
+                            note.model.start(configuration: configuration, key: key)
+                        }, failure: { problem = $0 })
+                }
+                do {
+                    try hotKeys.register([preset])
+                    await postShortcut()
+                    checks["externalShortcutStreamsResult"] = await waitFor {
+                        result?.model.state == .statusCompleted && result?.model.output == "你好 🌍\n流式完成"
+                    }
+                    checks["externalSelectionStartsOnce"] = starts == 1 && result != nil
+                    checks["externalFocusPreserved"] = NSWorkspace.shared.frontmostApplication?.processIdentifier == fixture.processIdentifier
+                } catch { problem = error.localizedDescription }
+                return
+            }
             let sticky = createSticky(preset: .defaults[0], source: "触发旧便签时的原始输入")
             sticky.model.output = "便签中的 **新输入 🌍**，请继续处理这段文字。"
             sticky.showWindow(nil); sticky.window?.orderFrontRegardless()

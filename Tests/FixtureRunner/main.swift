@@ -9,14 +9,46 @@ do {
         try? FileManager.default.removeItem(atPath: reportPath)
         let child = Process()
         child.executableURL = URL(fileURLWithPath: CommandLine.arguments[appIndex + 1])
+        let selection = CommandLine.arguments.firstIndex(of: "--selection-fixture")
         let presetSwitch = CommandLine.arguments.contains("--preset-switch-test")
         child.arguments = [presetSwitch ? "--preset-switch-test" : "--integration-test", "--test-base-url", fixture.baseURL, "--report", reportPath]
+        if let selection {
+            guard CommandLine.arguments.indices.contains(selection + 1), !presetSwitch else {
+                throw NSError(domain: "Fixture", code: 2)
+            }
+            child.arguments = ["--sticky-selection-test", "--fixture-app", CommandLine.arguments[selection + 1],
+                               "--test-base-url", fixture.baseURL, "--report", reportPath]
+        }
         let timer = DispatchSource.makeTimerSource(queue: .global())
         timer.schedule(deadline: .now() + 45)
         timer.setEventHandler { if child.isRunning { child.terminate() } }
         try child.run(); timer.resume()
         child.waitUntilExit(); timer.cancel()
         var data = try Data(contentsOf: URL(fileURLWithPath: reportPath))
+        if selection != nil, var report = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let requests = fixture.recordedRequests
+            let valid = requests.count == 1 && requests[0].path.hasSuffix("/responses") &&
+                requests[0].body["input"] as? String == "外部原始选区" &&
+                requests[0].body["instructions"] as? String == "fixture-selection" &&
+                requests[0].body["model"] as? String == "test-model"
+            report["singleHTTPPostingMatchesSelectionAndPreset"] = valid
+            report["passed"] = report["passed"] as? Bool == true && valid
+            data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: URL(fileURLWithPath: reportPath), options: .atomic)
+        }
+        if selection == nil, !presetSwitch, var report = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            for (name, route) in [("responses", "/responses"), ("chatCompletions", "/chat/completions")] {
+                let inputs = fixture.recordedRequests.filter { $0.path.hasSuffix(route) }.map { request -> String? in
+                    let messages = request.body["messages"] as? [[String: Any]]
+                    return request.body["input"] as? String ?? messages?.last?["content"] as? String
+                }
+                let valid = inputs.filter { $0 == "success" }.count == 2 && !inputs.contains("fixture")
+                report[name + ".oneAutomaticRequestAndOneExplicitRetry"] = valid
+                report["passed"] = report["passed"] as? Bool == true && valid
+            }
+            data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: URL(fileURLWithPath: reportPath), options: .atomic)
+        }
         if presetSwitch, var report = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
             let requests = fixture.recordedRequests
             // Switching back to B after cancelling C reuses B. Explicit retries still reach the server.
