@@ -17,7 +17,7 @@ import BigBangCore
         let note = StickyWindow(preset: short, source: "Local layout fixture", offset: 0)
         note.configureProcessing(configuration: { configuration }, readKey: { "" }, start: { sticky, _, _ in
             sticky.model.output = "仅用于标题布局验证的本地模拟正文。\nLocal layout preview."
-            sticky.model.state = "演示已完成"
+            sticky.model.state = .demoCompleted
             sticky.model.running = false
         })
         // The production callback checks the default endpoint's key requirement before invoking the local start.
@@ -116,7 +116,7 @@ import BigBangCore
                 // Wait for the new status subtree as well as the existing retry controls.
                 for _ in 0..<100 {
                     if let indicator = accessible(in: window, identifier: "sticky.stopped-state"),
-                       staticTextContent(indicator) == L10n.string("已停止", language: language),
+                       staticTextContent(indicator) == L10n.string(.statusStopped, language: language),
                        accessibilityFrame(indicator).width > 0 { break }
                     try? await Task.sleep(for: .milliseconds(10))
                 }
@@ -129,9 +129,9 @@ import BigBangCore
                 let popupFrame = window.convertToScreen(button.convert(button.bounds, to: nil))
                 let copyFrame = accessible(in: window, identifier: "sticky.copy").map(accessibilityFrame) ?? .zero
                 let text = indicator.flatMap(staticTextContent)
-                let measuredWidth = (L10n.string("已停止", language: language) as NSString)
+                let measuredWidth = (L10n.string(.statusStopped, language: language) as NSString)
                     .size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width
-                checks[prefix + "statusIsCompleteSingleLine"] = text == L10n.string("已停止", language: language) &&
+                checks[prefix + "statusIsCompleteSingleLine"] = text == L10n.string(.statusStopped, language: language) &&
                     indicatorFrame.width >= measuredWidth - 1 && indicatorFrame.height >= 11 && indicatorFrame.height <= 20
                 checks[prefix + "titleStatusAndCopyDoNotOverlap"] = indicator != nil &&
                     window.frame.contains(indicatorFrame) && popupFrame.maxX <= indicatorFrame.minX + 1 &&
@@ -149,9 +149,9 @@ import BigBangCore
             let excluded = StickyWindow(preset: short, source: scenario == "input" ? "" : "Local layout fixture",
                                         offset: 0, capturingSelection: scenario == "capture")
             excluded.model.output = scenario == "empty" ? "" : "Partial fixture output"
-            excluded.model.state = scenario == "completed" ? "已完成" : "已停止"
+            excluded.model.state = scenario == "completed" ? .statusCompleted : .statusStopped
             excluded.model.running = scenario == "running"
-            excluded.model.error = scenario == "error" ? "Fixture error" : nil
+            excluded.model.error = scenario == "error" ? .literal("Fixture error") : nil
             excluded.showWindow(nil)
             try? await Task.sleep(for: .milliseconds(100))
             excluded.hostingView.layoutSubtreeIfNeeded()
@@ -160,7 +160,7 @@ import BigBangCore
             } == true
             excluded.window?.close()
         }
-        note.model.state = "演示已完成"
+        note.model.state = .demoCompleted
         await settle(note)
         checks["sameWindowAndOriginalInput"] = note.window === originalWindow && note.model.source == "Local layout fixture"
         var report: [String: Any] = checks

@@ -22,7 +22,7 @@ import BigBangCore
                 sticky.model.autoScroll = true
                 sticky.model.output = "稳定首段：串流增长期间保持正文位置与宽度。"
                 sticky.model.running = true
-                sticky.model.state = "正在生成"
+                sticky.model.state = .statusGenerating
             })
             note.model.retry?()
             note.showWindow(nil)
@@ -340,7 +340,7 @@ import BigBangCore
                 sticky.model.output = starts == 1 ? originalOutput : "New result🙂"
                 sticky.model.autoScroll = true
                 sticky.model.running = false
-                sticky.model.state = "已完成"
+                sticky.model.state = .statusCompleted
                 sticky.model.error = nil
             })
             note.model.retry?()

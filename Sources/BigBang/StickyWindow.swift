@@ -12,9 +12,9 @@ import BigBangNetworking
     @Published private(set) var capturingSelection: Bool
     var canSubmit: Bool { !capturingSelection && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @Published var output = ""
-    @Published var state = "准备连接…"
+    @Published var state: L10n.Key = .statusPreparing
     @Published var running = false
-    @Published var error: String?
+    @Published var error: AppError?
     @Published var pinned = true
     @Published var autoScroll = true
     @Published var preserveRestoredFollowing = false
@@ -25,15 +25,16 @@ import BigBangNetworking
         let preset: Preset
         let source: String
         let output: String
-        let state: String
-        let error: String?
+        let state: L10n.Key
+        let error: AppError?
         let autoScroll: Bool
         let readingPosition: StickyReadingPosition?
     }
     @Published private var resultBeforeEditing: ResultSnapshot?
     var canReturnToResult: Bool { resultBeforeEditing != nil }
-    var displayedState: String { L10n.string(capturingSelection ? "正在读取选中文本…" : state, language: language) }
-    var displayedError: String? { error.map { RuntimeTranslations.message($0, language: language) } }
+    var displayedState: String { L10n.string(capturingSelection ? .statusReading : state, language: language) }
+    var displayedError: String? { error?.message(language: language) }
+    var windowTitle: String { L10n.format(.noteTitle, displayedPresetName, language: language) }
     var displayedPresetName: String {
         guard let builtIn = preset.builtIn else { return preset.name }
         guard AppLanguage.allCases.contains(where: { language in
@@ -111,31 +112,31 @@ import BigBangNetworking
         language = configuration.language
         autoScroll = true
         contentOverflows = false
-        output = ""; error = nil; state = "连接中…"; running = true
+        output = ""; error = nil; state = .statusConnecting; running = true
         do {
             let request = ModelRequest(text: source, preset: preset, configuration: configuration, apiKey: key)
             let cached = try ModelCache.shared.start(request, note: cacheScope, refresh: retrying) { [weak self] event in
                 guard let self, self.running else { return }
                 switch event {
                 case .delta(let text):
-                    if self.output.isEmpty { self.state = "正在生成" }
+                    if self.output.isEmpty { self.state = .statusGenerating }
                     self.output += text
-                case .completed: self.running = false; self.state = "已完成"
-                case .failed(let message): self.running = false; self.state = "请求失败"; self.error = message
+                case .completed: self.running = false; self.state = .statusCompleted
+                case .failed(let message): self.running = false; self.state = .statusFailed; self.error = message
                 }
             }
             if let cached {
                 output = cached
                 running = false
-                state = "已复用"
+                state = .statusCached
             }
-        } catch { running = false; state = "请求失败"; self.error = error.localizedDescription }
+        } catch { running = false; state = .statusFailed; self.error = AppError(catching: error) }
     }
     func closeSession() {
         stop()
         ModelCache.shared.close(note: cacheScope)
     }
-    func stop() { ModelCache.shared.cancel(note: cacheScope); running = false; state = "已停止" }
+    func stop() { ModelCache.shared.cancel(note: cacheScope); running = false; state = .statusStopped }
 }
 
 struct StickyView: View {
@@ -155,12 +156,12 @@ struct StickyView: View {
                     ProgressView().controlSize(.mini).frame(width: 14, height: 14).padding(.leading, 5)
                         .accessibilityLabel(model.displayedState)
                 } else if !model.awaitingInput && !model.capturingSelection &&
-                            !model.output.isEmpty && model.error == nil && (model.state == "已停止" || model.state == "已复用") {
+                            !model.output.isEmpty && model.error == nil && (model.state == .statusStopped || model.state == .statusCached) {
                     Text(model.displayedState)
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                         .lineLimit(1).fixedSize().padding(.leading, 5)
                         .accessibilityLabel(model.displayedState)
-                        .accessibilityIdentifier(model.state == "已停止" ? "sticky.stopped-state" : "sticky.cached-state")
+                        .accessibilityIdentifier(model.state == .statusStopped ? "sticky.stopped-state" : "sticky.cached-state")
                 }
                 if let error = model.displayedError {
                     Button { errorRevealRequest = UUID() } label: {
@@ -172,11 +173,11 @@ struct StickyView: View {
                     }
                     .buttonStyle(StickyActionStyle(selected: false))
                     .help(error)
-                    .accessibilityLabel("\(L10n.string("请求失败", language: model.language)): \(error)")
+                    .accessibilityLabel(L10n.format(.noteFailureLabel, error, language: model.language))
                     .accessibilityIdentifier("sticky.error-state")
                 }
                 Spacer(minLength: 4)
-                icon(copied ? "checkmark" : "doc.on.doc", help: copied ? "已复制" : "复制") {
+                icon(copied ? "checkmark" : "doc.on.doc", help: copied ? .noteCopied : .menuCopy) {
                     guard !clipboardAccess.isBusy else { return }
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(model.output, forType: .string)
@@ -188,17 +189,17 @@ struct StickyView: View {
                     }
                 }.disabled(model.output.isEmpty || clipboardAccess.isBusy)
                 if !model.awaitingInput && !model.capturingSelection {
-                    icon("arrow.uturn.backward", help: "编辑原文") { model.editInput?() }.disabled(model.editInput == nil)
+                    icon("arrow.uturn.backward", help: .noteEditInput) { model.editInput?() }.disabled(model.editInput == nil)
                     if model.running {
-                        icon("stop.fill", help: "停止") { model.stop() }
+                        icon("stop.fill", help: .noteStop) { model.stop() }
                     } else {
-                        icon("arrow.clockwise", help: "重试") { model.retry?() }.disabled(model.retry == nil)
+                        icon("arrow.clockwise", help: .noteRetry) { model.retry?() }.disabled(model.retry == nil)
                     }
                 }
-                icon(model.pinned ? "pin.fill" : "pin", help: model.pinned ? "取消置顶" : "置顶", selected: model.pinned) {
+                icon(model.pinned ? "pin.fill" : "pin", help: model.pinned ? .noteUnpin : .notePin, selected: model.pinned) {
                     model.pinned.toggle(); model.pin?(model.pinned)
                 }
-                icon("xmark", help: "关闭（Esc）") { model.close?() }
+                icon("xmark", help: .noteClose) { model.close?() }
             }.padding(.leading, 18).padding(.trailing, 10).frame(height: Self.headerHeight)
             Rectangle().fill(Color(nsColor: colorScheme == .dark ? .white : .black).opacity(colorScheme == .dark ? 0.16 : 0.13))
                 .frame(height: 1).padding(.horizontal, 18)
@@ -244,7 +245,7 @@ struct StickyView: View {
                                           canScroll: model.contentOverflows) {
                     proxy.scrollTo("end", anchor: .bottom)
                 })
-                .contextMenu { Toggle(L10n.string("跟随输出", language: model.language), isOn: $model.autoScroll) }
+                .contextMenu { Toggle(L10n.string(.noteFollowOutput, language: model.language), isOn: $model.autoScroll) }
                 .onChange(of: model.output) { _, _ in
                     if copied { copyFeedback?.cancel(); copied = false }
                     if model.autoScroll && model.contentOverflows { proxy.scrollTo("end", anchor: .bottom) }
@@ -261,14 +262,14 @@ struct StickyView: View {
                             model.autoScroll = true
                             proxy.scrollTo("end", anchor: .bottom)
                         } label: {
-                            Label(L10n.string("回到最新内容", language: model.language), systemImage: "arrow.down")
+                            Label(L10n.string(.noteJumpToLatest, language: model.language), systemImage: "arrow.down")
                                 .font(.system(size: 12, weight: .medium))
                                 .padding(.horizontal, 4).padding(.vertical, 2)
                         }
                         .buttonStyle(.bordered).controlSize(.small)
                         .background(.regularMaterial, in: Capsule())
                         .clipShape(Capsule())
-                        .help(L10n.string("跟随输出", language: model.language))
+                        .help(L10n.string(.noteFollowOutput, language: model.language))
                         .accessibilityIdentifier("sticky.follow-latest")
                         .padding(.bottom, 12)
                     }
@@ -284,7 +285,7 @@ struct StickyView: View {
             }
             .onDisappear { copyFeedback?.cancel() }
     }
-    private func icon(_ name: String, help: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
+    private func icon(_ name: String, help: L10n.Key, selected: Bool = false, action: @escaping () -> Void) -> some View {
         let label = L10n.string(help, language: model.language)
         return Button(action: action) {
             Image(systemName: name).font(.system(size: 12, weight: .medium))
@@ -327,33 +328,33 @@ private struct StickyInputView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if model.canReturnToResult {
                         Button { model.cancelEdit?() } label: {
-                            Text(L10n.string("返回结果", language: model.language))
+                            Text(L10n.string(.noteBackToResult, language: model.language))
                                 .padding(.horizontal, 4).frame(minHeight: 28)
                                 .contentShape(Rectangle())
                         }
                             .buttonStyle(.borderless).controlSize(.large)
                             .font(.system(size: 12)).foregroundStyle(palette.secondary)
-                            .help(L10n.string("放弃本次编辑，返回上次结果。", language: model.language))
-                            .accessibilityHint(L10n.string("放弃本次编辑，返回上次结果。", language: model.language))
+                            .help(L10n.string(.inputDiscardHint, language: model.language))
+                            .accessibilityHint(L10n.string(.inputDiscardHint, language: model.language))
                             .accessibilityIdentifier("sticky.cancel-edit")
                     }
                     if clipboardAccess.isBusy {
-                        Text(L10n.string("正在恢复剪贴板…", language: model.language))
+                        Text(L10n.string(.statusRestoringClipboard, language: model.language))
                             .font(.system(size: 11)).foregroundStyle(palette.secondary)
                     }
                 }
                 Spacer(minLength: 0)
                 Button { model.submit?() } label: {
                     HStack(spacing: 8) {
-                        Text(L10n.string("提交", language: model.language))
+                        Text(L10n.string(.inputSubmit, language: model.language))
                         Text("⌘↩").foregroundStyle(palette.secondary)
                     }.font(.system(size: 12, weight: .medium))
                 }
                 .buttonStyle(.bordered).controlSize(.large).tint(palette.accent)
                 .disabled(!model.canSubmit)
-                .help(L10n.string("按 ⌘Enter 提交", language: model.language))
-                .accessibilityLabel(L10n.string("提交", language: model.language))
-                .accessibilityHint(L10n.string("按 ⌘Enter 提交", language: model.language))
+                .help(L10n.string(.inputSubmitHint, language: model.language))
+                .accessibilityLabel(L10n.string(.inputSubmit, language: model.language))
+                .accessibilityHint(L10n.string(.inputSubmitHint, language: model.language))
                 .accessibilityIdentifier("sticky.submit")
             }
         }.foregroundStyle(palette.text)
@@ -403,8 +404,8 @@ private struct StickyPresetPicker: NSViewRepresentable {
         }
         button.selectItem(at: index ?? 0)
         button.isEnabled = enabled
-        button.setAccessibilityLabel(L10n.string("切换预设", language: model.language))
-        button.toolTip = L10n.string(editing ? "选择处理原文的预设" : "换用其他预设处理同一段原文", language: model.language)
+        button.setAccessibilityLabel(L10n.string(.noteSwitchPreset, language: model.language))
+        button.toolTip = L10n.string(editing ? .inputChoosePreset : .noteApplyPreset, language: model.language)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
         // With left-aligned text, the extra width separates the title from the native arrow.
@@ -558,7 +559,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         let panel = StickyPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: initialHeight),
                             styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
-        panel.title = "\(L10n.string("大爆炸", language: model.language)) · \(model.displayedPresetName)"
+        panel.title = model.windowTitle
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.standardWindowButton(.closeButton)?.isHidden = true
@@ -601,7 +602,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
     func setLanguage(to language: AppLanguage) {
         model.language = language
-        window?.title = "\(L10n.string("大爆炸", language: language)) · \(model.displayedPresetName)"
+        window?.title = model.windowTitle
     }
     func updateConfiguration(_ configuration: Configuration) {
         model.updatePresets(configuration.presets)
@@ -624,7 +625,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
                 let key = try readKey()
                 try configuration.validate()
                 guard !configuration.requiresAPIKey || !key.isEmpty else {
-                    throw ValidationError("请前往“设置 → 模型服务”保存 API 密钥。")
+                    throw AppError(.apiKeyRequired)
                 }
                 sticky.model.stop()
                 sticky.model.clearReadingRestoration()
@@ -632,7 +633,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
                 sticky.model.usePreset(preset)
                 sticky.setLanguage(to: configuration.language)
                 start(sticky, configuration, key)
-            } catch { sticky.model.error = error.localizedDescription }
+            } catch { sticky.model.error = AppError(catching: error) }
         }
         model.submit = { [weak self] in
             guard let self, self.model.awaitingInput, !self.model.capturingSelection else { return }
@@ -727,7 +728,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
     private func focusedOutput() throws -> StickyTextView {
         guard let window, window.isKeyWindow,
               let view = outputView(in: hostingView), view.isOutputFocused else {
-            throw ValidationError("请先在便签正文中选中文字，再按快捷键。")
+            throw AppError(.selectionSelectInNote)
         }
         return view
     }
@@ -750,7 +751,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
     }
     private func validateSelection(_ selected: String) throws -> String {
         guard !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ValidationError("当前便签没有选中的文本。")
+            throw AppError(.selectionNoteEmpty)
         }
         guard selected.utf8.count <= 100_000 else {
             throw ValidationError("选中文本超过 100 KB，请缩小选择范围。")

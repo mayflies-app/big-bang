@@ -144,7 +144,7 @@ struct StickyMarkdownView: NSViewRepresentable {
         guard !disposed else { return }
         guard revision == 0 || source != text || self.dark != dark || self.language != language else { return }
         if revision == 0 || self.language != language {
-            setAccessibilityLabel(L10n.string("输出内容", language: language))
+            setAccessibilityLabel(L10n.string(.noteOutput, language: language))
         }
         source = text; self.dark = dark; self.language = language; revision += 1
         readingLayoutReady = false
@@ -296,12 +296,12 @@ struct StickyMarkdownView: NSViewRepresentable {
     }
     private func showContextMenu(x: CGFloat, y: CGFloat) {
         let menu = NSMenu()
-        let copy = menu.addItem(withTitle: L10n.string("复制", language: language), action: #selector(copySelection), keyEquivalent: "")
+        let copy = menu.addItem(withTitle: L10n.string(.menuCopy, language: language), action: #selector(copySelection), keyEquivalent: "")
         copy.target = self; copy.isEnabled = !ClipboardAccessGate.shared.isBusy && !selectedText.isEmpty
-        let all = menu.addItem(withTitle: L10n.string("全选", language: language), action: #selector(selectOutput), keyEquivalent: "")
+        let all = menu.addItem(withTitle: L10n.string(.menuSelectAll, language: language), action: #selector(selectOutput), keyEquivalent: "")
         all.target = self
         menu.addItem(.separator())
-        let follow = menu.addItem(withTitle: L10n.string("跟随输出", language: language), action: #selector(toggleOutputFollowing), keyEquivalent: "")
+        let follow = menu.addItem(withTitle: L10n.string(.noteFollowOutput, language: language), action: #selector(toggleOutputFollowing), keyEquivalent: "")
         follow.target = self; follow.state = following ? .on : .off
         menu.autoenablesItems = false
         menu.popUp(positioning: nil, at: NSPoint(x: x, y: isFlipped ? y : bounds.height - y), in: self)

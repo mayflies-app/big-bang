@@ -28,7 +28,7 @@ import BigBangSelection
             let independent = StickyWindow(preset: a, source: "independent-note", offset: 1)
             independent.model.output = "Independent output"
             note.configureProcessing(configuration: { configuration }, readKey: {
-                if rejectKey { throw ValidationError("请前往“设置 → 模型服务”保存 API 密钥。") }
+                if rejectKey { throw AppError(.apiKeyRequired) }
                 return "local-test-key"
             }, start: { sticky, config, key in
                 starts.append(sticky.model.preset.prompt)
@@ -69,7 +69,7 @@ import BigBangSelection
             local["rapidFirstNativeSelection"] = select(c.id, in: button)
             local["rapidFirstRequestActuallyStreams"] = await waitFor { note.model.output == "C first" && note.model.running }
             local["rapidSecondNativeSelection"] = select(b.id, in: button)
-            local["switchBackReusesCompletedResult"] = note.model.state == "已复用" && !note.model.running
+            local["switchBackReusesCompletedResult"] = note.model.state == .statusCached && !note.model.running
             let stats = ModelCache.shared.statistics
             local["onlySuccessfulNetworkRequestsCounted"] = stats.localHits == 1 && stats.completedRequests == 2 &&
                 stats.averageFirstTextMS != nil && stats.averageDurationMS != nil
@@ -146,11 +146,11 @@ import BigBangSelection
                     scroll.contentView.scroll(to: NSPoint(x: scroll.documentVisibleRect.minX, y: 0))
                     scroll.reflectScrolledClipView(scroll.contentView)
                 }
-                let expectedReason = L10n.string("请前往“设置 → 模型服务”保存 API 密钥。", language: language)
+                let expectedReason = L10n.string(.apiKeyRequired, language: language)
                 let indicatorReady = await waitFor {
                     guard let indicator = element(in: note.window, identifier: "sticky.error-state"),
                           let label = accessibilityLabel(indicator) else { return false }
-                    return label.contains(L10n.string("请求失败", language: language)) && label.contains(expectedReason)
+                    return label.contains(L10n.string(.statusFailed, language: language)) && label.contains(expectedReason)
                 }
                 let indicator = element(in: note.window, identifier: "sticky.error-state")
                 let indicatorFrame = indicator.map(frame) ?? .zero
@@ -312,7 +312,7 @@ import BigBangSelection
             local["builtInChineseNameAndLabel"] = await waitFor {
                 guard let localizedButton = popup(in: localized.hostingView) else { return false }
                 return localizedButton.selectedItem?.title == "🌐 翻译" &&
-                    localizedButton.accessibilityLabel() == L10n.string("切换预设", language: .simplifiedChinese)
+                    localizedButton.accessibilityLabel() == L10n.string(.noteSwitchPreset, language: .simplifiedChinese)
             }
             localizedConfiguration.language = .english
             localizedConfiguration.presets = Preset.defaults(for: .english)
@@ -320,7 +320,7 @@ import BigBangSelection
             local["builtInEnglishNameAndLabel"] = await waitFor {
                 guard let localizedButton = popup(in: localized.hostingView) else { return false }
                 return localizedButton.selectedItem?.title == "🌐 Translate" &&
-                    localizedButton.accessibilityLabel() == L10n.string("切换预设", language: .english)
+                    localizedButton.accessibilityLabel() == L10n.string(.noteSwitchPreset, language: .english)
             }
             localized.window?.close()
 
@@ -349,7 +349,7 @@ import BigBangSelection
                 note.setLanguage(to: language)
                 local["stoppedIndicatorLocalized." + language.rawValue] = await waitFor {
                     guard let indicator = element(in: note.window, identifier: "sticky.stopped-state") else { return false }
-                    return staticTextContent(indicator) == L10n.string("已停止", language: language) &&
+                    return staticTextContent(indicator) == L10n.string(.statusStopped, language: language) &&
                         note.window?.frame.contains(frame(indicator)) == true && !note.model.running &&
                         note.model.output == stopped && note.model.source == sourceBeforeStop
                 }
@@ -357,7 +357,7 @@ import BigBangSelection
                     element(in: note.window, identifier: "sticky.stopped-state").map(staticTextDiagnostics) ?? [:]
             }
             try? await Task.sleep(for: .milliseconds(950))
-            local["stopPreventsLateUpdates"] = note.model.output == stopped && note.model.state == "已停止"
+            local["stopPreventsLateUpdates"] = note.model.output == stopped && note.model.state == .statusStopped
             local["nativeRetryAfterStopWorks"] = await press(in: note.window, identifier: "sticky.arrow.clockwise")
             // Wait for the running view's AX tree before pressing once; the first model delta
             // can arrive before SwiftUI replaces the previous retry control.
@@ -374,11 +374,11 @@ import BigBangSelection
             let closeAccepted = await press(in: note.window, identifier: "sticky.xmark")
             diagnostics[mode.rawValue + ".closePressAccepted"] = closeAccepted
             local["nativeCloseCancelsStream"] = await waitFor {
-                !note.model.running && note.model.state == "已停止" && note.window?.isVisible == false
+                !note.model.running && note.model.state == .statusStopped && note.window?.isVisible == false
             } && closeAccepted && local["closeStartsWithLiveStream"] == true
             diagnostics[mode.rawValue + ".closeAfter"] = [
                 "running": note.model.running, "visible": note.window?.isVisible == true,
-                "stopped": note.model.state == "已停止"
+                "stopped": note.model.state == .statusStopped
             ]
             let closed = note.model.output
             try? await Task.sleep(for: .milliseconds(950))
@@ -453,11 +453,11 @@ import BigBangSelection
         checks["subscriberCompletesIndependently"] = await waitFor {
             !second.model.running && second.model.output == answer && second.model.error == nil
         }
-        checks["stoppedSubscriberKeepsPartialOutput"] = !first.model.running && first.model.state == "已停止" &&
+        checks["stoppedSubscriberKeepsPartialOutput"] = !first.model.running && first.model.state == .statusStopped &&
             first.model.output == "A first"
         first.model.start(configuration: configuration, key: "local-test-key")
         checks["completedResultReused"] = !first.model.running && first.model.output == answer &&
-            first.model.state == "已复用" && ModelCache.shared.statistics.completedRequests == 1
+            first.model.state == .statusCached && ModelCache.shared.statistics.completedRequests == 1
         first.model.retry?()
         checks["retryStartsFreshStream"] = await waitFor { first.model.running && first.model.output == "A first" }
         checks["retryCompletes"] = await waitFor { !first.model.running && first.model.output == answer && first.model.error == nil }
@@ -726,7 +726,7 @@ extension StickyPresetSwitchVerification {
                 note.model.submit?()
                 checks[prefix + "explicitSubmissionUsesDraftExactlyOnce"] = requests == [draft] && keyReads == 1
                 if checks[prefix + "explicitSubmissionUsesDraftExactlyOnce"] == false {
-                    print("Capture focus fixture \(scenario): keyReads=\(keyReads), requests=\(requests.count), sourceMatches=\(note.model.source == draft), error=\(note.model.error ?? "none"), marked=\(editor?.hasMarkedText() ?? false)")
+                    print("Capture focus fixture \(scenario): keyReads=\(keyReads), requests=\(requests.count), sourceMatches=\(note.model.source == draft), error=\(note.model.displayedError ?? "none"), marked=\(editor?.hasMarkedText() ?? false)")
                 }
             } catch {
                 checks[prefix + "cleanupCompletes"] = false
@@ -787,7 +787,7 @@ extension StickyPresetSwitchVerification {
         var missingKey = false
         let readKey: () throws -> String = {
             keyReads += 1
-            if rejectKey { throw ValidationError("Fixture credential unavailable") }
+            if rejectKey { throw AppError.literal("Fixture credential unavailable") }
             return missingKey ? "" : "fixture-key"
         }
         let start: (StickyWindow, Configuration, String) -> Void = { note, _, _ in
@@ -1010,7 +1010,7 @@ extension StickyPresetSwitchVerification {
             takeoverDiagnostics["takeoverMillisecondsFromRequestToEditableInput"] =
                 (ProcessInfo.processInfo.systemUptime - requested) * 1000
             guard let pendingNote, let immediateEditor = input(in: pendingNote.hostingView) else {
-                throw ValidationError("Missing immediate takeover editor")
+                throw AppError.literal("Missing immediate takeover editor")
             }
             immediateEditor.insertText(typedText, replacementRange: NSRange(location: 0, length: immediateEditor.string.utf16.count))
             let newlineDelivered = sendInputKey(to: pendingWindow, modifiers: [])
@@ -1025,7 +1025,7 @@ extension StickyPresetSwitchVerification {
             let beforeClipboard = immediateEditor.string
             let nativeWritableTypes = immediateEditor.writablePasteboardTypes
             guard let nativeWriteType = nativeWritableTypes.first else {
-                throw ValidationError("Native editor provides no writable pasteboard type")
+                throw AppError.literal("Native editor provides no writable pasteboard type")
             }
             let untypedRead = immediateEditor.readSelection(from: privateBoard)
             let typedRead = immediateEditor.readSelection(from: privateBoard, type: .string)
@@ -1187,7 +1187,7 @@ extension StickyPresetSwitchVerification {
         do {
             rejectKey = true
             let began = ProcessInfo.processInfo.systemUptime
-            let note = try await open(a, { throw ValidationError("Selection unavailable") }, readKey, start)
+            let note = try await open(a, { throw AppError(.selectionEmpty) }, readKey, start)
             notes.append(note)
             note.configureProcessing(configuration: { configuration }, readKey: readKey, start: start)
             checks["selectionFailureOpensDraftWithoutCredentialsOrRequest"] = note.model.awaitingInput &&
@@ -1195,7 +1195,7 @@ extension StickyPresetSwitchVerification {
             checks["panelRemainsNonactivating"] = note.window?.styleMask.contains(.nonactivatingPanel) == true &&
                 NSWorkspace.shared.frontmostApplication?.processIdentifier == frontmost
             guard await waitFor({ input(in: note.hostingView) != nil }), let editor = input(in: note.hostingView) else {
-                throw ValidationError("Missing manual input editor")
+                throw AppError.literal("Missing manual input editor")
             }
             checks["inputOwnsKeyboardFocus"] = await waitFor { note.window?.firstResponder === editor && editor.isEditable && editor.isSelectable }
             diagnostics["emptySelectionMillisecondsToInputFocus"] = (ProcessInfo.processInfo.systemUptime - began) * 1000
@@ -1229,7 +1229,7 @@ extension StickyPresetSwitchVerification {
             editor.didChangeText()
             let expected = "中文🙂\n  pasted text\n末尾  "
             checks["multilineUnicodePastePreserved"] = await waitFor { note.model.draft == expected }
-            guard let button = popup(in: note.hostingView) else { throw ValidationError("Missing preset picker") }
+            guard let button = popup(in: note.hostingView) else { throw AppError.literal("Missing preset picker") }
             checks["draftPresetSwitchDoesNotProcess"] = select(b.id, in: button) && note.model.preset.id == b.id &&
                 note.model.draft == expected && requests.isEmpty && keyReads == 0
             for (name, modifier) in [("shift", NSEvent.ModifierFlags.shift), ("control", .control), ("option", .option)] {
@@ -1260,7 +1260,7 @@ extension StickyPresetSwitchVerification {
                 for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                     note.window?.appearance = NSAppearance(named: appearance)
                     let key = language.rawValue + "." + appearance.rawValue
-                    let labelReady = await waitFor { editor.accessibilityLabel() == L10n.string("输入或粘贴文本", language: language) }
+                    let labelReady = await waitFor { editor.accessibilityLabel() == L10n.string(.inputPlaceholder, language: language) }
                     // Give SwiftUI's language/appearance change and panel sizing a layout pass.
                     try? await Task.sleep(for: .milliseconds(150))
                     note.hostingView.layoutSubtreeIfNeeded()
@@ -1273,7 +1273,7 @@ extension StickyPresetSwitchVerification {
             }
             note.setLanguage(to: originalLanguage)
             note.window?.appearance = originalAppearance
-            _ = await waitFor { editor.accessibilityLabel() == L10n.string("输入或粘贴文本", language: originalLanguage) }
+            _ = await waitFor { editor.accessibilityLabel() == L10n.string(.inputPlaceholder, language: originalLanguage) }
             let readsBeforeShortcut = keyReads
             checks["commandReturnReachesSubmitAndRetainsDraftOnCredentialFailure"] = sendInputKey(to: note.window) &&
                 keyReads == readsBeforeShortcut + 1 && note.model.awaitingInput && note.model.draft == expected && requests.isEmpty
@@ -1300,7 +1300,7 @@ extension StickyPresetSwitchVerification {
             let readsBeforeLimit = keyReads
             note.model.submit?()
             checks["utf8LimitRetainsInputWithoutRequest"] = note.model.awaitingInput && requests.isEmpty &&
-                keyReads == readsBeforeLimit && note.model.error?.contains("100 KB") == true
+                keyReads == readsBeforeLimit && note.model.displayedError?.contains("100 KB") == true
             editor.insertText(expected, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
             _ = await waitFor { note.model.draft == expected }
             configuration.presets[1].prompt = "Latest saved prompt"
@@ -1332,7 +1332,7 @@ extension StickyPresetSwitchVerification {
             var rejectEditKey = false
             editing.configureProcessing(configuration: { configuration }, readKey: {
                 editKeyReads += 1
-                if rejectEditKey { throw ValidationError("Fixture credential unavailable") }
+                if rejectEditKey { throw AppError.literal("Fixture credential unavailable") }
                 return "fixture-key"
             }, start: { note, _, _ in
                 editedRequests.append((note.model.source, note.model.preset.id, note.model.preset.prompt))
@@ -1346,7 +1346,7 @@ extension StickyPresetSwitchVerification {
             let readsBeforeEdit = editKeyReads
             checks["editNativeActionReturnsToInput"] = await press(in: editing.window, identifier: "sticky.arrow.uturn.backward")
             guard await waitFor({ input(in: editing.hostingView) != nil }), let editView = input(in: editing.hostingView) else {
-                throw ValidationError("Missing returned input editor")
+                throw AppError.literal("Missing returned input editor")
             }
             checks["editRestoresExactSubmittedTextAndFocus"] = await waitFor {
                 editView.string == expected && editing.model.draft == expected && editing.window?.firstResponder === editView
@@ -1380,7 +1380,7 @@ extension StickyPresetSwitchVerification {
                     guard let action = element(in: editing.window, identifier: "sticky.arrow.uturn.backward") else { return false }
                     let selector = NSSelectorFromString("accessibilityLabel")
                     guard action.responds(to: selector) else { return false }
-                    return action.perform(selector)?.takeUnretainedValue() as? String == L10n.string("编辑原文", language: language)
+                    return action.perform(selector)?.takeUnretainedValue() as? String == L10n.string(.noteEditInput, language: language)
                 }
             }
             checks["editSecondReturnUsesLatestSubmission"] = await press(in: editing.window, identifier: "sticky.arrow.uturn.backward") &&
@@ -1415,7 +1415,7 @@ extension StickyPresetSwitchVerification {
                     }
                     checks[mode.rawValue + ".completedStreamReturnsToEditor"] = await press(in: streamed.window, identifier: "sticky.arrow.uturn.backward")
                     guard await waitFor({ input(in: streamed.hostingView) != nil }), let returned = input(in: streamed.hostingView) else {
-                        throw ValidationError("Missing loopback input editor")
+                        throw AppError.literal("Missing loopback input editor")
                     }
                     returned.insertText("cancel", replacementRange: NSRange(location: 0, length: returned.string.utf16.count))
                     _ = await waitFor { streamed.model.draft == "cancel" }
@@ -1429,7 +1429,7 @@ extension StickyPresetSwitchVerification {
                     checks[mode.rawValue + ".editCancelsOldStreamWithoutLateUpdates"] = streamed.model.awaitingInput &&
                         !streamed.model.running && streamed.model.output.isEmpty && streamed.model.error == nil &&
                         streamed.model.source == "cancel" && streamed.model.draft == "cancel"
-                    guard let replacement = input(in: streamed.hostingView) else { throw ValidationError("Missing replacement editor") }
+                    guard let replacement = input(in: streamed.hostingView) else { throw AppError.literal("Missing replacement editor") }
                     replacement.insertText("preset-switch-input", replacementRange: NSRange(location: 0, length: replacement.string.utf16.count))
                     _ = await waitFor { streamed.model.draft == "preset-switch-input" }
                     localConfiguration.presets[0].prompt = "fixture-preset-B"
@@ -1660,26 +1660,26 @@ extension StickyPresetSwitchVerification {
             let original = configuration.presets[0], alternative = configuration.presets[1]
             let source = "  Original question🙂\n原始问题  "
             let output = "Original result\n原始结果"
-            let originalError = "Fixture retained error"
+            let originalError = AppError.literal("Fixture retained error")
             let note = StickyWindow(preset: original, source: source, offset: 0)
             defer { note.window?.close() }
             var requests = 0, reads = 0
             var rejectKey = true
             note.configureProcessing(configuration: { configuration }, readKey: {
                 reads += 1
-                if rejectKey { throw ValidationError("Fixture credential unavailable") }
+                if rejectKey { throw AppError.literal("Fixture credential unavailable") }
                 return "fixture-key"
             }, start: { sticky, _, _ in
                 requests += 1
                 sticky.model.output = "New submitted result"
                 sticky.model.error = nil
-                sticky.model.state = "已完成"
+                sticky.model.state = .statusCompleted
                 sticky.model.running = false
             })
             note.updateConfiguration(configuration)
             note.model.output = output
             note.model.error = originalError
-            note.model.state = "请求失败"
+            note.model.state = .statusFailed
             note.model.autoScroll = false
             note.showWindow(nil)
             note.window?.makeKeyAndOrderFront(nil)
@@ -1735,7 +1735,7 @@ extension StickyPresetSwitchVerification {
             let cancelled = cancel != nil ? await press(in: note.window, identifier: "sticky.cancel-edit") : false
             checks[prefix + "cancelRestoresCompleteOriginalSnapshot"] = cancelled && !note.model.awaitingInput &&
                 note.model.source == source && note.model.preset == original && note.model.output == output &&
-                note.model.error == originalError && note.model.state == "请求失败" && !note.model.autoScroll && !note.model.running
+                note.model.error == originalError && note.model.state == .statusFailed && !note.model.autoScroll && !note.model.running
             checks[prefix + "cancelDoesNotReadCredentialsOrRequest"] = cancelled && reads == 1 && requests == 0
             let resultReady = await waitFor {
                 input(in: note.hostingView) == nil && element(in: note.window, identifier: "sticky.arrow.clockwise") != nil &&
@@ -1760,7 +1760,7 @@ extension StickyPresetSwitchVerification {
             let cancelledNew = await press(in: note.window, identifier: "sticky.cancel-edit")
             checks[prefix + "nextCancelRestoresNewSubmission"] = cancelledNew && !note.model.awaitingInput &&
                 note.model.source == newSource && note.model.output == "New submitted result" && note.model.error == nil &&
-                note.model.state == "已完成" && requests == 1 && reads == 2
+                note.model.state == .statusCompleted && requests == 1 && reads == 2
             diagnostics[prefix + "requests"] = requests
             diagnostics[prefix + "credentialReads"] = reads
         }
@@ -1806,17 +1806,17 @@ extension StickyPresetSwitchVerification {
                     await press(in: note.window, identifier: "sticky.cancel-edit") : false
                 checks[prefix + "cancelRestoresStoppedPartialOutput"] = cancelled && !note.model.awaitingInput &&
                     !note.model.running && note.model.output == partial && partial == "A first" &&
-                    note.model.state == "已停止" && note.model.preset == original && note.model.source == "preset-switch-input"
+                    note.model.state == .statusStopped && note.model.preset == original && note.model.source == "preset-switch-input"
                 checks[prefix + "restoredPartialResultShowsStoppedIndicator"] = await waitFor {
                     guard let indicator = element(in: note.window, identifier: "sticky.stopped-state") else { return false }
-                    return cancelled && staticTextContent(indicator) == L10n.string("已停止", language: note.model.language) &&
+                    return cancelled && staticTextContent(indicator) == L10n.string(.statusStopped, language: note.model.language) &&
                         note.window?.frame.contains(frame(indicator)) == true && note.model.output == partial
                 }
                 diagnostics[prefix + "stoppedIndicatorAccessibility"] =
                     element(in: note.window, identifier: "sticky.stopped-state").map(staticTextDiagnostics) ?? [:]
                 try? await Task.sleep(for: .milliseconds(1400))
                 checks[prefix + "lateStreamCannotMutateRestoredResult"] = cancelled && note.model.output == partial &&
-                    note.model.state == "已停止" && !note.model.running && note.model.error == nil && starts == 1 && reads == 1
+                    note.model.state == .statusStopped && !note.model.running && note.model.error == nil && starts == 1 && reads == 1
                 diagnostics[prefix + "starts"] = starts
             }
         }
@@ -1886,18 +1886,18 @@ extension StickyPresetSwitchVerification {
             checks[prefix + "copyTakesClickTimeSnapshot"] = copied && board.string(forType: .string) == expectedClipboard
             checks[prefix + "copyConfirmsInCurrentLanguage"] = await waitFor {
                 element(in: note.window, identifier: "sticky.copy").flatMap(accessibilityLabel) ==
-                    L10n.string("已复制", language: language)
+                    L10n.string(.noteCopied, language: language)
             }
             let changedAt = ProcessInfo.processInfo.systemUptime
             note.model.output += "\nLater streamed fragment"
             // Allow a normal SwiftUI update, while keeping the deadline well below feedback expiry.
             for _ in 0..<20 {
-                if element(in: note.window, identifier: "sticky.copy").flatMap(accessibilityLabel) == L10n.string("复制", language: language) { break }
+                if element(in: note.window, identifier: "sticky.copy").flatMap(accessibilityLabel) == L10n.string(.menuCopy, language: language) { break }
                 try? await Task.sleep(for: .milliseconds(20))
             }
             checks[prefix + "newStreamDeltaClearsCopyConfirmation"] =
                 ProcessInfo.processInfo.systemUptime - changedAt < 0.8 &&
-                element(in: note.window, identifier: "sticky.copy").flatMap(accessibilityLabel) == L10n.string("复制", language: language)
+                element(in: note.window, identifier: "sticky.copy").flatMap(accessibilityLabel) == L10n.string(.menuCopy, language: language)
             guard board.changeCount == ownedCount, board.string(forType: .string) == expectedClipboard else {
                 externalChange = true; break
             }

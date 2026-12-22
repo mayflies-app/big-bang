@@ -332,17 +332,21 @@ import CryptoKit
     @objc func showDemo() {
         guard stickies.count < 8 else { return }
         let language = L10n.currentLanguage
-        let sticky = createSticky(preset: Preset.defaults(for: language)[2], source: L10n.string("demo.source", language: language))
-        sticky.model.running = true; sticky.model.state = "演示 · 本地模拟"
+        let sticky = createSticky(preset: Preset.defaults(for: language)[2], source: L10n.string(.demoSource, language: language))
+        sticky.model.running = true; sticky.model.state = .demoRunning
         sticky.showWindow(nil); sticky.window?.orderFrontRegardless()
         Task { @MainActor [weak sticky] in
-            let chunks = (1...7).map { L10n.string("demo.chunk.\($0)", language: language) }
-            for chunk in chunks {
+            let text = L10n.string(.demoOutput, language: language)
+            let step = max(1, (text.count + 6) / 7)
+            var remainder = text[...]
+            while !remainder.isEmpty {
+                let chunk = remainder.prefix(step)
+                remainder = remainder.dropFirst(chunk.count)
                 try? await Task.sleep(for: .milliseconds(180))
                 guard let sticky, sticky.model.running else { return }
                 sticky.model.output += chunk
             }
-            sticky?.model.running = false; sticky?.model.state = "演示已完成"
+            sticky?.model.running = false; sticky?.model.state = .demoCompleted
         }
     }
     private func notify(_ message: String) {
@@ -419,7 +423,7 @@ import CryptoKit
         let note = createSticky(preset: Preset.defaults[2], source: "Local fixture")
         note.updateConfiguration(isolatedStore.configuration)
         note.model.output = "Existing output stays unchanged."
-        note.model.state = "已完成"
+        note.model.state = .statusCompleted
         note.showWindow(nil)
         preview.contentView = GlassSurface.wrap(NSHostingView(rootView: SettingsView(editor: editor,
             demo: {}, onRecordingChange: { _ in }, initialSection: .general, loginItems: controller)), cornerRadius: 12)
@@ -1686,19 +1690,19 @@ import CryptoKit
                 cancelled.model.stop()
                 let partial = cancelled.model.output
                 let finished = await waitFor { !first.model.running && !failure.model.running && !truncated.model.running }
-                modeChecks["streamsComplete"] = finished && first.model.state == "已完成" && first.model.output == "你好 🌍\n流式完成"
-                modeChecks["apiFailureVisible"] = failure.model.error == L10n.string("API 密钥无效，请在“模型服务”中检查密钥。", language: configuration.language)
+                modeChecks["streamsComplete"] = finished && first.model.state == .statusCompleted && first.model.output == "你好 🌍\n流式完成"
+                modeChecks["apiFailureVisible"] = failure.model.displayedError == L10n.string(.apiKeyInvalid, language: configuration.language)
                 modeChecks["truncatedStreamPreservesOutput"] = truncated.model.error != nil && truncated.model.output == "部分结果"
                 try? await Task.sleep(for: .milliseconds(200))
-                modeChecks["cancelStopsFurtherUpdates"] = cancelled.model.output == partial && cancelled.model.state == "已停止"
-                first.model.start(configuration: configuration, key: "local-test-key")
+                modeChecks["cancelStopsFurtherUpdates"] = cancelled.model.output == partial && cancelled.model.state == .statusStopped
+                first.model.retry?()
                 let retried = await waitFor { !first.model.running }
                 modeChecks["retryStartsFreshStream"] = retried && first.model.output == "你好 🌍\n流式完成" && first.model.error == nil
                 let closing = createSticky(preset: .defaults[0], source: "cancel")
                 closing.model.start(configuration: configuration, key: "local-test-key")
                 _ = await waitFor { !closing.model.output.isEmpty }
                 closing.window?.close()
-                modeChecks["closeCancelsStream"] = !closing.model.running && closing.model.state == "已停止"
+                modeChecks["closeCancelsStream"] = !closing.model.running && closing.model.state == .statusStopped
                 closeAll()
                 modeChecks["allPanelsReleased"] = stickies.isEmpty
                 for (name, passed) in modeChecks { checks[mode.rawValue + "." + name] = passed }
