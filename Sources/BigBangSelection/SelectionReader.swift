@@ -92,7 +92,7 @@ private final class SelectionCopyCancellation: @unchecked Sendable {
     var frontmostPID: Int32? { get }
     var ownPID: Int32 { get }
     func selection(pid: Int32) async -> AccessibilitySelection
-    func isCurrentTarget(_ target: SelectionTarget) async -> Bool
+    func isCurrent(_ target: SelectionTarget, checking: SelectionCheck) async -> Bool
     func shortcutIsHeld(keyCode: UInt16?) -> Bool
     func clipboardSnapshot() -> ClipboardSnapshot
     var clipboard: SelectionClipboard { get }
@@ -102,9 +102,40 @@ private final class SelectionCopyCancellation: @unchecked Sendable {
     func pause(milliseconds: Int) async throws
 }
 
-@MainActor public enum SelectionReader {
+@MainActor public final class SelectionReader {
+    private let environment: SystemSelectionEnvironment
+
+    /// A caller that owns a fixture can constrain AX discovery to that process.
+    /// Normal hotkeys must also support panels owned by a different process.
+    public init(expectedTargetPID: Int32? = nil) {
+        environment = SystemSelectionEnvironment(expectedTargetPID: expectedTargetPID)
+    }
+
+    /// Start the read on the hotkey press, before constructing a nonactivating note.
+    /// Only AX discovery runs ahead of capture. Posting Copy always needs fresh checks.
+    public func prepare(expectedWorkspacePID pid: Int32) {
+        guard environment.isTrusted, environment.frontmostPID == pid else { return }
+        environment.prepare(pid: pid)
+    }
+
+    /// Kept only for the lifetime of a single hotkey, including credential lookup.
+    public func sourceIsCurrent() async -> Bool { await environment.sourceIsCurrent() }
+
+    /// Stop listening immediately when a note is closed or taken over while
+    /// an independent credential lookup is still in flight.
+    public func endObservation() { environment.endObservation() }
+
     public static var isTrusted: Bool { SystemSelectionEnvironment().isTrusted }
     public static func requestPermission() { SystemSelectionEnvironment.requestPermission() }
+    public func capture(copyFallback: Bool, triggerKeyCode: UInt16? = nil, expectedWorkspacePID: Int32,
+                        onClipboardPhase: (@MainActor (SelectionClipboardPhase) -> Void)? = nil,
+                        onCopiedClipboard: ((SelectionCopyObservation) -> Void)? = nil) async throws -> SelectionCapture {
+        try await Self.capture(copyFallback: copyFallback, triggerKeyCode: triggerKeyCode,
+                               expectedWorkspacePID: expectedWorkspacePID, environment: environment,
+                               onClipboardPhase: onClipboardPhase, onCopiedClipboard: onCopiedClipboard)
+    }
+
+    /// Diagnostics only. Automatic submission must retain the capture disposition.
     public static func read(copyFallback: Bool, triggerKeyCode: UInt16? = nil,
                             onClipboardPhase: (@MainActor (SelectionClipboardPhase) -> Void)? = nil,
                             onCopiedClipboard: ((SelectionCopyObservation) -> Void)? = nil) async throws -> String {
@@ -116,56 +147,78 @@ private final class SelectionCopyCancellation: @unchecked Sendable {
     static func read(copyFallback: Bool, triggerKeyCode: UInt16? = nil, environment: any SelectionEnvironment,
                      onClipboardPhase: (@MainActor (SelectionClipboardPhase) -> Void)? = nil,
                      onCopiedClipboard: ((SelectionCopyObservation) -> Void)? = nil) async throws -> String {
+        try await capture(copyFallback: copyFallback, triggerKeyCode: triggerKeyCode, environment: environment,
+                          onClipboardPhase: onClipboardPhase, onCopiedClipboard: onCopiedClipboard).text
+    }
+
+    static func capture(copyFallback: Bool, triggerKeyCode: UInt16? = nil, expectedWorkspacePID: Int32? = nil,
+                        environment: any SelectionEnvironment,
+                        onClipboardPhase: (@MainActor (SelectionClipboardPhase) -> Void)? = nil,
+                        onCopiedClipboard: ((SelectionCopyObservation) -> Void)? = nil) async throws -> SelectionCapture {
         try Task.checkCancellation()
-        guard environment.isTrusted else { throw ValidationError("请先在系统设置 → 隐私与安全性 → 辅助功能中允许大爆炸，然后再次触发快捷键。") }
-        guard let pid = environment.frontmostPID else {
-            throw ValidationError("请先在其他应用中选中文本，再按快捷键。")
+        let workspacePID = environment.frontmostPID
+        if let expectedWorkspacePID, workspacePID != expectedWorkspacePID { throw SelectionCaptureError.focusChanged }
+        guard environment.isTrusted else { throw AppError(.selectionPermission) }
+        guard let pid = workspacePID else {
+            throw AppError(.selectionSelectInApp)
         }
         let selection = await environment.selection(pid: pid)
+        guard environment.frontmostPID == pid else { throw SelectionCaptureError.focusChanged }
         try Task.checkCancellation()
+        if selection.focusState == .invalidated { throw SelectionCaptureError.focusChanged }
+        if selection.focusState == .composing { throw SelectionCaptureError.composing }
         guard let target = selection.target else {
-            throw ValidationError("当前应用没有提供可读取的选中文本。请检查“文本读取”设置，或将文本粘贴到便签中。")
+            throw AppError(.selectionUnknownFocus)
         }
-        guard target.pid != environment.ownPID else { throw ValidationError("请先在其他应用中选中文本，再按快捷键。") }
-        try await verifyTarget(target, workspacePID: pid, environment: environment)
+        guard target.pid != environment.ownPID else { throw AppError(.selectionSelectInApp) }
+        let source = SelectionSource(target: target, workspacePID: pid, environment: environment)
+        switch (selection.focusState, selection.content) {
+        case (.ordinary, .text), (.ordinary, .unavailable): try await source.verifySelection()
+        default: try await source.verifyTarget()
+        }
         try Task.checkCancellation()
-        guard !selection.isSecure else { throw ValidationError("密码输入框中的文本不会被读取。") }
-        guard !selection.isSecureCheckUncertain else {
-            throw ValidationError("当前应用没有提供可读取的选中文本。请检查“文本读取”设置，或将文本粘贴到便签中。")
+        guard selection.focusState != .secure else { throw AppError(.selectionPassword) }
+        guard selection.focusState == .ordinary else {
+            throw AppError(.selectionUnknownSecurity)
         }
-        // An empty AX attribute can describe an editor's hidden input, not its selection.
-        if let text = selection.text, hasText(text) { return try checked(text) }
-        if let text = selection.rangeText, (selection.rangeLength ?? 0) > 0, hasText(text) { return try checked(text) }
-        guard copyFallback else { throw ValidationError("当前应用没有提供可读取的选中文本。请检查“文本读取”设置，或将文本粘贴到便签中。") }
+        let metadataGrace: Int
+        switch selection.content {
+        case .empty: throw AppError(.selectionEmpty)
+        case .tooLarge: throw AppError(.selectionTooLarge)
+        case .unavailable: throw AppError(.selectionUnavailable)
+        case .text(let text): return .automatic(try checked(text))
+        case .copy(let editor):
+            guard copyFallback else { throw AppError(.selectionUnavailable) }
+            metadataGrace = editor ? 3 : 0
+        }
         let cancellation = SelectionCopyCancellation()
         return try await withTaskCancellationHandler {
             // An unstructured task does not inherit the caller's cancellation.
             // Once copy is posted, keep its original observation/restore lifetime.
             let transaction = Task { @MainActor in
                 try await copiedSelection(target: target, workspacePID: pid, triggerKeyCode: triggerKeyCode,
-                    metadataGracePolls: selection.isEditorInput && (selection.rangeLength ?? 0) <= 0 ? 3 : 0,
+                    metadataGracePolls: metadataGrace,
                     environment: environment, cancellation: cancellation,
                     onClipboardPhase: onClipboardPhase, onCopiedClipboard: onCopiedClipboard)
             }
             let result = await transaction.result
             try Task.checkCancellation()
-            return try result.get()
+            return .review(try result.get())
         } onCancel: {
             cancellation.cancel()
         }
     }
 
     private static func checked(_ text: String) throws -> String {
-        guard hasText(text) else { throw ValidationError("当前没有选中的文本。") }
-        guard text.utf8.count <= 100_000 else { throw ValidationError("选中文本超过 100 KB，请缩小选择范围。") }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.selectionEmpty) }
+        guard text.utf8.count <= SelectionCapture.maximumInputBytes else { throw AppError(.selectionTooLarge) }
         return text
     }
-    private static func hasText(_ text: String) -> Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private static func verifyTarget(_ target: SelectionTarget, workspacePID: Int32,
                                      environment: any SelectionEnvironment) async throws {
         guard environment.frontmostPID == workspacePID,
-              await environment.isCurrentTarget(target),
+              await environment.isCurrent(target, checking: .target),
               environment.frontmostPID == workspacePID else {
             throw ValidationError("文本焦点已改变，请重新选中文本并按快捷键。")
         }
@@ -258,5 +311,23 @@ private final class SelectionCopyCancellation: @unchecked Sendable {
         }
         if changed { throw ValidationError("选择的内容不是文本，或复制尚未完成。") }
         throw ValidationError("未能复制选中文本。请确认当前应用支持 ⌘C 且已选中文本。")
+    }
+}
+
+enum SelectionCheck { case target, selection }
+
+/// AX focus can belong to a nonactivating panel in a different process.
+@MainActor struct SelectionSource {
+    let target: SelectionTarget
+    let workspacePID: Int32
+    let environment: any SelectionEnvironment
+
+    func verifyTarget() async throws { try await verify(.target) }
+    func verifySelection() async throws { try await verify(.selection) }
+
+    private func verify(_ check: SelectionCheck) async throws {
+        guard environment.frontmostPID == workspacePID,
+              await environment.isCurrent(target, checking: check),
+              environment.frontmostPID == workspacePID else { throw SelectionCaptureError.focusChanged }
     }
 }

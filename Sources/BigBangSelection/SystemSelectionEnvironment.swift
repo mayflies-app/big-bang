@@ -3,8 +3,18 @@ import ApplicationServices
 import BigBangCore
 
 @MainActor final class SystemSelectionEnvironment: SelectionEnvironment {
-    private let pasteboard: NSPasteboard
-    private var capturedFocus: FocusSnapshot?
+    private lazy var pasteboard = NSPasteboard.general
+    private let expectedTargetPID: Int32?
+    private var pending: (pid: Int32, task: Task<AXRead, Never>)?
+    private var captured: AXRead?
+
+    private struct AXRead: Sendable {
+        var selection: AccessibilitySelection
+        var focus: FocusSnapshot?
+        var identity: AXFocusIdentity?
+        var evidence = AXSelection.Evidence.unavailable
+        var observation: AXSelectionObservation?
+    }
 
     // Immutable AX handles are used only by bounded background AX requests.
     private struct FocusSnapshot: @unchecked Sendable {
@@ -12,9 +22,12 @@ import BigBangCore
         let target: SelectionTarget
         let workspacePID: Int32
         let origin: Origin
-        let element: AXUIElement?
+        let element: AXUIElement
     }
-    init(pasteboard: NSPasteboard = .general) { self.pasteboard = pasteboard }
+    init(pasteboard: NSPasteboard? = nil, expectedTargetPID: Int32? = nil) {
+        self.expectedTargetPID = expectedTargetPID
+        if let pasteboard { self.pasteboard = pasteboard }
+    }
     var isTrusted: Bool { AXIsProcessTrusted() }
     var frontmostPID: Int32? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     var ownPID: Int32 { ProcessInfo.processInfo.processIdentifier }
@@ -24,45 +37,91 @@ import BigBangCore
         _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
     }
 
-    func selection(pid: Int32) async -> AccessibilitySelection {
-        let bundleIdentifier = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-        let isSafari = bundleIdentifier == "com.apple.Safari" || bundleIdentifier == "com.apple.SafariTechnologyPreview"
-        // AX messaging can block on an unresponsive source app. Keep only those C
-        // calls off the main actor so the note can appear while capture finishes.
-        let (selection, focus) = await Task.detached(priority: .userInitiated) {
-            let deadline = ContinuousClock.now.advanced(by: .milliseconds(120))
-            guard let focus = Self.resolveFocus(workspacePID: pid, deadline: deadline) else {
-                return (AccessibilitySelection(isSecureCheckUncertain: true), Optional<FocusSnapshot>.none)
-            }
-            var selection = Self.accessibilitySelection(focus: focus, readTextMarkers: isSafari && focus.target.pid == pid,
-                                                        deadline: deadline)
-            selection.target = focus.target
-            return (selection, Optional(focus))
-        }.value
-        capturedFocus = focus
-        return selection
+    private var workspaceObservation: WorkspaceSelectionObservation?
+    private var focusChanged: Bool { workspaceObservation?.changed == true || captured?.observation?.changed == true }
+
+    func sourceIsCurrent() async -> Bool {
+        guard let target = captured?.focus?.target else { return false }
+        return await isCurrent(target, checking: .selection)
     }
 
-    func isCurrentTarget(_ target: SelectionTarget) async -> Bool {
-        guard let captured = capturedFocus, captured.target == target,
-              frontmostPID == captured.workspacePID else { return false }
-        let matches = await Task.detached(priority: .userInitiated) {
-            let deadline = ContinuousClock.now.advanced(by: .milliseconds(40))
-            guard let current = Self.resolveFocus(workspacePID: captured.workspacePID, deadline: deadline),
-                  current.target.pid == target.pid, current.origin == captured.origin else { return false }
-            switch (captured.element, current.element) {
-            case let (original?, current?): return CFEqual(original, current)
-            case (nil, nil): return true
-            default: return false
+    func endObservation() {
+        captured = nil
+        workspaceObservation = nil
+    }
+
+    func prepare(pid: Int32) {
+        guard pending == nil else { return }
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(120))
+        workspaceObservation = WorkspaceSelectionObservation(pid: pid, center: NSWorkspace.shared.notificationCenter)
+        let own = ownPID, expectedTargetPID = self.expectedTargetPID
+        pending = (pid, Task.detached(priority: .userInitiated) {
+            guard let focus = Self.resolveFocus(workspacePID: pid, deadline: deadline),
+                  expectedTargetPID == nil || focus.target.pid == expectedTargetPID,
+                  focus.target.pid != own else {
+                return AXRead(selection: AccessibilitySelection(focusState: .unknown))
             }
+            let element = focus.element
+            let identity = Self.identity(focus, deadline: deadline)
+            guard identity.state == .ordinary else {
+                return AXRead(selection: AccessibilitySelection(target: focus.target, focusState: identity.state), focus: focus)
+            }
+            let observation = AXSelectionObservation(pid: focus.target.pid, element: element, deadline: deadline)
+            let batch = Self.attributes(element, AXSelection.attributes, deadline: deadline)
+            var (selection, evidence) = AXSelection.decode(batch, identity: identity) { name, argument in
+                Self.parameterized(element, name, argument, deadline: deadline)
+            }
+            selection.target = focus.target
+            return AXRead(selection: selection, focus: focus, identity: identity, evidence: evidence, observation: observation)
+        })
+    }
+
+    func selection(pid: Int32) async -> AccessibilitySelection {
+        prepare(pid: pid)
+        guard let pending, pending.pid == pid else { return AccessibilitySelection(focusState: .invalidated) }
+        let result = await pending.task.value
+        self.pending = nil
+        captured = result
+        if focusChanged { return AccessibilitySelection(focusState: .invalidated) }
+        return result.selection
+    }
+
+    // Keep the content and final focus checks on one worker. The final query
+    // resolves the live system focus after any potentially slow text lookups.
+    func isCurrent(_ target: SelectionTarget, checking check: SelectionCheck) async -> Bool {
+        guard !focusChanged, let capture = captured, let focus = capture.focus, focus.target == target,
+              frontmostPID == focus.workspacePID else { return false }
+        let matches = await Task.detached(priority: .userInitiated) {
+            if check == .selection {
+                guard let identity = capture.identity,
+                      Self.matchesSelection(focus, identity: identity, evidence: capture.evidence) else { return false }
+            }
+            let deadline = ContinuousClock.now.advanced(by: .milliseconds(40))
+            guard let current = Self.resolveFocus(workspacePID: focus.workspacePID, deadline: deadline),
+                  current.target.pid == target.pid, current.origin == focus.origin else { return false }
+            return CFEqual(focus.element, current.element)
         }.value
-        return matches && frontmostPID == captured.workspacePID
+        return matches && captured?.focus?.target == target && !focusChanged && frontmostPID == focus.workspacePID
+    }
+
+    private nonisolated static func matchesSelection(_ focus: FocusSnapshot, identity: AXFocusIdentity,
+                                                      evidence: AXSelection.Evidence) -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(80))
+        guard identity.matches(Self.identity(focus, deadline: deadline)) else { return false }
+        let names = evidence.requiredAttributes
+        guard !names.isEmpty else { return true }
+        let batch = attributes(focus.element, names, deadline: deadline)
+        return evidence.matches(batch) { name, argument in
+            parameterized(focus.element, name, argument, deadline: deadline)
+        }
     }
 
     private nonisolated static func resolveFocus(workspacePID: Int32,
                                                  deadline: ContinuousClock.Instant) -> FocusSnapshot? {
-        let system = AXUIElementCreateSystemWide()
-        let (status, focused) = attribute(system, kAXFocusedUIElementAttribute, deadline: deadline)
+        guard systemTimeoutReady, ContinuousClock.now < deadline else { return nil }
+        var focused: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(),
+                                                    kAXFocusedUIElementAttribute as CFString, &focused)
         if status == .success {
             return snapshot(focused, workspacePID: workspacePID, origin: .system)
         }
@@ -76,9 +135,7 @@ import BigBangCore
         if appStatus == .success {
             return snapshot(appFocused, workspacePID: workspacePID, origin: .application)
         }
-        guard appStatus == .attributeUnsupported || appStatus == .noValue else { return nil }
-        return FocusSnapshot(target: .init(pid: workspacePID, identity: UUID()),
-                             workspacePID: workspacePID, origin: .application, element: nil)
+        return nil
     }
 
     private nonisolated static func snapshot(_ value: CFTypeRef?, workspacePID: Int32,
@@ -91,57 +148,42 @@ import BigBangCore
                              workspacePID: workspacePID, origin: origin, element: element)
     }
 
-    private nonisolated static func accessibilitySelection(focus: FocusSnapshot, readTextMarkers: Bool,
-                                                          deadline: ContinuousClock.Instant) -> AccessibilitySelection {
-        // If the budget expires before editor classification, retain its metadata
-        // grace period rather than accepting a possible whole-line editor copy.
-        var result = AccessibilitySelection(isEditorInput: true)
-        guard let element = focus.element else { return result }
-        let (subroleStatus, subrole) = attribute(element, kAXSubroleAttribute, deadline: deadline)
-        if subrole as? String == "AXSecureTextField" { return AccessibilitySelection(isSecure: true) }
-        guard subroleStatus == .success || subroleStatus == .attributeUnsupported || subroleStatus == .noValue else {
-            // A messaging timeout cannot establish that this is an ordinary field.
-            // Offer manual input without reading text or sending a fallback copy.
-            result.isSecureCheckUncertain = true
-            return result
+    // Setting a timeout on the system-wide object changes the entire process.
+    // Establish one fixed ceiling; shrinking deadlines apply only to individual handles.
+    private nonisolated static let systemTimeoutReady =
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.04) == .success
+
+    private nonisolated static func identity(_ focus: FocusSnapshot, deadline: ContinuousClock.Instant) -> AXFocusIdentity {
+        let element = focus.element
+        var batch = attributes(element, AXFocusIdentity.attributes, deadline: deadline)
+        // CFNull does not distinguish lack of support from a failed safety check.
+        if batch.values[kAXSubroleAttribute] == nil, batch.errors[kAXSubroleAttribute] == nil {
+            batch.record(kAXSubroleAttribute, attribute(element, kAXSubroleAttribute, deadline: deadline))
         }
-        let (_, text) = attribute(element, kAXSelectedTextAttribute, deadline: deadline)
-        result.text = text as? String
-        if let text = result.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return result }
-        let (_, rangeValue) = attribute(element, kAXSelectedTextRangeAttribute, deadline: deadline)
-        if let rangeValue, CFGetTypeID(rangeValue) == AXValueGetTypeID() {
-            let value = unsafeBitCast(rangeValue, to: AXValue.self)
-            var range = CFRange()
-            if AXValueGetValue(value, .cfRange, &range) {
-                result.rangeLength = range.length
-                if range.length > 0, setMessageTimeout(element, deadline: deadline) {
-                    var textValue: CFTypeRef?
-                    if AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString,
-                                                                 value, &textValue) == .success {
-                        result.rangeText = textValue as? String
-                    }
-                }
-            }
+        return AXFocusIdentity(batch, systemFocus: focus.origin == .system)
+    }
+
+    private nonisolated static func attributes(_ element: AXUIElement, _ names: [String],
+                                              deadline: ContinuousClock.Instant) -> AXAttributeBatch {
+        guard setMessageTimeout(element, deadline: deadline) else { return AXAttributeBatch(names: names) }
+        var raw: CFArray?
+        let status = AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &raw)
+        if status == .success, let slots = raw as? [AnyObject] {
+            return AXAttributeBatch(names: names, slots: slots)
         }
-        let (classesStatus, classes) = attribute(element, "AXDOMClassList", deadline: deadline)
-        if classesStatus == .success {
-            result.isEditorInput = isEditorInput(classes: classes as? [String] ?? [])
-        } else if classesStatus == .attributeUnsupported || classesStatus == .noValue {
-            result.isEditorInput = false
-        }
-        // Safari's WebKit exposes page selections on the focused web element,
-        // including groups that do not expose the standard text attributes.
-        if readTextMarkers, !result.isEditorInput, (result.rangeLength ?? 0) == 0 {
-            let (status, markers) = attribute(element, "AXSelectedTextMarkerRange", deadline: deadline)
-            if status == .success, let markers, setMessageTimeout(element, deadline: deadline) {
-                var textValue: CFTypeRef?
-                if AXUIElementCopyParameterizedAttributeValue(element, "AXStringForTextMarkerRange" as CFString,
-                                                               markers, &textValue) == .success {
-                    result.text = textValue as? String
-                }
-            }
-        }
+        var result = AXAttributeBatch()
+        guard status == .notImplemented || status == .attributeUnsupported else { return AXAttributeBatch(names: names) }
+        for name in names { result.record(name, attribute(element, name, deadline: deadline)) }
         return result
+    }
+
+    private nonisolated static func parameterized(_ element: AXUIElement, _ name: String,
+                                                 _ argument: CFTypeRef, deadline: ContinuousClock.Instant) -> CFTypeRef? {
+        guard setMessageTimeout(element, deadline: deadline) else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(element, name as CFString, argument, &value) == .success
+        else { return nil }
+        return value
     }
 
     private nonisolated static func setMessageTimeout(_ element: AXUIElement, deadline: ContinuousClock.Instant) -> Bool {
@@ -149,8 +191,7 @@ import BigBangCore
         guard remaining > .zero else { return false }
         let components = remaining.components
         let seconds = Double(components.seconds) + Double(components.attoseconds) / 1e18
-        AXUIElementSetMessagingTimeout(element, Float(min(0.04, seconds)))
-        return true
+        return AXUIElementSetMessagingTimeout(element, Float(min(0.04, seconds))) == .success
     }
 
     private nonisolated static func attribute(_ element: AXUIElement, _ name: String,
@@ -159,15 +200,6 @@ import BigBangCore
         var value: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(element, name as CFString, &value)
         return (status, value)
-    }
-
-    // Chromium exposes the focused DOM node's classes through AXDOMClassList.
-    // Use exact editor input markers, not app identity or ancestors: Code's terminal,
-    // Find input and webviews also live in the same process but copy ordinary text.
-    // https://github.com/microsoft/vscode/blob/main/src/vs/editor/browser/controller/editContext/textArea/textAreaEditContext.ts
-    // https://github.com/microsoft/vscode/blob/main/src/vs/editor/browser/controller/editContext/native/nativeEditContext.ts
-    nonisolated static func isEditorInput(classes: [String]) -> Bool {
-        !Set(classes).isDisjoint(with: ["inputarea", "native-edit-context", "ime-text-area"])
     }
 
     func shortcutIsHeld(keyCode: UInt16?) -> Bool {

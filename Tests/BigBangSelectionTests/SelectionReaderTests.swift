@@ -4,6 +4,7 @@ import BigBangCore
 
 @MainActor private final class SelectionFixture: SelectionEnvironment {
     var isTrusted = true
+    var selectionMatches = true
     var frontmostPID: Int32? = 42
     var ownPID: Int32 = 99
     var ax = AccessibilitySelection()
@@ -39,7 +40,8 @@ import BigBangCore
         await onSelection?()
         return ax
     }
-    func isCurrentTarget(_ target: SelectionTarget) async -> Bool {
+    func isCurrent(_ target: SelectionTarget, checking check: SelectionCheck) async -> Bool {
+        if check == .selection && !selectionMatches { return false }
         checkedTargets.append(target); events.append("target.begin")
         let valid: Bool
         if let onTargetCheck { valid = await onTargetCheck(self, target) }
@@ -85,8 +87,32 @@ final class SelectionReaderTests: XCTestCase {
         super.tearDown()
     }
 
+    @MainActor func testChangedApplicationBeforeCaptureNeverStartsDiscovery() async {
+        let f = SelectionFixture()
+        do {
+            _ = try await SelectionReader.capture(copyFallback: true, expectedWorkspacePID: 77, environment: f)
+            XCTFail("A newer front app must not become the source")
+        } catch { XCTAssertTrue(error is SelectionCaptureError) }
+        XCTAssertTrue(f.selectionPIDs.isEmpty)
+    }
+
+    @MainActor func testMarkedInputNeverCopiesOrSubmitsEvenIfAXAlsoReportsSelectedText() async {
+        for text in ["uncommitted", nil] {
+            let f = SelectionFixture()
+            f.ax.focusState = .composing
+            if let text { f.ax.content = .text(text) }
+            do {
+                _ = try await SelectionReader.capture(copyFallback: true, environment: f)
+                XCTFail("The input method is still composing")
+            } catch SelectionCaptureError.composing {
+            } catch { XCTFail("Unexpected failure: \(error)") }
+            XCTAssertEqual(f.snapshots, 0)
+            XCTAssertTrue(f.copiedPIDs.isEmpty)
+        }
+    }
+
     @MainActor func testEmptyAXTextFallsBackToActualEditorSelection() async throws {
-        let fixture = SelectionFixture(); fixture.ax.text = ""; fixture.ax.rangeLength = 0
+        let fixture = SelectionFixture()
         let expected = String(repeating: "中文选区\n", count: 100)
         fixture.copiedText = expected
         var phases: [SelectionClipboardPhase] = []
@@ -103,17 +129,23 @@ final class SelectionReaderTests: XCTestCase {
         XCTAssertEqual(phases, [.began, .ended])
     }
 
-    @MainActor func testZeroAXRangeFallsBackToCopy() async throws {
-        let fixture = SelectionFixture(); fixture.ax.rangeLength = 0
-        let text = try await SelectionReader.read(copyFallback: true, environment: fixture)
-        XCTAssertEqual(text, fixture.copiedText)
-    }
-
-    @MainActor func testRangeCanSupplyTextWhenSelectedTextAttributeIsEmpty() async throws {
-        let fixture = SelectionFixture(); fixture.ax.text = ""; fixture.ax.rangeLength = 12; fixture.ax.rangeText = "真实选区"
-        let text = try await SelectionReader.read(copyFallback: false, environment: fixture)
-        XCTAssertEqual(text, "真实选区")
-        XCTAssertFalse(fixture.copySent)
+    @MainActor func testUnreadableSelectionOffersManualInputOnlyWhileSourceIsCurrent() async {
+        for current in [true, false] {
+            let fixture = SelectionFixture()
+            fixture.ax.content = .unavailable
+            fixture.selectionMatches = current
+            do {
+                _ = try await SelectionReader.capture(copyFallback: true, environment: fixture)
+                XCTFail("Missing selection proof must never authorize delivery")
+            } catch let error as AppError {
+                XCTAssertTrue(current)
+                XCTAssertEqual(error.key, .selectionUnavailable)
+            } catch SelectionCaptureError.focusChanged {
+                XCTAssertFalse(current)
+            } catch { XCTFail("Unexpected error: \(error)") }
+            XCTAssertEqual(fixture.snapshots, 0)
+            XCTAssertFalse(fixture.copySent)
+        }
     }
 
     @MainActor func testCopyWaitsForTriggerKeyAndModifiersToBeReleased() async throws {
@@ -144,29 +176,29 @@ final class SelectionReaderTests: XCTestCase {
     }
 
     @MainActor func testNativeSelectionDoesNotTouchClipboard() async throws {
-        let fixture = SelectionFixture(); fixture.ax.text = "  选中的原文\n"
+        let fixture = SelectionFixture(); fixture.ax.content = .text("  选中的原文\n")
         var phases: [SelectionClipboardPhase] = []
         let text = try await SelectionReader.read(copyFallback: true, environment: fixture, onClipboardPhase: { phases.append($0) })
-        XCTAssertEqual(text, fixture.ax.text)
+        XCTAssertEqual(fixture.ax.content, .text(text))
         XCTAssertFalse(fixture.copySent); XCTAssertEqual(fixture.snapshots, 0)
         XCTAssertTrue(phases.isEmpty)
     }
 
     @MainActor func testDisabledFallbackNeverSendsCopy() async {
-        let fixture = SelectionFixture(); fixture.ax.text = ""
+        let fixture = SelectionFixture()
         do { _ = try await SelectionReader.read(copyFallback: false, environment: fixture); XCTFail("Expected unavailable selection") } catch {}
         XCTAssertFalse(fixture.copySent); XCTAssertEqual(fixture.snapshots, 0)
     }
 
     @MainActor func testSecureFieldNeverFallsBack() async {
-        let fixture = SelectionFixture(); fixture.ax.isSecure = true
+        let fixture = SelectionFixture(); fixture.ax.focusState = .secure
         do { _ = try await SelectionReader.read(copyFallback: true, environment: fixture); XCTFail("Expected secure field rejection") }
         catch { XCTAssertTrue(error.localizedDescription.contains("密码")) }
         XCTAssertFalse(fixture.copySent); XCTAssertEqual(fixture.snapshots, 0)
     }
 
     @MainActor func testOversizedAXTextDoesNotFallBack() async {
-        let fixture = SelectionFixture(); fixture.ax.text = String(repeating: "中", count: 33_334)
+        let fixture = SelectionFixture(); fixture.ax.content = .text(String(repeating: "中", count: 33_334))
         do { _ = try await SelectionReader.read(copyFallback: true, environment: fixture); XCTFail("Expected byte limit") }
         catch { XCTAssertTrue(error.localizedDescription.contains("100 KB")) }
         XCTAssertFalse(fixture.copySent)
@@ -244,19 +276,47 @@ final class SelectionReaderTests: XCTestCase {
     }
 
     @MainActor func testFocusChangeDuringAccessibilityReadRejectsOldSourceText() async {
-        let fixture = SelectionFixture(); fixture.ax.text = "Old source selection"
+        let fixture = SelectionFixture(); fixture.ax.content = .text("Old source selection")
         fixture.onSelection = { fixture.frontmostPID = 43 }
         do { _ = try await SelectionReader.read(copyFallback: true, environment: fixture); XCTFail("Old source text must not be returned") }
         catch { XCTAssertTrue(error.localizedDescription.contains("文本焦点")) }
         XCTAssertFalse(fixture.copySent); XCTAssertEqual(fixture.snapshots, 0)
     }
 
-    @MainActor func testUncertainSecureFieldCheckDoesNotReadTextOrSendCopy() async {
-        let fixture = SelectionFixture(); fixture.ax.isSecureCheckUncertain = true
-        fixture.ax.text = "Must not be read after a security check timeout"
-        do { _ = try await SelectionReader.read(copyFallback: true, environment: fixture); XCTFail("Uncertain field security must fall back to manual input") }
-        catch { XCTAssertTrue(error.localizedDescription.contains("没有提供可读取")) }
-        XCTAssertFalse(fixture.copySent); XCTAssertEqual(fixture.snapshots, 0)
+    @MainActor func testMissingFocusAndUncertainFieldGiveDistinctHintsWithoutCopying() async {
+        for language in AppLanguage.allCases {
+            L10n.currentLanguage = language
+            for missingFocus in [true, false] {
+                let fixture = SelectionFixture()
+                if missingFocus { fixture.setTarget(nil) }
+                else { fixture.ax.focusState = .unknown }
+                fixture.ax.content = .text("Must not escape validation")
+                do {
+                    _ = try await SelectionReader.capture(copyFallback: true, environment: fixture)
+                    XCTFail("Never read or copy from an unverified field")
+                } catch let error as AppError {
+                    let expected: L10n.Key = missingFocus ? .selectionUnknownFocus : .selectionUnknownSecurity
+                    XCTAssertEqual(error.key, expected)
+                    XCTAssertEqual(error.localizedDescription, L10n.string(expected, language: language))
+                    if language == .english { XCTAssertNotEqual(error.localizedDescription, L10n.string(expected, language: .simplifiedChinese)) }
+                } catch { XCTFail("Unexpected failure: \(error)") }
+                XCTAssertFalse(fixture.copySent)
+                XCTAssertEqual(fixture.snapshots, 0)
+            }
+        }
+    }
+
+    @MainActor func testLostFocusTakesPriorityOverMissingFieldHint() async {
+        let fixture = SelectionFixture()
+        fixture.setTarget(nil)
+        fixture.ax.focusState = .invalidated
+        do {
+            _ = try await SelectionReader.capture(copyFallback: true, environment: fixture)
+            XCTFail("A stale capture should close without focusing a draft")
+        } catch SelectionCaptureError.focusChanged {
+        } catch { XCTFail("Unexpected failure: \(error)") }
+        XCTAssertEqual(fixture.snapshots, 0)
+        XCTAssertFalse(fixture.copySent)
     }
 
     @MainActor func testFocusChangeDoesNotOverwriteNewClipboard() async {
@@ -291,23 +351,21 @@ final class SelectionReaderTests: XCTestCase {
     }
 
     @MainActor func testVSCodeEditorMetadataConfirmsActualSelection() async throws {
-        let fixture = SelectionFixture(); fixture.ax.isEditorInput = true
-        fixture.ax.text = ""; fixture.ax.rangeLength = 0
+        let fixture = SelectionFixture(); fixture.ax.content = .copy(editor: true)
         fixture.copiedCustomData["vscode-editor-data"] = Data(#"{"version":1,"isFromEmptySelection":false}"#.utf8)
         let text = try await SelectionReader.read(copyFallback: true, environment: fixture)
         XCTAssertEqual(text, fixture.copiedText)
     }
 
     @MainActor func testVSCodeCopyPasteControllerMetadataConfirmsActualSelection() async throws {
-        let fixture = SelectionFixture(); fixture.ax.isEditorInput = true
-        fixture.ax.text = ""; fixture.ax.rangeLength = 0
+        let fixture = SelectionFixture(); fixture.ax.content = .copy(editor: true)
         fixture.copiedCustomData["application/vnd.code.copymetadata"] = Data(#"{"defaultPastePayload":{"pasteOnNewLine":false,"multicursorText":null,"isBlock":false,"mode":null}}"#.utf8)
         let text = try await SelectionReader.read(copyFallback: true, environment: fixture)
         XCTAssertEqual(text, fixture.copiedText); XCTAssertEqual(fixture.restores, 1)
     }
 
     @MainActor func testVSCodeCopyPasteControllerEmptySelectionStillRejectsWholeLine() async {
-        let fixture = SelectionFixture(); fixture.ax.isEditorInput = true
+        let fixture = SelectionFixture(); fixture.ax.content = .copy(editor: true)
         fixture.copiedText = "Entire current line\n"
         fixture.copiedCustomData["application/vnd.code.copymetadata"] = Data(#"{"defaultPastePayload":{"pasteOnNewLine":true,"multicursorText":null,"isBlock":false,"mode":null}}"#.utf8)
         do { _ = try await SelectionReader.read(copyFallback: true, environment: fixture); XCTFail("Must reject copy from an empty selection") }
@@ -318,8 +376,7 @@ final class SelectionReaderTests: XCTestCase {
     @MainActor func testVSCodePlainTextOnlyCopyReadsCompleteSelectedFixture() async throws {
         // Reproduced with VS Code 1.141.0: full fixture copied, only UTF-8/string types,
         // no Chromium/VS Code metadata. See selection-0.3.2-metadata-before/vscode-live.json.
-        let fixture = SelectionFixture(); fixture.ax.isEditorInput = true
-        fixture.ax.text = ""; fixture.ax.rangeLength = 0
+        let fixture = SelectionFixture(); fixture.ax.content = .copy(editor: true)
         fixture.copiedText = "Big Bang VS Code selection fixture.\n" + String(repeating: "Selected text 中文选区 verification: alpha beta gamma delta.\n", count: 24)
         let text = try await SelectionReader.read(copyFallback: true, environment: fixture)
         XCTAssertEqual(text, fixture.copiedText)
@@ -328,14 +385,14 @@ final class SelectionReaderTests: XCTestCase {
     }
 
     @MainActor func testTerminalAndOrdinaryInputCopyDoesNotRequireEditorMetadata() async throws {
-        let fixture = SelectionFixture(); fixture.ax.text = ""; fixture.ax.rangeLength = 0
+        let fixture = SelectionFixture()
         fixture.copiedText = "selected terminal output"
         let text = try await SelectionReader.read(copyFallback: true, environment: fixture)
         XCTAssertEqual(text, "selected terminal output"); XCTAssertEqual(fixture.pauses, 1)
     }
 
     @MainActor func testVSCodeMetadataArrivingAfterTextIsReadBeforeAcceptingCopy() async {
-        let fixture = SelectionFixture(); fixture.ax.isEditorInput = true
+        let fixture = SelectionFixture(); fixture.ax.content = .copy(editor: true)
         fixture.onPause = { state in
             state.clipboard = .init(changeCount: state.clipboard.changeCount + 1, text: "Entire current line\n",
                                    customData: state.pauses == 1 ? [:] : ["vscode-editor-data": Data(#"{"version":1,"isFromEmptySelection":true}"#.utf8)])
@@ -346,7 +403,7 @@ final class SelectionReaderTests: XCTestCase {
     }
 
     @MainActor func testEmptySelectionMetadataAtGraceBoundaryStillRejectsWholeLine() async {
-        let fixture = SelectionFixture(); fixture.ax.isEditorInput = true
+        let fixture = SelectionFixture(); fixture.ax.content = .copy(editor: true)
         fixture.onPause = { state in
             state.clipboard = .init(changeCount: state.clipboard.changeCount + 1, text: "Entire current line\n",
                 customData: state.pauses < 4 ? [:] : ["vscode-editor-data": Data(#"{"version":1,"isFromEmptySelection":true}"#.utf8)])
@@ -357,7 +414,7 @@ final class SelectionReaderTests: XCTestCase {
     }
 
     @MainActor func testLatePlainTextGetsItsOwnMetadataGracePeriod() async throws {
-        let fixture = SelectionFixture(); fixture.ax.isEditorInput = true
+        let fixture = SelectionFixture(); fixture.ax.content = .copy(editor: true)
         fixture.onPause = { state in
             state.clipboard = .init(changeCount: state.clipboard.changeCount + 1, text: state.pauses < 5 ? nil : "Late selected text")
         }
@@ -368,7 +425,7 @@ final class SelectionReaderTests: XCTestCase {
 
     @MainActor func testMalformedMetadataIsNotTreatedAsPlainTextOnlyCopy() async {
         for isEditor in [true, false] {
-            let fixture = SelectionFixture(); fixture.ax.isEditorInput = isEditor
+            let fixture = SelectionFixture(); fixture.ax.content = .copy(editor: isEditor)
             var phases: [SelectionClipboardPhase] = []
             fixture.copiedCustomData["vscode-editor-data"] = Data(#"{"version":1,"isFromEmptySelection":"false"}"#.utf8)
             do {
@@ -423,7 +480,7 @@ final class SelectionReaderTests: XCTestCase {
     }
 
     @MainActor func testByteLimitAllowsExactly100000Bytes() async throws {
-        let fixture = SelectionFixture(); fixture.ax.text = String(repeating: "a", count: 100_000)
+        let fixture = SelectionFixture(); fixture.ax.content = .text(String(repeating: "a", count: 100_000))
         let text = try await SelectionReader.read(copyFallback: true, environment: fixture)
         XCTAssertEqual(text.utf8.count, 100_000); XCTAssertFalse(fixture.copySent)
     }
@@ -452,9 +509,9 @@ final class SelectionReaderTests: XCTestCase {
         for workspacePID: Int32 in [42, 99] {
             let fixture = SelectionFixture(); fixture.frontmostPID = workspacePID
             let target = SelectionTarget(pid: 73, identity: UUID())
-            fixture.setTarget(target); fixture.ax.text = "Screenshot helper selection🙂"
+            fixture.setTarget(target); fixture.ax.content = .text("Screenshot helper selection🙂")
             let selected = try await SelectionReader.read(copyFallback: true, environment: fixture)
-            XCTAssertEqual(selected, fixture.ax.text)
+            XCTAssertEqual(fixture.ax.content, .text(selected))
             XCTAssertEqual(fixture.selectionPIDs, [workspacePID], "AX discovery starts with the workspace application")
             XCTAssertFalse(fixture.checkedTargets.isEmpty)
             XCTAssertTrue(fixture.checkedTargets.allSatisfy { $0 == target })
@@ -478,14 +535,14 @@ final class SelectionReaderTests: XCTestCase {
 
     @MainActor func testMissingOrOwnAccessibilityTargetRejectsEvenReadableAXText() async {
         for target in [nil, SelectionTarget(pid: 99, identity: UUID())] as [SelectionTarget?] {
-            let fixture = SelectionFixture(); fixture.setTarget(target); fixture.ax.text = "Must not escape target validation"
+            let fixture = SelectionFixture(); fixture.setTarget(target); fixture.ax.content = .text("Must not escape target validation")
             do { _ = try await SelectionReader.read(copyFallback: true, environment: fixture); XCTFail("Missing/own AX target must fail closed") } catch {}
             XCTAssertFalse(fixture.copySent); XCTAssertEqual(fixture.snapshots, 0)
         }
     }
 
     @MainActor func testTargetIdentityChangesAfterAXRejectStaleTextWithUnchangedWorkspaceAndPID() async {
-        let fixture = SelectionFixture(); fixture.ax.text = "Old focused element selection"
+        let fixture = SelectionFixture(); fixture.ax.content = .text("Old focused element selection")
         fixture.onSelection = { fixture.currentTarget = SelectionTarget(pid: 42, identity: UUID()) }
         do { _ = try await SelectionReader.read(copyFallback: true, environment: fixture); XCTFail("A new identity in the same PID invalidates AX text") } catch {}
         XCTAssertEqual(fixture.frontmostPID, 42)
@@ -571,7 +628,7 @@ final class SelectionReaderTests: XCTestCase {
     }
 
     @MainActor func testUnavailableTargetRevalidationRejectsAfterSuccessfulDiscovery() async {
-        let fixture = SelectionFixture(); fixture.ax.text = "Discovered but no longer verifiable"
+        let fixture = SelectionFixture(); fixture.ax.content = .text("Discovered but no longer verifiable")
         fixture.onTargetCheck = { _, _ in false }
         do { _ = try await SelectionReader.read(copyFallback: true, environment: fixture); XCTFail("Unavailable later AX validation must fail closed") } catch {}
         XCTAssertFalse(fixture.copySent); XCTAssertEqual(fixture.snapshots, 0)

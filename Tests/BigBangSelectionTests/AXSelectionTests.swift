@@ -160,6 +160,24 @@ final class AXSelectionTests: XCTestCase {
         }
     }
 
+    @MainActor func testActivationIgnoresCurrentApplicationAndObservationEndsWithCapture() {
+        let center = NotificationCenter()
+        let current = NSRunningApplication.current
+        let original = WorkspaceSelectionObservation(pid: current.processIdentifier, center: center)
+        // NSRunningApplication.current can itself report -1 in a CLI test host.
+        var other: WorkspaceSelectionObservation? = WorkspaceSelectionObservation(pid: current.processIdentifier &+ 1, center: center)
+        let retained = { [weak other] in other != nil }
+        center.post(name: NSWorkspace.didActivateApplicationNotification, object: nil,
+                    userInfo: [NSWorkspace.applicationUserInfoKey: current])
+        XCTAssertFalse(original.changed)
+        XCTAssertEqual(other?.changed, true)
+        center.post(name: NSWorkspace.didActivateApplicationNotification, object: nil,
+                    userInfo: [NSWorkspace.applicationUserInfoKey: current])
+        XCTAssertEqual(other?.changed, true)
+        other = nil
+        XCTAssertFalse(retained())
+    }
+
     private func range(_ offset: Int, _ count: Int) -> AXValue {
         var value = CFRange(location: offset, length: count)
         return AXValueCreate(.cfRange, &value)!
