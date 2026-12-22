@@ -744,26 +744,67 @@ extension StickyPresetSwitchVerification {
     }
 
     /// The production selection-to-note path, with an injected selection boundary and request sink.
-    static func runManualInput(reportURL: URL,
-        open: @escaping (Preset, @escaping () async throws -> String, @escaping () throws -> String,
+    static func runManualInput(reportURL: URL, changeService: @escaping () -> Void,
+        clipboardPhase: @escaping @MainActor (SelectionClipboardPhase) -> Void,
+        openCapture: @escaping @MainActor (Preset, @escaping @MainActor () async throws -> SelectionCapture, @escaping () throws -> String,
                @escaping (StickyWindow, Configuration, String) -> Void) async throws -> StickyWindow) async {
-        if CommandLine.arguments.contains("--capture-focus-only") {
-            let checks = await verifyCaptureCleanupFocus(open: open)
-            let report: [String: Any] = ["passed": !checks.isEmpty && checks.values.allSatisfy { $0 },
-                "checks": checks,
-                "scope": "Production selection-to-note path with a gated selection and native owned windows. User takeover, switching away, and explicit return before/after cleanup. In-memory draft and request sink; no clipboard, external application, Keychain, settings writes or model calls."]
-            do {
-                try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
-                    .write(to: reportURL, options: .atomic)
-            } catch { fputs("Capture focus report: \(error)\n", stderr) }
-            NSApp.terminate(nil)
-            return
+        func open(_ preset: Preset, _ selection: @escaping () async throws -> String, _ key: @escaping () throws -> String,
+                  _ start: @escaping (StickyWindow, Configuration, String) -> Void) async throws -> StickyWindow {
+            try await openCapture(preset, { .automatic(try await selection()) }, key, start)
         }
-        var checks: [String: Bool] = [:]
+        var checks = await verifyCaptureCleanupFocus(open: open)
+        let preset = Preset.defaults(for: .simplifiedChinese)[0]
+        for scenario in ["clipboard", "changedService", "changedDuringKeyRead", "focus", "composing", "oversize", "empty", "unavailable"] {
+            let prefix = "captureReview." + scenario + "."
+            let text = "  待确认 🦊\n"
+            var reads = 0
+            var submissions: [String] = []
+            let originalKeyWindow = NSApp.keyWindow
+            do {
+                let note = try await openCapture(preset, {
+                    switch scenario {
+                    case "clipboard": return .review(text)
+                    case "changedService": changeService()
+                    case "focus": throw SelectionCaptureError.focusChanged
+                    case "composing": throw SelectionCaptureError.composing
+                    case "unavailable": throw AppError(.selectionUnavailable)
+                    case "oversize": throw AppError(.selectionTooLarge)
+                    case "empty": throw AppError(.selectionEmpty)
+                    default: break
+                    }
+                    return .automatic(text)
+                }, {
+                    reads += 1
+                    if scenario == "changedDuringKeyRead" && reads == 1 { changeService() }
+                    return "fixture-key"
+                }, { note, _, _ in submissions.append(note.model.source) })
+                defer { note.window?.close() }
+                checks[prefix + "noAutomaticDelivery"] = reads == (scenario == "changedDuringKeyRead" ? 1 : 0) &&
+                    submissions.isEmpty && note.model.source.isEmpty && !note.model.capturingSelection
+                if scenario == "focus" || scenario == "composing" {
+                    checks[prefix + "doesNotStealFocus"] = note.window?.isVisible == false && NSApp.keyWindow === originalKeyWindow
+                    continue
+                }
+                if ["oversize", "empty", "unavailable"].contains(scenario) {
+                    let hints: [String: L10n.Key] = ["oversize": .selectionTooLarge, "unavailable": .selectionUnavailable]
+                    checks[prefix + "draftHint"] = note.window?.isVisible == true && note.model.awaitingInput &&
+                        note.model.draft.isEmpty && note.model.captureHint == hints[scenario]
+                    continue
+                }
+                let hint: L10n.Key = scenario == "clipboard" ? .inputReviewClipboard : .inputServiceChanged
+                checks[prefix + "editableReview"] = await waitFor {
+                    note.model.awaitingInput && note.model.captureHint == hint && note.model.draft == text &&
+                        input(in: note.hostingView)?.accessibilityLabel() == L10n.string(hint, language: note.model.language) &&
+                        input(in: note.hostingView)?.string == text && note.window?.firstResponder === input(in: note.hostingView)
+                }
+                let priorReads = reads
+                checks[prefix + "explicitSubmit"] = sendInputKey(to: note.window) && reads == priorReads + 1 &&
+                    submissions == [text] && note.model.captureHint == nil
+            } catch { checks[prefix + "completed"] = false }
+        }
         var diagnostics: [String: Any] = [:]
         var errors: [String] = []
         var notes: [StickyWindow] = []
-        checks.merge(await verifyCaptureCleanupFocus(open: open)) { _, new in new }
         if let index = CommandLine.arguments.firstIndex(of: "--fixture-app") {
             if CommandLine.arguments.indices.contains(index + 1) {
                 let result = await verifyNativeAX(fixturePath: CommandLine.arguments[index + 1], reportURL: reportURL)

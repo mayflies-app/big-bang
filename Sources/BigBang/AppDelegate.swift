@@ -14,7 +14,37 @@ import CryptoKit
     private var settingsEditor: SettingsEditor?
     private var stickies: [UUID: StickyWindow] = [:]
     private var reading = false
+    private var credentialRevision = UUID()
     private var quitAfterCopy = false
+
+    private struct TriggerContext {
+        let configuration: Configuration
+        let credentialRevision: UUID
+
+        /// The user can deliberately switch the note to another preset while
+        /// capturing. A settings refresh must not silently rewrite its instructions.
+        func reviewHint(pressed: Preset, selected: Preset, current: Self) -> L10n.Key? {
+            let latest = current.configuration
+            guard credentialRevision == current.credentialRevision,
+                  configuration.apiBaseURL.utf8.elementsEqual(latest.apiBaseURL.utf8),
+                  configuration.apiMode == latest.apiMode, configuration.model.utf8.elementsEqual(latest.model.utf8)
+            else { return .inputServiceChanged }
+
+            let original = selected.id == pressed.id ? pressed : configuration.presets.first { $0.id == selected.id }
+            guard let original, let saved = latest.presets.first(where: { $0.id == selected.id }),
+                  configuration.language == latest.language, configuration.sharedDocumentPrefix == latest.sharedDocumentPrefix,
+                  [selected, saved].allSatisfy({ candidate in
+                      original.prompt.utf8.elementsEqual(candidate.prompt.utf8) && original.builtIn == candidate.builtIn &&
+                      original.directInput == candidate.directInput &&
+                      (original.customReasoning ? original.reasoning : configuration.reasoning) ==
+                      (candidate.customReasoning ? candidate.reasoning : latest.reasoning)
+                  }) else { return .inputPresetChanged }
+            return nil
+        }
+    }
+    private var triggerContext: TriggerContext {
+        TriggerContext(configuration: store.configuration, credentialRevision: credentialRevision)
+    }
     private var escapeMonitor: Any?
     private lazy var loginItems = LoginItemService.controller()
 
@@ -49,7 +79,12 @@ import CryptoKit
         if args.contains("--sticky-input-test") {
             runFixture { [self] url in
                 store.configuration = Configuration(language: .simplifiedChinese)
-                await StickyPresetSwitchVerification.runManualInput(reportURL: url, open: prepareTriggeredSticky)
+                await StickyPresetSwitchVerification.runManualInput(reportURL: url, changeService: {
+                    self.store.configuration.model = self.store.configuration.model == "fixture" ? "gpt-4.1-mini" : "fixture"
+                }, clipboardPhase: self.clipboardPhase, openCapture: { preset, selection, key, start in
+                    try await self.prepareTriggeredSticky(preset, context: self.triggerContext, selection: selection,
+                                                          readKey: key, readAutomaticKey: { try key() }, start: start)
+                })
             }
         } else if args.contains("--sticky-markdown-test") || args.contains("--sticky-markdown-preview") {
             runFixture { [self] in await StickyMarkdownVerification.run(reportURL: $0, registerPreview: track) }
@@ -206,6 +241,7 @@ import CryptoKit
                 do {
                     if !key.isEmpty {
                         try Keychain.save(key)
+                        self.credentialRevision = UUID()
                         ModelCache.shared.invalidate()
                     }
                     try self.store.save(config)
@@ -217,8 +253,9 @@ import CryptoKit
                     ModelCache.shared.invalidate()
                 }
                 if old.language != config.language || old.presets != config.presets { self.refreshLocalization() }
-            }, deleteKey: {
+            }, deleteKey: { [weak self] in
                 try Keychain.delete()
+                self?.credentialRevision = UUID()
                 ModelCache.shared.invalidate()
             })
         }
@@ -241,7 +278,9 @@ import CryptoKit
         if let window = notification.object as? NSWindow, window === settingsWindow { settingsEditor?.flush() }
     }
     private func trigger(_ preset: Preset) {
-        beginTrigger(preset, readKey: { try Keychain.read() }, start: { sticky, configuration, key in
+        beginTrigger(preset, readKey: { try Keychain.read() }, readAutomaticKey: {
+            try await Task.detached(priority: .userInitiated) { try Keychain.read() }.value
+        }, start: { sticky, configuration, key in
             sticky.model.start(configuration: configuration, key: key)
         }, failure: { [weak self] in self?.notify($0) })
     }
@@ -253,27 +292,47 @@ import CryptoKit
         return try sticky.selectedOutputText()
     }
     private func beginTrigger(_ preset: Preset, readKey: @escaping () throws -> String,
+                              readAutomaticKey: (@MainActor () async throws -> String)? = nil,
+                              expectedTargetPID: Int32? = nil,
                               start: @escaping (StickyWindow, Configuration, String) -> Void,
                               failure: @escaping (String) -> Void) {
         // Taking keyboard focus now could interrupt an in-flight copy and clipboard restoration.
         guard !reading, !quitAfterCopy else { return }
-        guard stickies.count < 8 else { failure(L10n.string("最多同时打开 8 个便签，请先关闭部分便签。")); return }
+        guard stickies.count < 8 else { failure(L10n.string(.noteLimit)); return }
         if preset.directInput {
             let sticky = createTriggeredSticky(preset, capturingSelection: false, readKey: readKey, start: start)
             sticky.window?.makeKeyAndOrderFront(nil)
             return
         }
+        if let input = NSApp.keyWindow?.firstResponder as? NSTextInputClient, input.hasMarkedText() { return }
         let focusedSticky = stickies.values.first(where: { $0.window === NSApp.keyWindow })
+        let workspacePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let context = triggerContext
+        let release = hotKeys.currentRelease
         reading = true
+        let reader = SelectionReader(expectedTargetPID: expectedTargetPID)
+        if focusedSticky == nil, let workspacePID { reader.prepare(expectedWorkspacePID: workspacePID) }
         Task { @MainActor [self] in
-            defer { reading = false }
             do {
-                _ = try await prepareTriggeredSticky(preset, selection: {
-                    if let focusedSticky { return try await focusedSticky.selectedOutputTextSnapshot() }
-                    return try await SelectionReader.read(copyFallback: self.store.configuration.copyFallback,
-                                                          triggerKeyCode: UInt16(exactly: preset.shortcut.keyCode),
-                                                          onClipboardPhase: self.clipboardPhase)
-                }, readKey: readKey, start: start)
+                _ = try await prepareTriggeredSticky(preset, context: context, selection: {
+                    defer { self.reading = false }
+                    if let focusedSticky {
+                        guard focusedSticky.window?.isKeyWindow == true else { throw SelectionCaptureError.focusChanged }
+                        return .automatic(try await focusedSticky.selectedOutputTextSnapshot())
+                    }
+                    guard let workspacePID else { throw SelectionCaptureError.focusChanged }
+                    return try await reader.capture(copyFallback: context.configuration.copyFallback,
+                                                    triggerKeyCode: UInt16(exactly: preset.shortcut.keyCode),
+                                                    expectedWorkspacePID: workspacePID,
+                                                    waitForKeyRelease: { _ = await release?.wait() },
+                                                    onClipboardPhase: self.clipboardPhase)
+                }, readKey: readKey, readAutomaticKey: readAutomaticKey ?? { try readKey() }, sourceIsCurrent: { original in
+                    if let focusedSticky {
+                        guard let current = try? await focusedSticky.selectedOutputTextSnapshot() else { return false }
+                        return current.utf8.elementsEqual(original.utf8)
+                    }
+                    return await reader.sourceIsCurrent()
+                }, endObservation: reader.endObservation, start: start)
             } catch { failure(error.localizedDescription) }
         }
     }
@@ -285,9 +344,13 @@ import CryptoKit
                                    readKey: readKey, start: start)
         return sticky
     }
-    /// Show the note before reading, while preserving the source application's keyboard focus.
-    private func prepareTriggeredSticky(_ preset: Preset, selection: @escaping () async throws -> String,
+    /// Show the note while the AX worker runs, preserving the source application's keyboard focus.
+    private func prepareTriggeredSticky(_ preset: Preset, context: TriggerContext,
+                                        selection: @escaping @MainActor () async throws -> SelectionCapture,
                                         readKey: @escaping () throws -> String,
+                                        readAutomaticKey: @escaping @MainActor () async throws -> String,
+                                        sourceIsCurrent: @escaping @MainActor (String) async -> Bool = { _ in true },
+                                        endObservation: (() -> Void)? = nil,
                                         start: @escaping (StickyWindow, Configuration, String) -> Void) async throws -> StickyWindow {
         let sticky = createTriggeredSticky(preset, capturingSelection: true, readKey: readKey, start: start)
         // showWindow makes the panel key; orderFront alone leaves copying in the source app.
@@ -297,41 +360,80 @@ import CryptoKit
         let result = await withTaskCancellationHandler(operation: { await capture.result }, onCancel: { capture.cancel() })
         // SelectionReader's clipboard restoration runs before this result becomes available.
         sticky.cancelCapture = nil
-        guard sticky.window?.isVisible == true else {
-            sticky.model.finishCapture()
-            return sticky
+        sticky.endSourceObservation = endObservation
+        defer { sticky.stopObservingSource() }
+        // Both capture and the Keychain lookup can finish after a close or manual takeover.
+        func stillCapturing() -> Bool {
+            guard sticky.model.capturingSelection else { return false }
+            guard sticky.window?.isVisible == true else {
+                sticky.model.finishCapture()
+                return false
+            }
+            guard !Task.isCancelled, !sticky.captureCancelled else {
+                sticky.model.finishCapture(needsInput: true)
+                return false
+            }
+            return true
         }
-        if Task.isCancelled || sticky.captureCancelled {
+        func draft(_ text: String = "", hint: L10n.Key? = nil) {
+            sticky.model.draft = text
+            sticky.model.captureHint = hint
             sticky.model.finishCapture(needsInput: true)
-            // Manual takeover already focused the editor. Clipboard cleanup may
-            // finish after the user chooses another window; keep that newer focus.
-            return sticky
+            sticky.window?.makeKeyAndOrderFront(nil)
         }
-        let text: String
+        guard stillCapturing() else { return sticky }
         switch result {
-        case .success(let selected): text = selected
         case .failure(is CancellationError):
             sticky.model.finishCapture()
             sticky.window?.close()
             throw CancellationError()
-        case .failure: text = ""
-        }
-        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        case .failure(is SelectionCaptureError):
+            sticky.model.finishCapture()
+            sticky.window?.close()
+        case .failure(let error):
+            let hint = (error as? AppError)?.key
+            switch hint {
+            case .selectionEmpty, .selectionNoteEmpty: draft()
+            default: draft(hint: hint)
+            }
+        case .success(.review(let text)):
+            draft(text, hint: .inputReviewClipboard)
+        case .success(.automatic(let text)):
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                draft()
+                return sticky
+            }
+            if let hint = context.reviewHint(pressed: preset, selected: sticky.model.preset, current: triggerContext) {
+                draft(text, hint: hint)
+                return sticky
+            }
+            let credential: Result<String, Error>
+            do { credential = .success(try await readAutomaticKey()) }
+            catch { credential = .failure(error) }
+            guard stillCapturing() else { return sticky }
+            let current = await sourceIsCurrent(text)
+            guard stillCapturing() else { return sticky }
+            guard current else {
+                sticky.model.finishCapture()
+                sticky.window?.close()
+                return sticky
+            }
             do {
-                let key = try readKey()
-                guard !store.configuration.requiresAPIKey || !key.isEmpty else { throw ValidationError("请前往“设置 → 模型服务”保存 API 密钥。") }
+                if let hint = context.reviewHint(pressed: preset, selected: sticky.model.preset, current: triggerContext) {
+                    draft(text, hint: hint)
+                    return sticky
+                }
+                let key = try credential.get()
+                guard !store.configuration.requiresAPIKey || !key.isEmpty else { throw AppError(.apiKeyRequired) }
                 sticky.model.acceptInput(text)
                 sticky.model.finishCapture()
                 start(sticky, store.configuration, key)
             } catch {
-                sticky.model.draft = text
-                sticky.model.error = error.localizedDescription
-                sticky.model.finishCapture(needsInput: true)
+                guard stillCapturing() else { return sticky }
+                sticky.model.error = AppError(catching: error)
+                draft(text)
             }
-        } else {
-            sticky.model.finishCapture(needsInput: true)
         }
-        if sticky.model.awaitingInput { sticky.window?.makeKeyAndOrderFront(nil) }
         return sticky
     }
     @discardableResult private func createSticky(preset: Preset, source: String, capturingSelection: Bool = false) -> StickyWindow {
@@ -987,6 +1089,20 @@ import CryptoKit
                 snapshot(child?.window, name: "nonactivating-chained-note.png")
                 child?.window?.close(); child = nil; failure = nil
                 window.makeKeyAndOrderFront(nil); window.makeFirstResponder(textView)
+                // Reproduce a different selection in the same key window during
+                // an asynchronous credential lookup, without touching Keychain.
+                var changedWhileReading = false
+                var staleStarts = 0
+                let originalCount = stickies.count
+                let replacement = "请继续处理"
+                beginTrigger(probe, readKey: { "local-fixture-key" }, readAutomaticKey: {
+                    textView.setSelectedRange((textView.renderedText as NSString).range(of: replacement))
+                    changedWhileReading = await self.waitFor { textView.selectedText == replacement && textView.isOutputFocused }
+                    return "local-fixture-key"
+                }, start: { _, _, _ in staleStarts += 1 }, failure: { failure = $0 })
+                let discarded = await waitFor { changedWhileReading && self.stickies.count == originalCount }
+                checks["sameNoteReselectionDuringCredentialLookupCancelsDelivery"] =
+                    discarded && staleStarts == 0 && failure == nil && window.isKeyWindow && textView.isOutputFocused
                 textView.setSelectedRange(NSRange(location: 0, length: 0))
                 try? await Task.sleep(for: .milliseconds(80))
                 await postShortcut()
@@ -1021,7 +1137,19 @@ import CryptoKit
                     snapshot(direct.window, name: "direct-input-note.png")
                     let question = "直接输入的问题？"
                     let editor = direct.window?.firstResponder as? NSTextView
-                    editor?.insertText(question, replacementRange: NSRange(location: NSNotFound, length: 0))
+                    editor?.setMarkedText("输入中", selectedRange: NSRange(location: 3, length: 0),
+                                          replacementRange: NSRange(location: 0, length: 0))
+                    let marked = editor?.markedRange()
+                    let noteCount = stickies.count
+                    var accidentalRequests = 0
+                    beginTrigger(Preset.defaults[1], readKey: { credentialReads += 1; return "" },
+                                 start: { _, _, _ in accidentalRequests += 1 }, failure: { failure = $0 })
+                    await Task.yield()
+                    checks["selectionHotkeyPreservesLocalComposition"] = !reading && stickies.count == noteCount &&
+                        direct.window?.isKeyWindow == true && direct.window?.firstResponder === editor &&
+                        editor?.hasMarkedText() == true && editor?.markedRange() == marked && editor?.string == "输入中" &&
+                        accidentalRequests == 0 && credentialReads == readsBeforeDirectInput && failure == nil
+                    editor?.insertText(question, replacementRange: marked ?? NSRange(location: NSNotFound, length: 0))
                     checks["directInputWaitsForSubmit"] = direct.model.draft == question && child == nil && credentialReads == readsBeforeDirectInput
                     direct.model.submit?()
                     checks["directInputSubmitsOnlyTypedText"] = child === direct && child?.model.source == question &&
@@ -1034,6 +1162,8 @@ import CryptoKit
 
     private func runSmokeTest() {
         // UI-only run: no permissions, keychain, clipboard, settings, or API mutations.
+        store.configuration = Configuration(language: .simplifiedChinese)
+        L10n.currentLanguage = store.configuration.language
         NSApp.appearance = NSAppearance(named: .aqua)
         let first = createSticky(preset: .defaults[0], source: "Native smoke test")
         let second = createSticky(preset: .defaults[1], source: "Second independent note")
@@ -1698,14 +1828,77 @@ import CryptoKit
             configuration.model = "test-model"
             guard let fixtureBaseURL else { NSApp.terminate(nil); return }
             configuration.apiBaseURL = fixtureBaseURL
+            store.configuration = configuration
+            // Exercise late completions in the production coordinator with an
+            // isolated credential provider and a request counter.
+            for scenario in ["close", "manual", "manualSubmit", "reselect", "rotateKey", "clipboard",
+                             "editBeforeKey", "editPreset", "deletePreset", "reasoning", "rename", "switch"] {
+                store.configuration = configuration
+                var reads = 0, starts = 0, observationEnds = 0
+                let label = "capture." + scenario
+                do {
+                    let note = try await prepareTriggeredSticky(configuration.presets[0], context: triggerContext, selection: {
+                        if scenario == "editBeforeKey" { self.store.configuration.presets[0].prompt += " (edited)" }
+                        return scenario == "clipboard" ? .review("fixture") : .automatic("fixture")
+                    }, readKey: { "local-test-key" }, readAutomaticKey: {
+                        reads += 1
+                        await Task.yield()
+                        let pending = self.stickies.values.first { $0.model.capturingSelection }
+                        if scenario == "close" { pending?.window?.close() }
+                        if scenario == "manual" || scenario == "manualSubmit" {
+                            pending?.beginManualInput()
+                            pending?.model.draft = "manual draft"
+                            if scenario == "manualSubmit" { pending?.model.submit?() }
+                        }
+                        if ["close", "manual", "manualSubmit"].contains(scenario) {
+                            checks[label + ".observationEndedBeforeKeyReturned"] = observationEnds == 1
+                        }
+                        if scenario == "rotateKey" { self.credentialRevision = UUID() }
+                        if scenario == "editPreset" { self.store.configuration.presets[0].prompt += " (edited)" }
+                        if scenario == "deletePreset" { self.store.configuration.presets.removeFirst() }
+                        if scenario == "reasoning" { self.store.configuration.reasoningEffort = .high }
+                        if scenario == "rename" { self.store.configuration.presets[0].name += " (renamed)" }
+                        if scenario == "switch" { pending?.model.selectPreset?(configuration.presets[1].id) }
+                        pending?.updateConfiguration(self.store.configuration)
+                        return "local-test-key"
+                    }, sourceIsCurrent: { _ in scenario != "reselect" }, endObservation: { observationEnds += 1 },
+                       start: { _, _, _ in starts += 1 })
+                    defer { note.window?.close() }
+                    let preserved: Bool
+                    switch scenario {
+                    case "manual": preserved = note.model.awaitingInput && note.model.draft == "manual draft"
+                    case "manualSubmit": preserved = !note.model.awaitingInput && note.model.source == "manual draft"
+                    case "rename", "switch":
+                        preserved = note.model.source == "fixture" &&
+                            note.model.preset.id == configuration.presets[scenario == "switch" ? 1 : 0].id
+                    case "editBeforeKey", "editPreset", "deletePreset", "reasoning":
+                        preserved = note.model.awaitingInput && note.model.draft == "fixture" &&
+                            note.model.captureHint == .inputPresetChanged
+                    case "clipboard", "rotateKey": preserved = note.model.awaitingInput && note.model.draft == "fixture"
+                    default: preserved = note.window?.isVisible == false
+                    }
+                    let expectedStarts = ["manualSubmit", "rename", "switch"].contains(scenario) ? 1 : 0
+                    let expectedReads = ["clipboard", "editBeforeKey"].contains(scenario) ? 0 : 1
+                    checks[label] = preserved && starts == expectedStarts && reads == expectedReads && observationEnds == 1
+                } catch { checks[label] = false }
+            }
             for mode in APIMode.allCases {
                 configuration.apiMode = mode
+                store.configuration = configuration
                 var modeChecks: [String: Bool] = [:]
-                let first = createSticky(preset: .defaults[0], source: "success")
+                var starts = 0
+                guard let first = try? await prepareTriggeredSticky(configuration.presets[0], context: triggerContext,
+                    selection: { .automatic("success") }, readKey: { "local-test-key" },
+                    readAutomaticKey: { await Task.yield(); return "local-test-key" },
+                    sourceIsCurrent: { $0 == "success" }, start: { note, config, key in
+                        starts += 1
+                        note.model.start(configuration: config, key: key)
+                    }) else { checks[mode.rawValue + ".captureStarted"] = false; continue }
+                modeChecks["captureStarted"] = starts == 1 && first.model.source == "success"
                 let failure = createSticky(preset: .defaults[1], source: "unauthorized")
                 let cancelled = createSticky(preset: .defaults[2], source: "cancel")
                 let truncated = createSticky(preset: .defaults[2], source: "truncated")
-                for sticky in [first, failure, cancelled, truncated] {
+                for sticky in [failure, cancelled, truncated] {
                     sticky.showWindow(nil)
                     sticky.model.start(configuration: configuration, key: "local-test-key")
                 }
@@ -1723,7 +1916,7 @@ import CryptoKit
                 modeChecks["cancelStopsFurtherUpdates"] = cancelled.model.output == partial && cancelled.model.state == .statusStopped
                 first.model.retry?()
                 let retried = await waitFor { !first.model.running }
-                modeChecks["retryStartsFreshStream"] = retried && first.model.output == "你好 🌍\n流式完成" && first.model.error == nil
+                modeChecks["retryStartsFreshStream"] = retried && starts == 2 && first.model.output == "你好 🌍\n流式完成" && first.model.error == nil
                 let closing = createSticky(preset: .defaults[0], source: "cancel")
                 closing.model.start(configuration: configuration, key: "local-test-key")
                 _ = await waitFor { !closing.model.output.isEmpty }
@@ -1747,7 +1940,7 @@ import CryptoKit
             checks["capture.quitReleasesClipboard"] = !ClipboardAccessGate.shared.isBusy
             var report: [String: Any] = checks
             report["passed"] = checks.values.allSatisfy { $0 }
-            report["scope"] = "Native NSPanel + shared model transport + loopback SSE server for Responses and Chat Completions; no live API, system selection, or TCC authorization"
+            report["scope"] = "Synthetic selection and credential lookup, production note coordinator and loopback SSE for Responses and Chat Completions. No system selection, live API or Keychain."
             if let reportURL, let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
                 try? data.write(to: reportURL)
             }

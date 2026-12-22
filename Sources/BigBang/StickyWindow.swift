@@ -555,6 +555,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
     private var outputFocusRequest: UUID?
     private weak var outputFocusResponder: NSResponder?
     var cancelCapture: (() -> Void)?
+    var endSourceObservation: (() -> Void)?
     private(set) var captureCancelled = false
     init(preset: Preset, source: String, offset: Int, capturingSelection: Bool = false) {
         model = StickyModel(preset: preset, source: source, capturingSelection: capturingSelection)
@@ -762,14 +763,22 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         }
         return selected
     }
+    func stopObservingSource() {
+        endSourceObservation?()
+        endSourceObservation = nil
+    }
     func cancelSelectionCapture() {
         captureCancelled = true
         cancelCapture?()
+        stopObservingSource()
     }
     func beginManualInput() {
         guard model.capturingSelection, !model.awaitingInput, window?.isVisible == true else { return }
         cancelSelectionCapture()
-        model.beginManualInput()
+        // Once the reader has returned, only credential lookup or final AX
+        // validation can still be pending. Neither owns the pasteboard.
+        if cancelCapture == nil { model.finishCapture(needsInput: true) }
+        else { model.beginManualInput() }
         if window?.isKeyWindow != true { window?.makeKeyAndOrderFront(nil) }
     }
     func windowDidBecomeKey(_ notification: Notification) {
