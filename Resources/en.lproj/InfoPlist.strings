@@ -1,3 +1,3 @@
 "CFBundleDisplayName" = "Big Bang";
 "CFBundleName" = "Big Bang";
-"NSAccessibilityUsageDescription" = "Big Bang reads the selected text in the current app when you press a preset shortcut.";
+"NSAccessibilityUsageDescription" = "Big Bang needs access to read selected text in the current app when you run a preset from the menu bar or with a shortcut.";

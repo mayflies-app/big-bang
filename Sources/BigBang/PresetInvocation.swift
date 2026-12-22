@@ -25,3 +25,22 @@ struct PresetInvocation {
                                  onClipboardPhase: clipboardPhase)
     }
 }
+
+@MainActor final class PresetMenu: NSObject {
+    var onInvoke: ((PresetInvocation) -> Void)?
+
+    func append(_ presets: [Preset], to menu: NSMenu) {
+        menu.addItem(withTitle: L10n.string(presets.isEmpty ? .presetEmpty : .menuPresets), action: nil, keyEquivalent: "")
+        for preset in presets {
+            let item = menu.addItem(withTitle: "\(preset.name)    \(preset.shortcut.label)",
+                                    action: #selector(invoke(_:)), keyEquivalent: "")
+            item.representedObject = preset.id
+            item.target = self
+        }
+    }
+
+    @objc private func invoke(_ item: NSMenuItem) {
+        guard let id = item.representedObject as? UUID else { return }
+        onInvoke?(PresetInvocation(id: id))
+    }
+}

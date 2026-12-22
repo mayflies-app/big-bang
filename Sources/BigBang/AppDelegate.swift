@@ -10,6 +10,7 @@ import CryptoKit
     private var statusItem: NSStatusItem!
     let store = SettingsStore()
     private let hotKeys = HotKeyManager()
+    private let presetMenu = PresetMenu()
     private var settingsWindow: NSWindow?
     private var settingsEditor: SettingsEditor?
     private var stickies: [UUID: StickyWindow] = [:]
@@ -215,10 +216,7 @@ import CryptoKit
     private func rebuildMenu(configuration: Configuration? = nil) {
         let configuration = configuration ?? store.configuration
         let menu = NSMenu()
-        menu.addItem(withTitle: L10n.string(configuration.presets.isEmpty ? .presetEmpty : .menuPresetShortcuts), action: nil, keyEquivalent: "")
-        for preset in configuration.presets {
-            menu.addItem(withTitle: "\(preset.name)    \(preset.shortcut.label)", action: nil, keyEquivalent: "")
-        }
+        presetMenu.append(configuration.presets, to: menu)
         menu.addItem(.separator())
         menu.addItem(withTitle: L10n.string(.menuSettings), action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: L10n.string(.menuPreviewNote), action: #selector(showDemo), keyEquivalent: "").target = self
@@ -280,6 +278,7 @@ import CryptoKit
     }
     private func bindPresetActions(_ handler: ((PresetInvocation) -> Void)?) {
         hotKeys.onInvoke = handler
+        presetMenu.onInvoke = handler
     }
     private func trigger(_ invocation: PresetInvocation) {
         beginTrigger(invocation, readKey: { try Keychain.read() }, readAutomaticKey: {
@@ -994,7 +993,7 @@ import CryptoKit
             diagnostics["nativeKeyUpCount"] = nativeKeyUpCount
             report["diagnostics"] = diagnostics
             report["scope"] = self.fixtureBaseURL != nil ?
-                "Owned external selection, posted Carbon shortcut, production AX capture and streaming to a loopback fixture. Synthetic credential, no saved settings or live model." :
+                "Owned external selection, preset invocation, production AX capture and streaming to a loopback fixture. Synthetic credential, no saved settings or live model." :
                 "Packaged application, nonactivating panel selection and direct input, separate frontmost fixture, posted physical key events, Carbon handler, simulated model start. No API or user data writes."
             if let problem { report["error"] = problem }
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
@@ -1035,9 +1034,15 @@ import CryptoKit
                         }, failure: { problem = $0 })
                 }
                 do {
-                    try hotKeys.register([preset])
-                    await postShortcut()
-                    checks["externalShortcutStreamsResult"] = await waitFor {
+                    let viaMenu = CommandLine.arguments.contains("--via-menu")
+                    if viaMenu {
+                        rebuildMenu()
+                        statusItem.menu?.performActionForItem(at: 1)
+                    } else {
+                        try hotKeys.register([preset])
+                        await postShortcut()
+                    }
+                    checks[viaMenu ? "externalMenuStreamsResult" : "externalShortcutStreamsResult"] = await waitFor {
                         result?.model.state == .statusCompleted && result?.model.output == "你好 🌍\n流式完成"
                     }
                     checks["externalSelectionStartsOnce"] = starts == 1 && result != nil
@@ -1885,9 +1890,50 @@ import CryptoKit
         return result
     }
 
+    private func checkPresetMenu() -> [String: Bool] {
+        var checks: [String: Bool] = [:]
+        var presets = Preset.defaults
+        presets[0].name = presets[1].name
+        store.configuration.presets = presets
+        rebuildMenu()
+        guard let menu = statusItem.menu else { return ["menuCreated": false] }
+        var invocations: [PresetInvocation] = []
+        var reads = 0
+        bindPresetActions { invocation in
+            invocations.append(invocation)
+            self.beginTrigger(invocation, readKey: { reads += 1; return "" },
+                              start: { _, _, _ in checks["unexpectedMenuStart"] = false },
+                              failure: { _ in checks["unexpectedMenuFailure"] = false })
+        }
+        defer { bindPresetActions(nil); closeAll() }
+        menu.update()
+        checks["menuPresetsEnabled"] = menu.items.dropFirst().prefix(presets.count).allSatisfy {
+            $0.isEnabled && $0.keyEquivalent.isEmpty
+        } && !menu.items[0].isEnabled
+        // Retain the old menu across edits. A row must never run another preset
+        // occupying the same index, or a deleted preset's previous instructions.
+        presets[0].directInput = true
+        presets[0].prompt = "Updated"
+        store.configuration.presets = [presets[1], presets[0]]
+        rebuildMenu()
+        menu.performActionForItem(at: 1)
+        let note = stickies.values.first
+        checks["menuUsesCurrentPresetByID"] = invocations.map(\.id) == [presets[0].id] &&
+            invocations.first?.keyRelease == nil && stickies.count == 1 && note?.model.preset == presets[0] &&
+            note?.model.awaitingInput == true && note?.model.draft.isEmpty == true && reads == 0
+        closeAll()
+        store.configuration.presets = []
+        rebuildMenu()
+        menu.performActionForItem(at: 1)
+        checks["menuIgnoresDeletedPreset"] = invocations.count == 2 && stickies.isEmpty && !reading && reads == 0
+        checks["emptyMenuHasNoPresetActions"] = statusItem.menu?.items.first?.action == nil &&
+            statusItem.menu?.items.dropFirst().first?.isSeparatorItem == true
+        return checks
+    }
+
     private func runIntegrationTest() {
         Task { @MainActor in
-            var checks: [String: Bool] = [:]
+            var checks = checkPresetMenu()
             var configuration = Configuration()
             configuration.model = "test-model"
             guard let fixtureBaseURL else { NSApp.terminate(nil); return }

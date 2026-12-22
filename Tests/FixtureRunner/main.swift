@@ -19,6 +19,7 @@ do {
             child.arguments = ["--sticky-selection-test", "--fixture-app", CommandLine.arguments[selection + 1],
                                "--test-base-url", fixture.baseURL, "--report", reportPath]
         }
+        if selection != nil, CommandLine.arguments.contains("--via-menu") { child.arguments?.append("--via-menu") }
         let timer = DispatchSource.makeTimerSource(queue: .global())
         timer.schedule(deadline: .now() + 45)
         timer.setEventHandler { if child.isRunning { child.terminate() } }

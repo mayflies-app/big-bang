@@ -60,9 +60,9 @@
 
 /* Local preview. Keep Markdown and paragraph breaks. */
 "demo.completed" = "Demo Complete";
-"demo.output" = "**Process selected text with a shortcut**\n\nSelect text in another app, then press the shortcut for Translate, Explain or Summarize.\n\nThe result appears in a desktop note as it arrives.\n\nThis preview runs locally. No request was sent to the model service.";
+"demo.output" = "**Process selected text**\n\nSelect text in another app. Click the Big Bang icon in the menu bar and choose Translate, Explain or Summarize. You can also press the preset’s shortcut.\n\nThe result appears in a desktop note as it arrives.\n\nThis preview runs locally. No request was sent to the model service.";
 "demo.running" = "Demo · Local Simulation";
-"demo.source" = "Select text, press a preset shortcut and read the result in a note.";
+"demo.source" = "Select text, run a preset and read the result in a note.";
 
 /* effort */
 "effort.detail" = "If unsure, choose Service Default. Higher reasoning effort can take longer and cost more.";
@@ -125,7 +125,7 @@
 "menu.edit" = "Edit";
 "menu.file" = "File";
 "menu.paste" = "Paste";
-"menu.presetShortcuts" = "Big Bang · Preset Shortcuts";
+"menu.presets" = "Big Bang · Presets";
 "menu.previewNote" = "Preview Note";
 "menu.quit" = "Quit";
 "menu.quitApp" = "Quit Big Bang";
@@ -171,7 +171,7 @@
 "preset.directInputLabel" = "Direct Input for %@";
 "preset.dismissUndo" = "Dismiss undo notification";
 "preset.empty" = "No presets";
-"preset.emptyDetail" = "Add a preset or restore defaults to use shortcuts.";
+"preset.emptyDetail" = "Add a preset or restore defaults to get started.";
 "preset.instructions" = "Instructions";
 "preset.instructionsLabel" = "Instructions for %@";
 "preset.moveDown" = "Move preset down";
@@ -212,20 +212,20 @@
 
 /* selection */
 "selection.clipboardChanged" = "The clipboard changed. Select the text and try again.";
-"selection.composing" = "Finish composing text before pressing the shortcut.";
+"selection.composing" = "Finish composing text before running the preset.";
 "selection.copyFailed" = "Could not copy the selected text. Make sure this app supports ⌘C and text is selected.";
 "selection.copyUnavailable" = "Could not send the copy shortcut.";
 "selection.empty" = "No text is selected.";
-"selection.focusChanged" = "Text focus changed. Select the text and press the shortcut again.";
+"selection.focusChanged" = "Text focus changed. Select the text and run the preset again.";
 "selection.invalidMetadata" = "The editor's copy metadata is invalid or inconsistent. Select and copy the text again.";
 "selection.notText" = "The selection is not text, or copying has not finished.";
 "selection.noteEmpty" = "No text is selected in this note.";
 "selection.password" = "Text in password fields will not be read.";
-"selection.permission" = "Allow Big Bang in System Settings → Privacy & Security → Accessibility, then press the shortcut again.";
-"selection.releaseShortcut" = "Release the shortcut keys, then try again to copy the selected text.";
+"selection.permission" = "Allow Big Bang in System Settings → Privacy & Security → Accessibility, then run the preset again.";
+"selection.releaseShortcut" = "Release any held keys, then try copying the selected text again.";
 "selection.restoreFailed" = "Could not restore all clipboard formats. Check the clipboard contents.";
-"selection.selectInApp" = "Select text in another app first, then press the shortcut.";
-"selection.selectInNote" = "Select text in the note's output first, then press the shortcut.";
+"selection.selectInApp" = "Select text in another app, then run the preset.";
+"selection.selectInNote" = "Select text in the note's output, then run the preset.";
 "selection.snapshotFailed" = "Unable to save all clipboard formats. Paste the text manually.";
 "selection.tooLarge" = "The selected text exceeds 100 KB. Select a smaller amount of text.";
 "selection.unavailable" = "Can’t read the selection. Check Text Reading in Settings or paste the text directly.";

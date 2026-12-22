@@ -60,9 +60,9 @@
 
 /* Local preview. Keep Markdown and paragraph breaks. */
 "demo.completed" = "演示已完成";
-"demo.output" = "**用快捷键处理选中文本**\n\n在其他应用中选中文本，按下翻译、解释或总结的快捷键。\n\n结果会逐步显示在桌面便签中。\n\n这是本地预览，未向模型服务发送请求。";
+"demo.output" = "**处理选中文本**\n\n在其他应用中选中文本，点按菜单栏中的大爆炸图标，选择翻译、解释或总结。也可以直接按对应的快捷键。\n\n结果会逐步显示在桌面便签中。\n\n这是本地预览，未向模型服务发送请求。";
 "demo.running" = "演示 · 本地模拟";
-"demo.source" = "选中文本，按下预设快捷键，在便签中查看结果。";
+"demo.source" = "选中文本，运行预设，在便签中查看结果。";
 
 /* effort */
 "effort.detail" = "不确定时选“服务默认”。提高推理等级可能增加等待时间和费用。";
@@ -125,7 +125,7 @@
 "menu.edit" = "编辑";
 "menu.file" = "文件";
 "menu.paste" = "粘贴";
-"menu.presetShortcuts" = "大爆炸 · 预设快捷键";
+"menu.presets" = "大爆炸 · 预设";
 "menu.previewNote" = "预览便签";
 "menu.quit" = "退出";
 "menu.quitApp" = "退出大爆炸";
@@ -167,11 +167,11 @@
 "preset.deleted" = "已删除“%@”";
 "preset.detail" = "为每个预设设置指令和快捷键。";
 "preset.directInput" = "直接输入";
-"preset.directInputDetail" = "按快捷键直接打开输入框，不读取选中文本。";
+"preset.directInputDetail" = "直接打开输入框，不读取选中文本。";
 "preset.directInputLabel" = "%@的直接输入";
 "preset.dismissUndo" = "关闭撤销提示";
 "preset.empty" = "暂无预设";
-"preset.emptyDetail" = "添加预设或恢复默认预设即可使用快捷键。";
+"preset.emptyDetail" = "添加预设或恢复默认预设即可开始使用。";
 "preset.instructions" = "处理指令";
 "preset.instructionsLabel" = "%@的处理指令";
 "preset.moveDown" = "下移预设";
@@ -212,20 +212,20 @@
 
 /* selection */
 "selection.clipboardChanged" = "剪贴板已更改，请重新选择后重试。";
-"selection.composing" = "请先完成输入法组字，再按快捷键。";
+"selection.composing" = "请先完成输入法组字，再运行预设。";
 "selection.copyFailed" = "未能复制选中文本。请确认当前应用支持 ⌘C 且已选中文本。";
 "selection.copyUnavailable" = "无法发送复制快捷键。";
 "selection.empty" = "当前没有选中的文本。";
-"selection.focusChanged" = "文本焦点已改变，请重新选中文本并按快捷键。";
+"selection.focusChanged" = "文本焦点已改变，请重新选中文本并运行预设。";
 "selection.invalidMetadata" = "编辑器提供的复制元数据无效或矛盾，请重新选择并复制。";
 "selection.notText" = "选择的内容不是文本，或复制尚未完成。";
 "selection.noteEmpty" = "当前便签没有选中的文本。";
 "selection.password" = "密码输入框中的文本不会被读取。";
-"selection.permission" = "请先在系统设置 → 隐私与安全性 → 辅助功能中允许大爆炸，然后再次触发快捷键。";
-"selection.releaseShortcut" = "请松开快捷键后重新触发，以便复制选中文本。";
+"selection.permission" = "请先在系统设置 → 隐私与安全性 → 辅助功能中允许大爆炸，然后重新运行预设。";
+"selection.releaseShortcut" = "请松开按键后重试，以便复制选中文本。";
 "selection.restoreFailed" = "未能完整恢复剪贴板，请检查剪贴板内容。";
-"selection.selectInApp" = "请先在其他应用中选中文本，再按快捷键。";
-"selection.selectInNote" = "请先在便签正文中选中文字，再按快捷键。";
+"selection.selectInApp" = "请先在其他应用中选中文本，再运行预设。";
+"selection.selectInNote" = "请先在便签正文中选中文字，再运行预设。";
 "selection.snapshotFailed" = "无法完整保存剪贴板，请手动粘贴文本。";
 "selection.tooLarge" = "选中文本超过 100 KB，请缩小选择范围。";
 "selection.unavailable" = "当前应用没有提供可读取的选中文本。请检查“文本读取”设置，或将文本粘贴到便签中。";

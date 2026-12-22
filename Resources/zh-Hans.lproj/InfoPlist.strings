@@ -1,3 +1,3 @@
 "CFBundleDisplayName" = "大爆炸";
 "CFBundleName" = "大爆炸";
-"NSAccessibilityUsageDescription" = "按下预设快捷键时，大爆炸会读取你在当前应用中选中的文本。";
+"NSAccessibilityUsageDescription" = "通过菜单栏或快捷键运行预设时，大爆炸需要此权限来读取你在当前应用中选中的文本。";

@@ -114,7 +114,7 @@ extension L10n {
         case menuEdit = "menu.edit"
         case menuFile = "menu.file"
         case menuPaste = "menu.paste"
-        case menuPresetShortcuts = "menu.presetShortcuts"
+        case menuPresets = "menu.presets"
         case menuPreviewNote = "menu.previewNote"
         case menuQuit = "menu.quit"
         case menuQuitApp = "menu.quitApp"
