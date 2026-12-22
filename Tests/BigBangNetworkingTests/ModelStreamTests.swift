@@ -60,9 +60,10 @@ final class ModelStreamTests: XCTestCase {
         for mode in APIMode.allCases {
             for scenario in ["unauthorized", "plain401", "missing", "rate", "invalid-json"] {
                 let events = try await collect(scenario, mode: mode, fixture: fixture)
-                guard case .failed(let message) = events.last else { XCTFail("Missing error"); continue }
+                guard case .failed(let failure) = events.last else { XCTFail("Missing error"); continue }
+                let message = failure.message(language: .english)
                 XCTAssertFalse(message.contains("local-test-key"))
-                if scenario == "unauthorized" || scenario == "plain401" { XCTAssertEqual(message, L10n.string("API 密钥无效，请在“模型服务”中检查密钥。", language: Configuration().language)) }
+                if scenario == "unauthorized" || scenario == "plain401" { XCTAssertEqual(message, L10n.string(.apiKeyInvalid, language: .english)) }
             }
         }
     }

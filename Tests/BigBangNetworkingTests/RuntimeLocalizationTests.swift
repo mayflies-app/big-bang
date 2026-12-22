@@ -4,49 +4,44 @@ import BigBangTestSupport
 @testable import BigBangNetworking
 
 final class RuntimeLocalizationTests: XCTestCase {
-    func testKnownFailuresCanFollowLanguageSwitchWithoutChangingDetails() {
-        let chinese = "API 请求失败（HTTP 503），请检查服务状态。"
-        let english = RuntimeTranslations.message(chinese, language: .english)
-        XCTAssertEqual(english, "The API request failed (HTTP 503). Check the service status.")
-        XCTAssertEqual(RuntimeTranslations.message(english, language: .simplifiedChinese), chinese)
-
-        let outputLimit = "响应未正常完成（length），已保留部分结果。"
-        let translated = RuntimeTranslations.message(outputLimit, language: .english)
-        XCTAssertEqual(translated, "The response did not finish normally (length). Partial output has been kept.")
-        XCTAssertEqual(RuntimeTranslations.message(translated, language: .simplifiedChinese), outputLimit)
-
-        let unknown = "User output: API request failed — this is quoted source text."
-        XCTAssertEqual(RuntimeTranslations.message(unknown, language: .simplifiedChinese), unknown)
+    func testLiteralFailuresAreNeverInterpretedAsResourceKeysOrTranslations() {
+        for literal in ["api.keyInvalid", "API 密钥无效，请在“模型服务”中检查密钥。",
+                        "The API request failed (HTTP 503). Check the service status."] {
+            let error = AppError.literal(literal)
+            for language in AppLanguage.allCases {
+                XCTAssertEqual(error.message(language: language), literal)
+            }
+        }
     }
 
-    @MainActor func testStreamFailuresUseRequestLanguageInsteadOfGlobalLanguage() async throws {
-        let saved = L10n.currentLanguage
-        defer { L10n.currentLanguage = saved }
+    @MainActor func testStreamFailuresFollowDisplayLanguageAfterDelivery() async throws {
         let fixture = try SSEFixture()
         defer { fixture.stop() }
         for mode in APIMode.allCases {
-            for language in [AppLanguage.english, .simplifiedChinese] {
-                L10n.currentLanguage = language == .english ? .simplifiedChinese : .english
+            for language in AppLanguage.allCases {
                 let failure = try await collectFailure("plain401", mode: mode, language: language, fixture: fixture)
-                XCTAssertEqual(failure, language == .english
-                    ? "Invalid API key. Check the key in Model Service settings."
-                    : "API 密钥无效，请在“模型服务”中检查密钥。")
-                XCTAssertFalse(failure.contains("local-test-key"))
+                XCTAssertEqual(failure, AppError(.apiKeyInvalid))
+                XCTAssertEqual(failure.message(language: .english), "Invalid API key. Check the key in Model Service settings.")
+                XCTAssertEqual(failure.message(language: .simplifiedChinese), "API 密钥无效，请在“模型服务”中检查密钥。")
+
+                let unavailable = try await collectFailure("transport-error-large-503", mode: mode, language: language, fixture: fixture)
+                XCTAssertEqual(unavailable.message(language: .english), "The API request failed (HTTP 503). Check the service status.")
+                XCTAssertEqual(unavailable.message(language: .simplifiedChinese), "API 请求失败（HTTP 503），请检查服务状态。")
+                XCTAssertEqual(unavailable.message(language: .english), "The API request failed (HTTP 503). Check the service status.")
 
                 let incomplete = try await collectFailure("incomplete", mode: mode, language: language, fixture: fixture)
-                XCTAssertEqual(RuntimeTranslations.message(incomplete, language: language), incomplete)
-                if language == .english {
-                    XCTAssertFalse(incomplete.contains("响应"))
-                    XCTAssertTrue(incomplete.contains("output") || incomplete.contains("Partial"))
+                if mode == .chatCompletions {
+                    XCTAssertEqual(incomplete.message(language: .simplifiedChinese), "响应未正常完成（length），已保留部分结果。")
+                    XCTAssertEqual(incomplete.message(language: .english), "The response did not finish normally (length). Partial output has been kept.")
                 } else {
-                    XCTAssertTrue(incomplete.contains("响应"))
+                    XCTAssertEqual(incomplete, AppError(.apiOutputLimit))
                 }
             }
         }
     }
 
     @MainActor private func collectFailure(_ scenario: String, mode: APIMode,
-                                           language: AppLanguage, fixture: SSEFixture) async throws -> String {
+                                           language: AppLanguage, fixture: SSEFixture) async throws -> AppError {
         let stream = ModelStream()
         var configuration = Configuration()
         configuration.language = language
@@ -54,10 +49,10 @@ final class RuntimeLocalizationTests: XCTestCase {
         configuration.apiMode = mode
         configuration.model = "test-model"
         let terminal = expectation(description: "localized terminal event")
-        var failure: String?
+        var failure: AppError?
         try stream.start(.init(text: scenario, instructions: "Test", configuration: configuration, apiKey: "local-test-key")) { event in
             switch event {
-            case .failed(let message): failure = message; terminal.fulfill()
+            case .failed(let error): failure = error; terminal.fulfill()
             case .completed: XCTFail("Expected failure"); terminal.fulfill()
             case .delta: break
             }

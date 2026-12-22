@@ -42,7 +42,7 @@ enum ModelProtocolFailure: Error { case failed }
 
 /// Only protocol semantics live here; framing, HTTP, cancellation and byte budgets are shared.
 enum ProtocolStreamDecoder {
-    static func events(from event: SSEEvent, mode: APIMode, language: AppLanguage,
+    static func events(from event: SSEEvent, mode: APIMode,
                        onUsage: (ModelUsage) -> Void = { _ in }) throws -> [StreamEvent] {
         // Preserve empty SSE keepalives; they carry no protocol JSON or completion evidence.
         if event.data.isEmpty { return [] }
@@ -55,7 +55,7 @@ enum ProtocolStreamDecoder {
             return response.events
         case .chatCompletions:
             guard event.name == "message" else { throw SSETransportFailure.invalidEvent }
-            return try chat(event.data, streaming: true, language: language, onUsage: onUsage)
+            return try chat(event.data, streaming: true, onUsage: onUsage)
         }
     }
 
@@ -85,10 +85,10 @@ enum ProtocolStreamDecoder {
         }
     }
 
-    static func events(fromJSON data: Data, mode: APIMode, language: AppLanguage,
+    static func events(fromJSON data: Data, mode: APIMode,
                        onUsage: (ModelUsage) -> Void = { _ in }) throws -> [StreamEvent] {
         switch mode {
-        case .chatCompletions: return try chat(data, streaming: false, language: language, onUsage: onUsage)
+        case .chatCompletions: return try chat(data, streaming: false, onUsage: onUsage)
         case .responses:
             let response = try JSONDecoder().decode(FullResponse.self, from: data)
             var events = response.output.flatMap(\.events)
@@ -98,7 +98,7 @@ enum ProtocolStreamDecoder {
                 if let usage = response.usage { onUsage(usage) }
                 events.append(.completed)
             case "incomplete", "failed":
-                events.append(.failed(RuntimeTranslations.message("模型响应失败或已达到输出上限。请复制需要保留的内容后重试。", language: language)))
+                events.append(.failed(AppError(.apiOutputLimit)))
             default: throw ModelProtocolFailure.failed
             }
             return events
@@ -180,7 +180,7 @@ enum ProtocolStreamDecoder {
         return chunk.usage
     }
 
-    private static func chat(_ data: Data, streaming: Bool, language: AppLanguage,
+    private static func chat(_ data: Data, streaming: Bool,
                              onUsage: (ModelUsage) -> Void) throws -> [StreamEvent] {
         let chunk = try JSONDecoder().decode(ChatChunk.self, from: data)
         var events: [StreamEvent] = []
@@ -201,7 +201,7 @@ enum ProtocolStreamDecoder {
                     guard ["length", "content_filter", "tool_calls", "function_call"].contains(reason) else {
                         throw SSETransportFailure.invalidEvent
                     }
-                    events.append(.failed(RuntimeTranslations.message("响应未正常完成（\(reason)），已保留部分结果。", language: language)))
+                    events.append(.failed(AppError(.apiIncomplete, reason)))
                 }
                 return events
             }

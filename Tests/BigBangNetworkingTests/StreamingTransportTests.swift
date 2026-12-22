@@ -57,7 +57,8 @@ final class StreamingTransportTests: XCTestCase {
         for mode in APIMode.allCases {
             let events = try await collect("transport-reasoning-only", mode: mode, fixture: fixture)
             XCTAssertEqual(events.count, 1)
-            guard case .failed(let message) = events.first else { return XCTFail("Missing answer") }
+            guard case .failed(let failure) = events.first else { return XCTFail("Missing answer") }
+            let message = failure.message(language: .simplifiedChinese)
             XCTAssertFalse(message.contains("hidden"))
         }
     }
@@ -78,7 +79,8 @@ final class StreamingTransportTests: XCTestCase {
                 let result = try await collect(scenario, mode: mode, fixture: fixture, streaming: false,
                                                expectingPeerClose: scenario == "transport-json-large")
                 XCTAssertEqual(result.count, 1)
-                guard case .failed(let message) = result.last else { return XCTFail("Expected failure") }
+                guard case .failed(let failure) = result.last else { return XCTFail("Expected failure") }
+                let message = failure.message(language: .simplifiedChinese)
                 XCTAssertFalse(message.contains("local-test-key"))
                 if scenario == "unauthorized" { XCTAssertTrue(message.contains("API 密钥无效")) }
             }
@@ -205,7 +207,8 @@ final class StreamingTransportTests: XCTestCase {
             let priorClosed = fixture.recordedPeerDisconnections.count
             let events = try await collect(scenario, mode: mode, fixture: fixture, expectingPeerClose: true)
             XCTAssertEqual(events.count, 1, mode.rawValue)
-            guard case .failed(let message) = events.last else { XCTFail("Oversize SSE must fail before EOF: \(mode.rawValue)"); continue }
+            guard case .failed(let failure) = events.last else { XCTFail("Oversize SSE must fail before EOF: \(mode.rawValue)"); continue }
+            let message = failure.message(language: .simplifiedChinese)
             XCTAssertFalse(message.contains("provider-private-payload"))
             XCTAssertFalse(message.contains("local-test-key"))
             await eventually("Oversize rejection must close the socket") { fixture.recordedPeerDisconnections.count > priorClosed }
@@ -227,7 +230,8 @@ final class StreamingTransportTests: XCTestCase {
                 let priorClosed = fixture.recordedPeerDisconnections.count
                 let events = try await collect("transport-error-large-\(status)", mode: mode, fixture: fixture, expectingPeerClose: true)
                 XCTAssertEqual(events.count, 1)
-                guard case .failed(let message) = events.last else { XCTFail("Oversized HTTP error body must terminate before EOF"); continue }
+                guard case .failed(let failure) = events.last else { XCTFail("Oversized HTTP error body must terminate before EOF"); continue }
+                let message = failure.message(language: .simplifiedChinese)
                 XCTAssertTrue(message.contains(expected), "\(mode.rawValue) HTTP \(status): \(message)")
                 XCTAssertFalse(message.contains("provider-private-payload"))
                 XCTAssertFalse(message.contains("local-test-key"))

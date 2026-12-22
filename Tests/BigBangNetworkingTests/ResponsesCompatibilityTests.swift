@@ -53,9 +53,10 @@ final class ResponsesCompatibilityTests: XCTestCase {
             let events = try await collect(scenario, fixture: fixture)
             XCTAssertEqual(events.count, 2, scenario)
             XCTAssertEqual(events.first, .delta("你好 🌍"), scenario)
-            guard case .failed(let message) = events.last else {
+            guard case .failed(let failure) = events.last else {
                 XCTFail("Expected provider failure for \(scenario)"); continue
             }
+            let message = failure.message(language: .english)
             XCTAssertFalse(message.contains("provider-private-payload"), scenario)
             XCTAssertFalse(message.contains("local-test-key"), scenario)
         }

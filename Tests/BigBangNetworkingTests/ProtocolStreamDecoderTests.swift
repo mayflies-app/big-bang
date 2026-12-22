@@ -5,7 +5,7 @@ import BigBangCore
 
 final class ProtocolStreamDecoderTests: XCTestCase {
     private func decode(_ json: String, mode: APIMode = .chatCompletions) throws -> [StreamEvent] {
-        try ProtocolStreamDecoder.events(from: .init(name: "message", data: Data(json.utf8)), mode: mode, language: .english)
+        try ProtocolStreamDecoder.events(from: .init(name: "message", data: Data(json.utf8)), mode: mode)
     }
 
     func testJSONOnlyRendersVisibleAssistantBlocksAndRefusals() throws {
@@ -19,9 +19,9 @@ final class ProtocolStreamDecoderTests: XCTestCase {
         let chat = """
         {"choices":[{"index":0,"message":{"content":null,"thinking":"private","refusal":"two"},"finish_reason":"stop"}]}
         """
-        XCTAssertEqual(try ProtocolStreamDecoder.events(fromJSON: Data(response.utf8), mode: .responses, language: .english),
+        XCTAssertEqual(try ProtocolStreamDecoder.events(fromJSON: Data(response.utf8), mode: .responses),
                        [.delta("one"), .delta("two"), .completed])
-        XCTAssertEqual(try ProtocolStreamDecoder.events(fromJSON: Data(chat.utf8), mode: .chatCompletions, language: .english),
+        XCTAssertEqual(try ProtocolStreamDecoder.events(fromJSON: Data(chat.utf8), mode: .chatCompletions),
                        [.delta("two"), .completed])
     }
 
@@ -31,13 +31,14 @@ final class ProtocolStreamDecoderTests: XCTestCase {
             {"status":"\(status)","error":{"message":"private"},"output":[
               {"type":"message","role":"assistant","content":[{"type":"output_text","text":"partial"}]}]}
             """
-            let decode = { try ProtocolStreamDecoder.events(fromJSON: Data(body.utf8), mode: .responses, language: .english) }
+            let decode = { try ProtocolStreamDecoder.events(fromJSON: Data(body.utf8), mode: .responses) }
             if status == "completed" {
                 XCTAssertThrowsError(try decode())
             } else {
                 let events = try decode()
                 XCTAssertEqual(events.first, .delta("partial"))
-                guard case .failed(let message) = events.last else { return XCTFail("Expected failure") }
+                guard case .failed(let failure) = events.last else { return XCTFail("Expected failure") }
+                let message = failure.message(language: .english)
                 XCTAssertFalse(message.contains("private"))
             }
         }
@@ -51,7 +52,7 @@ final class ProtocolStreamDecoderTests: XCTestCase {
             (.chatCompletions, #"{"choices":[{"index":0,"message":{"reasoning_content":"hidden"},"finish_reason":"stop"}]}"#),
             (.chatCompletions, #"{"error":"private","choices":[{"index":0,"message":{"content":"text"},"finish_reason":"stop"}]}"#)
         ] {
-            XCTAssertThrowsError(try ProtocolStreamDecoder.events(fromJSON: Data(body.utf8), mode: mode, language: .english))
+            XCTAssertThrowsError(try ProtocolStreamDecoder.events(fromJSON: Data(body.utf8), mode: mode))
         }
     }
 
@@ -78,7 +79,8 @@ final class ProtocolStreamDecoderTests: XCTestCase {
         """)
         XCTAssertEqual(events.first, .delta("partial result"))
         XCTAssertEqual(events.count, 2)
-        guard case .failed(let message) = events.last else { return XCTFail("Output limit must fail") }
+        guard case .failed(let failure) = events.last else { return XCTFail("Output limit must fail") }
+        let message = failure.message(language: .english)
         XCTAssertEqual(message, "The response did not finish normally (length). Partial output has been kept.")
     }
 

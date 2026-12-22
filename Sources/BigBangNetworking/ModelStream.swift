@@ -16,7 +16,6 @@ private final class ChatUsageTail: @unchecked Sendable {
 
     public func start(_ input: ModelRequest, onUsage: (@MainActor (ModelUsage) -> Void)? = nil,
                       receive: @escaping @MainActor (StreamEvent) -> Void) throws {
-        let language = input.configuration.language
         try input.validateForSending()
         let urlRequest = try input.urlRequest()
         cancel()
@@ -29,7 +28,7 @@ private final class ChatUsageTail: @unchecked Sendable {
                 switch event {
                 case .completed where !self.receivedOutput:
                     self.cancel()
-                    receive(.failed(Self.safeErrorMessage(ModelProtocolFailure.failed, language: language)))
+                    receive(.failed(Self.safeError(ModelProtocolFailure.failed)))
                     return
                 case .completed:
                     if let usage { onUsage?(usage) }
@@ -44,7 +43,7 @@ private final class ChatUsageTail: @unchecked Sendable {
         let mode = input.configuration.apiMode
         let decodeJSON: @Sendable (Data) throws -> Void = { data in
             var usage: ModelUsage?
-            let events = try ProtocolStreamDecoder.events(fromJSON: data, mode: mode, language: language) { usage = $0 }
+            let events = try ProtocolStreamDecoder.events(fromJSON: data, mode: mode) { usage = $0 }
             for update in events {
                 deliver(update, usage)
             }
@@ -58,7 +57,7 @@ private final class ChatUsageTail: @unchecked Sendable {
                 return true
             }
             var usage: ModelUsage?
-            let events = try ProtocolStreamDecoder.events(from: event, mode: mode, language: language) { usage = $0 }
+            let events = try ProtocolStreamDecoder.events(from: event, mode: mode) { usage = $0 }
             for update in events {
                 if case .completed = update, usage == nil, let tail {
                     tail.waiting = true
@@ -75,7 +74,7 @@ private final class ChatUsageTail: @unchecked Sendable {
             return false
         }, onFailure: { error in
             if tail?.waiting == true { deliver(.completed, nil) }
-            else { deliver(.failed(Self.safeErrorMessage(error, language: language)), nil) }
+            else { deliver(.failed(Self.safeError(error)), nil) }
         })
     }
 
@@ -85,45 +84,46 @@ private final class ChatUsageTail: @unchecked Sendable {
     }
     deinit { request?.cancel() }
 
-    nonisolated private static func safeErrorMessage(_ error: Error, language: AppLanguage) -> String {
-        RuntimeTranslations.message(canonicalErrorMessage(error), language: language)
-    }
-
-    nonisolated private static func canonicalErrorMessage(_ error: Error) -> String {
+    nonisolated private static func safeError(_ error: Error) -> AppError {
         // Provider messages and arbitrary finish reasons may contain source text or credentials.
-        if error is ModelProtocolFailure { return "模型响应失败或已达到输出上限。请复制需要保留的内容后重试。" }
-        if let failure = error as? SSETransportFailure {
+        let key: L10n.Key
+        switch error {
+        case is ModelProtocolFailure: key = .apiOutputLimit
+        case let failure as SSETransportFailure:
             switch failure {
-            case .invalidEvent: return "无法解析响应，请确认服务支持所选的 API 类型。"
-            case .interrupted: return "连接中断，响应可能不完整。请复制需要保留的内容后重试。"
-            case .http(let status, let code): return code.flatMap(providerErrorMessage) ?? httpErrorMessage(status)
+            case .invalidEvent: key = .apiDecoding
+            case .interrupted: key = .apiInterrupted
+            case .http(let status, let code):
+                guard let known = code.flatMap(providerErrorKey) ?? httpErrorKey(status) else {
+                    return AppError(.apiStatus, String(status))
+                }
+                key = known
             }
+        case let response as APIErrorResponse:
+            key = providerErrorKey(response.error.code ?? response.error.type) ?? .apiConfiguration
+        case is DecodingError: key = .apiDecoding
+        default: key = .apiConnection
         }
-        if let response = error as? APIErrorResponse {
-            return providerErrorMessage(response.error.code ?? response.error.type)
-                ?? "请求失败，请检查 API 基础地址、API 类型、模型名称和密钥。"
-        }
-        if error is DecodingError { return "无法解析响应，请确认服务支持所选的 API 类型。" }
-        return "请求失败，请检查网络连接、API 基础地址和服务状态后重试。"
+        return AppError(key)
     }
 
-    nonisolated private static func providerErrorMessage(_ code: String) -> String? {
+    nonisolated private static func providerErrorKey(_ code: String) -> L10n.Key? {
         switch code {
-        case "invalid_api_key", "authentication_error": return "API 密钥无效，请在“模型服务”中检查密钥。"
-        case "insufficient_quota", "rate_limit_exceeded": return "额度不足或请求过于频繁，请稍后重试。"
-        case "model_not_found": return "模型不存在或不可用，请修改模型名称。"
-        default: return nil
+        case "invalid_api_key", "authentication_error": .apiKeyInvalid
+        case "insufficient_quota", "rate_limit_exceeded": .apiRateLimit
+        case "model_not_found": .apiModelUnavailable
+        default: nil
         }
     }
 
-    nonisolated private static func httpErrorMessage(_ status: Int) -> String {
+    nonisolated private static func httpErrorKey(_ status: Int) -> L10n.Key? {
         switch status {
-        case 400, 422: return "服务拒绝了请求，请检查模型名称、API 类型、推理和流式输出设置。"
-        case 401: return "API 密钥无效，请在“模型服务”中检查密钥。"
-        case 403: return "API 密钥无权访问此服务或模型。"
-        case 404: return "接口或模型不存在，请检查 API 基础地址、API 类型和模型名称。"
-        case 429: return "额度不足或请求过于频繁，请稍后重试。"
-        default: return "API 请求失败（HTTP \(status)），请检查服务状态。"
+        case 400, 422: .apiRejected
+        case 401: .apiKeyInvalid
+        case 403: .apiForbidden
+        case 404: .apiNotFound
+        case 429: .apiRateLimit
+        default: nil
         }
     }
 }
@@ -131,7 +131,7 @@ private final class ChatUsageTail: @unchecked Sendable {
 extension ModelRequest {
     public func validateForSending() throws {
         try configuration.validate()
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ValidationError("当前没有选中的文本。") }
-        guard !configuration.requiresAPIKey || !apiKey.isEmpty else { throw ValidationError("请前往“设置 → 模型服务”保存 API 密钥。") }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.selectionEmpty) }
+        guard !configuration.requiresAPIKey || !apiKey.isEmpty else { throw AppError(.apiKeyRequired) }
     }
 }

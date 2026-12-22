@@ -32,14 +32,14 @@ final class ModelUsageTests: XCTestCase {
         """
         var usage: ModelUsage?
         let events = try ProtocolStreamDecoder.events(from: .init(name: "message", data: Data(final.utf8)),
-                                                       mode: .chatCompletions, language: .english) { usage = $0 }
+                                                       mode: .chatCompletions) { usage = $0 }
         XCTAssertEqual(events, [.completed])
         XCTAssertEqual(usage, .init(inputTokens: 128, cachedTokens: 64, outputTokens: 7))
         let chat = """
         {"choices":[{"index":0,"message":{"content":"ok"},"finish_reason":"stop"}],
          "usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":88}}}
         """
-        _ = try ProtocolStreamDecoder.events(fromJSON: Data(chat.utf8), mode: .chatCompletions, language: .english) { usage = $0 }
+        _ = try ProtocolStreamDecoder.events(fromJSON: Data(chat.utf8), mode: .chatCompletions) { usage = $0 }
         XCTAssertEqual(usage, .init(inputTokens: 100, cachedTokens: 88, outputTokens: nil))
     }
 
@@ -56,7 +56,7 @@ final class ModelUsageTests: XCTestCase {
              "output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}
             """
             var usage: ModelUsage?
-            let events = try ProtocolStreamDecoder.events(fromJSON: Data(body.utf8), mode: .responses, language: .english) { usage = $0 }
+            let events = try ProtocolStreamDecoder.events(fromJSON: Data(body.utf8), mode: .responses) { usage = $0 }
             XCTAssertEqual(events, [.delta("ok"), .completed])
             XCTAssertEqual(usage, expected)
         }
