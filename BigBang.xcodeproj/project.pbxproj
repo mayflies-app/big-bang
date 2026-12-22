@@ -22,6 +22,7 @@
 		481327E84DF51BFBC5CEA6F1 /* StickyStreamingLayoutVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB83303D658EF3893A69FB60 /* StickyStreamingLayoutVerification.swift */; };
 		497E92904ED20DF2AAB7A9E0 /* LoginItemService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1DFE3F54E23F9C328BD4A76 /* LoginItemService.swift */; };
 		4B62ECFBDC2CCD7479EF6A81 /* HotKeyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12578A9FA921847DFEF35956 /* HotKeyManager.swift */; };
+		122B1587C27844B3BAFA7258 /* PresetInvocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 762D89525D424EABBD074A99 /* PresetInvocation.swift */; };
 		4BCA92569D28C39CDF4CC342 /* SettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0C5825FAEFD6E3CA9866685 /* SettingsStore.swift */; };
 		4BF89249721490923FFF0B30 /* SystemClipboardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11080661D24DABDCA710D3B5 /* SystemClipboardTests.swift */; };
 		5516F55F26A8C16B3E367C71 /* GlassSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 453E4377688EDE84B9FEB7F4 /* GlassSurface.swift */; };
@@ -55,6 +56,7 @@
 		082847F8E9FD5B8A4E3F9CFB /* EditorClipboardMetadataTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorClipboardMetadataTests.swift; sourceTree = "<group>"; };
 		11080661D24DABDCA710D3B5 /* SystemClipboardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemClipboardTests.swift; sourceTree = "<group>"; };
 		12578A9FA921847DFEF35956 /* HotKeyManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotKeyManager.swift; sourceTree = "<group>"; };
+		762D89525D424EABBD074A99 /* PresetInvocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresetInvocation.swift; sourceTree = "<group>"; };
 		13D7AEAE7EB0859097329D9D /* SettingsEditorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsEditorTests.swift; sourceTree = "<group>"; };
 		19B01CD9D93338B98254D8E9 /* big-bang */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "big-bang"; path = .; sourceTree = SOURCE_ROOT; };
 		29B5E149790084D62A0AD990 /* MacAppDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacAppDesign.swift; sourceTree = "<group>"; };
@@ -195,6 +197,7 @@
 				616DDB34D2F6AEC4E09AE313 /* AppDelegate.swift */,
 				453E4377688EDE84B9FEB7F4 /* GlassSurface.swift */,
 				12578A9FA921847DFEF35956 /* HotKeyManager.swift */,
+				762D89525D424EABBD074A99 /* PresetInvocation.swift */,
 				E1DFE3F54E23F9C328BD4A76 /* LoginItemService.swift */,
 				D9F4C3B898E147068F4B5F02 /* LiveAPIDiagnostic.swift */,
 				29B5E149790084D62A0AD990 /* MacAppDesign.swift */,
@@ -411,6 +414,7 @@
 				B5A7D3600035C36EC5FD840F /* AppDelegate.swift in Sources */,
 				5516F55F26A8C16B3E367C71 /* GlassSurface.swift in Sources */,
 				4B62ECFBDC2CCD7479EF6A81 /* HotKeyManager.swift in Sources */,
+				122B1587C27844B3BAFA7258 /* PresetInvocation.swift in Sources */,
 				497E92904ED20DF2AAB7A9E0 /* LoginItemService.swift in Sources */,
 				D9F4C3B898E147068F4B5F01 /* LiveAPIDiagnostic.swift in Sources */,
 				8D394FE97C7A1FB8E2DB52EA /* MacAppDesign.swift in Sources */,

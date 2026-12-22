@@ -23,14 +23,14 @@ import CryptoKit
 
         /// The user can deliberately switch the note to another preset while
         /// capturing. A settings refresh must not silently rewrite its instructions.
-        func reviewHint(pressed: Preset, selected: Preset, current: Self) -> L10n.Key? {
+        func reviewHint(invoked: Preset, selected: Preset, current: Self) -> L10n.Key? {
             let latest = current.configuration
             guard credentialRevision == current.credentialRevision,
                   configuration.apiBaseURL.utf8.elementsEqual(latest.apiBaseURL.utf8),
                   configuration.apiMode == latest.apiMode, configuration.model.utf8.elementsEqual(latest.model.utf8)
             else { return .inputServiceChanged }
 
-            let original = selected.id == pressed.id ? pressed : configuration.presets.first { $0.id == selected.id }
+            let original = selected.id == invoked.id ? invoked : configuration.presets.first { $0.id == selected.id }
             guard let original, let saved = latest.presets.first(where: { $0.id == selected.id }),
                   configuration.language == latest.language, configuration.sharedDocumentPrefix == latest.sharedDocumentPrefix,
                   [selected, saved].allSatisfy({ candidate in
@@ -65,7 +65,6 @@ import CryptoKit
         statusItem.button?.image = image
         statusItem.button?.title = ""
         statusItem.button?.imagePosition = .imageOnly
-        hotKeys.onTrigger = { [weak self] preset in self?.trigger(preset) }
         rebuildMenu()
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53, let window = NSApp.keyWindow,
@@ -103,6 +102,7 @@ import CryptoKit
         else if args.contains("--integration-test") { runIntegrationTest() }
         else if args.contains("--smoke-test") { runSmokeTest() }
         else {
+            bindPresetActions { [weak self] in self?.trigger($0) }
             ModelCache.shared.enableStatisticsPersistence(in: .standard)
             do { try hotKeys.register(store.configuration.presets) } catch { notify(error.localizedDescription) }
             if args.contains("--demo") { showDemo(); return }
@@ -278,8 +278,11 @@ import CryptoKit
     func windowWillClose(_ notification: Notification) {
         if let window = notification.object as? NSWindow, window === settingsWindow { settingsEditor?.flush() }
     }
-    private func trigger(_ preset: Preset) {
-        beginTrigger(preset, readKey: { try Keychain.read() }, readAutomaticKey: {
+    private func bindPresetActions(_ handler: ((PresetInvocation) -> Void)?) {
+        hotKeys.onInvoke = handler
+    }
+    private func trigger(_ invocation: PresetInvocation) {
+        beginTrigger(invocation, readKey: { try Keychain.read() }, readAutomaticKey: {
             try await Task.detached(priority: .userInitiated) { try Keychain.read() }.value
         }, start: { sticky, configuration, key in
             sticky.model.start(configuration: configuration, key: key)
@@ -292,13 +295,13 @@ import CryptoKit
               let sticky = stickies.values.first(where: { $0.window === focused }) else { return nil }
         return try sticky.selectedOutputText()
     }
-    private func beginTrigger(_ preset: Preset, readKey: @escaping () throws -> String,
+    private func beginTrigger(_ invocation: PresetInvocation, readKey: @escaping () throws -> String,
                               readAutomaticKey: (@MainActor () async throws -> String)? = nil,
                               expectedTargetPID: Int32? = nil,
                               start: @escaping (StickyWindow, Configuration, String) -> Void,
                               failure: @escaping (String) -> Void) {
         // Taking keyboard focus now could interrupt an in-flight copy and clipboard restoration.
-        guard !reading, !quitAfterCopy else { return }
+        guard !reading, !quitAfterCopy, let preset = invocation.resolve(in: store.configuration.presets) else { return }
         guard stickies.count < 8 else { failure(L10n.string(.noteLimit)); return }
         if preset.directInput {
             let sticky = createTriggeredSticky(preset, capturingSelection: false, readKey: readKey, start: start)
@@ -309,7 +312,6 @@ import CryptoKit
         let focusedSticky = stickies.values.first(where: { $0.window === NSApp.keyWindow })
         let workspacePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let context = triggerContext
-        let release = hotKeys.currentRelease
         reading = true
         let reader = SelectionReader(expectedTargetPID: expectedTargetPID)
         if focusedSticky == nil, let workspacePID { reader.prepare(expectedWorkspacePID: workspacePID) }
@@ -322,11 +324,8 @@ import CryptoKit
                         return .automatic(try await focusedSticky.selectedOutputTextSnapshot())
                     }
                     guard let workspacePID else { throw SelectionCaptureError.focusChanged }
-                    return try await reader.capture(copyFallback: context.configuration.copyFallback,
-                                                    triggerKeyCode: UInt16(exactly: preset.shortcut.keyCode),
-                                                    expectedWorkspacePID: workspacePID,
-                                                    waitForKeyRelease: { _ = await release?.wait() },
-                                                    onClipboardPhase: self.clipboardPhase)
+                    return try await invocation.capture(using: reader, copyFallback: context.configuration.copyFallback,
+                                                        workspacePID: workspacePID, clipboardPhase: self.clipboardPhase)
                 }, readKey: readKey, readAutomaticKey: readAutomaticKey ?? { try readKey() }, sourceIsCurrent: { original in
                     if let focusedSticky {
                         guard let current = try? await focusedSticky.selectedOutputTextSnapshot() else { return false }
@@ -404,7 +403,7 @@ import CryptoKit
                 draft()
                 return sticky
             }
-            if let hint = context.reviewHint(pressed: preset, selected: sticky.model.preset, current: triggerContext) {
+            if let hint = context.reviewHint(invoked: preset, selected: sticky.model.preset, current: triggerContext) {
                 draft(text, hint: hint)
                 return sticky
             }
@@ -420,7 +419,7 @@ import CryptoKit
                 return sticky
             }
             do {
-                if let hint = context.reviewHint(pressed: preset, selected: sticky.model.preset, current: triggerContext) {
+                if let hint = context.reviewHint(invoked: preset, selected: sticky.model.preset, current: triggerContext) {
                     draft(text, hint: hint)
                     return sticky
                 }
@@ -894,9 +893,9 @@ import CryptoKit
         var preset = Preset.defaults[0]
         preset.shortcut = .init(keyCode: 25, modifiers: 6144, label: "⌃⌥9")
         let targetPID = argument("--target-pid").map { Int32($0) ?? -1 }
-        hotKeys.onTrigger = { [weak self] _ in
+        hotKeys.onInvoke = { [weak self] invocation in
             guard let self, !self.reading else { return }
-            let release = self.hotKeys.currentRelease
+            let release = invocation.keyRelease
             let workspacePID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
             let started = ProcessInfo.processInfo.systemUptime
             self.reading = true
@@ -907,7 +906,7 @@ import CryptoKit
                 var report: [String: Any] = ["ready": true, "expectedSHA256": digest(expected), "modelRequests": 0]
                 do {
                     let capture = try await reader.capture(copyFallback: !CommandLine.arguments.contains("--no-copy-fallback"),
-                        triggerKeyCode: 25, expectedWorkspacePID: workspacePID,
+                        triggerKeyCode: release?.code, expectedWorkspacePID: workspacePID,
                         waitForKeyRelease: { report["releaseDelivered"] = await release?.wait() == true },
                         onClipboardPhase: self.clipboardPhase,
                         onCopiedClipboard: { copy in
@@ -979,7 +978,7 @@ import CryptoKit
         }
         func finish() {
             if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
-            try? hotKeys.register([]); hotKeys.onTrigger = nil
+            try? hotKeys.register([]); bindPresetActions(nil)
             closeAll()
             if fixture.isRunning { fixture.terminate() }
             previouslyFrontmost?.activate(options: [])
@@ -1023,7 +1022,7 @@ import CryptoKit
                 store.configuration = config
                 var starts = 0
                 var result: StickyWindow?
-                hotKeys.onTrigger = { received in
+                bindPresetActions { received in
                     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == fixture.processIdentifier else { return }
                     self.beginTrigger(received, readKey: { "" }, readAutomaticKey: { await Task.yield(); return "" },
                         expectedTargetPID: fixture.processIdentifier,
@@ -1093,16 +1092,16 @@ import CryptoKit
             var credentialReads = 0
             var probe = Preset.defaults[1]
             probe.shortcut = .init(keyCode: 25, modifiers: UInt32(cmdKey | controlKey | optionKey | shiftKey), label: "Test ⌃⌥⇧⌘9")
-            hotKeys.onTrigger = { preset in
+            hotKeys.onInvoke = { invocation in
                 eventCount += 1
                 guard window.isKeyWindow, textView.isOutputFocused else {
                     failure = "Owned note lost keyboard focus"
                     return
                 }
-                if eventCount == 1, let release = self.hotKeys.currentRelease {
+                if eventCount == 1, let release = invocation.keyRelease {
                     releaseCheck = Task { await release.wait() }
                 }
-                self.beginTrigger(preset, readKey: {
+                self.beginTrigger(invocation, readKey: {
                     credentialReads += 1
                     return "local-fixture-key"
                 }, start: { note, _, _ in
@@ -1155,7 +1154,7 @@ import CryptoKit
                 var staleStarts = 0
                 let originalCount = stickies.count
                 let replacement = "请继续处理"
-                beginTrigger(probe, readKey: { "local-fixture-key" }, readAutomaticKey: {
+                beginTrigger(PresetInvocation(id: probe.id), readKey: { "local-fixture-key" }, readAutomaticKey: {
                     textView.setSelectedRange((textView.renderedText as NSString).range(of: replacement))
                     changedWhileReading = await self.waitFor { textView.selectedText == replacement && textView.isOutputFocused }
                     return "local-fixture-key"
@@ -1176,6 +1175,7 @@ import CryptoKit
                 diagnostics["emptyTriggerFailure"] = failure
 
                 probe.directInput = true
+                store.configuration.presets = [probe, Preset.defaults[0]]
                 try hotKeys.register([probe])
                 window.makeKeyAndOrderFront(nil); window.makeFirstResponder(textView)
                 textView.setSelectedRange((textView.renderedText as NSString).range(of: selected))
@@ -1202,7 +1202,7 @@ import CryptoKit
                     let marked = editor?.markedRange()
                     let noteCount = stickies.count
                     var accidentalRequests = 0
-                    beginTrigger(Preset.defaults[1], readKey: { credentialReads += 1; return "" },
+                    beginTrigger(PresetInvocation(id: Preset.defaults[0].id), readKey: { credentialReads += 1; return "" },
                                  start: { _, _, _ in accidentalRequests += 1 }, failure: { failure = $0 })
                     await Task.yield()
                     checks["selectionHotkeyPreservesLocalComposition"] = !reading && stickies.count == noteCount &&
@@ -1576,8 +1576,8 @@ import CryptoKit
                 var requestSources: [String] = []
                 var probe = Preset.defaults[2]
                 probe.shortcut = .init(keyCode: 79, modifiers: UInt32(cmdKey | optionKey | controlKey | shiftKey), label: "Test F18")
-                hotKeys.onTrigger = { preset in
-                    self.beginTrigger(preset, readKey: { "local-fixture-key" }, start: { sticky, _, _ in
+                hotKeys.onInvoke = { invocation in
+                    self.beginTrigger(invocation, readKey: { "local-fixture-key" }, start: { sticky, _, _ in
                         captured = sticky
                         requestSources.append(sticky.model.source)
                         sticky.model.output = "链式处理结果"
@@ -1621,7 +1621,7 @@ import CryptoKit
                     previewSettings.makeKeyAndOrderFront(nil)
                     checks["settingsDoNotRouteAsStickySelection"] = (try? localStickySelection()) == nil
                 } catch { checks["stickySelectionStartsNewNoteViaCarbon"] = false }
-                try? hotKeys.register([]); hotKeys.onTrigger = nil
+                try? hotKeys.register([]); hotKeys.onInvoke = nil
                 first.window?.makeKeyAndOrderFront(nil)
                 first.window?.makeFirstResponder(textView)
             } else { checks["stickySelectionStartsNewNoteViaCarbon"] = false }
@@ -1805,8 +1805,8 @@ import CryptoKit
             return probe
         }
         var received: [UUID] = []
-        hotKeys.onTrigger = { received.append($0.id) }
-        defer { try? hotKeys.register([]); hotKeys.onTrigger = nil }
+        hotKeys.onInvoke = { received.append($0.id) }
+        defer { try? hotKeys.register([]); hotKeys.onInvoke = nil }
         do {
             try hotKeys.register(probes)
             checks["allPresetShortcutsRegister"] = true
@@ -1838,7 +1838,8 @@ import CryptoKit
         let occupied = Preset(name: "Occupied", prompt: "Test", shortcut: .init(keyCode: 80, modifiers: modifiers, label: "Test F19"))
         var competitor: EventHotKeyRef?
         var result: [String: Bool] = [:]
-        hotKeys.onTrigger = { triggered = $0 }
+        var saved = [probe]
+        hotKeys.onInvoke = { triggered = $0.resolve(in: saved) }
         do {
             try hotKeys.register([probe])
             let status = RegisterEventHotKey(occupied.shortcut.keyCode, modifiers,
@@ -1851,11 +1852,13 @@ import CryptoKit
             var edited = probe
             edited.name = "Edited"; edited.prompt = "New instructions"
             try hotKeys.register([edited])
+            saved = [edited]
             triggered = nil; dispatchHotKeyEvent(index: 1)
             result["autosaveUpdatesHotkeyInstructions"] = triggered == edited
             hotKeys.pause()
             edited.prompt = "Edited while recording"
             try hotKeys.register([edited])
+            saved = [edited]
             triggered = nil; dispatchHotKeyEvent(index: 1)
             var pausedProbe: EventHotKeyRef?
             let pausedStatus = RegisterEventHotKey(probe.shortcut.keyCode, modifiers,
@@ -1869,6 +1872,7 @@ import CryptoKit
             competitor = nil
             try hotKeys.register([edited, occupied])
             try hotKeys.register([occupied, edited])
+            saved = [occupied, edited]
             triggered = nil; dispatchHotKeyEvent(index: 1)
             result["reorderedHotkeysDispatchCorrectPreset"] = triggered?.id == occupied.id
             try hotKeys.register([])
@@ -1877,7 +1881,7 @@ import CryptoKit
         } catch { result["nativeHotkeyRegistered"] = false }
         if let competitor { UnregisterEventHotKey(competitor) }
         try? hotKeys.register([])
-        hotKeys.onTrigger = nil
+        hotKeys.onInvoke = nil
         return result
     }
 
