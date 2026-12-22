@@ -45,7 +45,11 @@ Upgrades remove the untouched Visualize preset and keep edited versions as custo
 
 Turn on **Direct Input** for any preset in **Settings → Presets**. Its shortcut opens a blank note with the input field focused and skips selection capture. Assistant has Direct Input on by default. Other presets start with it off. In selection mode, the shortcut shows the note while reading. If no text can be captured, the note becomes a text editor. Choose a preset, type or paste your text, then click **Submit** or press **⌘Enter**. Return inserts a newline. Active input-method composition is never submitted. Blank input is not submitted. Input over 100 KB or a credential error keeps your draft available to correct and try again.
 
-Selection capture follows keyboard focus, including nonactivating windows such as the preview opened from a screenshot thumbnail. If the focused control does not expose its selection through Accessibility, enabling **Read via Clipboard** lets Big Bang send ⌘C to that control's application and restore the clipboard's original formats. Changing focus during capture cancels the read so text from another window is not used.
+Selection capture follows keyboard focus, including nonactivating windows such as the preview opened from a screenshot thumbnail. Big Bang automatically processes verified selections from Accessibility or a note. For multiple ranges, it checks each part in document order, preserves the app's separators when it can verify them and otherwise joins the parts with line breaks.
+
+Big Bang cancels capture if it detects a focus or selection change or an input method still composing text. Changes to the service, credentials or preset instructions during capture leave the text in a draft for review. You can still switch presets in the note.
+
+With **Read via Clipboard** enabled, Big Bang can send ⌘C to the focused control's application when direct reading fails. It saves the clipboard formats before copying and tries to restore them afterward on this Mac only. **Text captured this way always opens as a draft.** Check the text, then click **Submit** or press **⌘Enter**. Some editors copy a whole line when nothing is selected. Avoid copying elsewhere until capture finishes.
 
 Select a different preset in a note's title to replace its result using the same original input. The note stops receiving the previous response before processing the new preset. Retry uses the current preset and its latest saved prompt. To process text selected inside a note in a new note, use a shortcut whose preset has Direct Input off.
 

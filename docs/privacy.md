@@ -22,6 +22,14 @@ Markdown parsers, fonts, syntax highlighting, math and diagram rendering are bun
 
 ## Permissions
 
-Accessibility permission allows reading the active app's selection. Password fields are rejected. When direct reading fails and copy fallback is enabled, the app sends Copy to the source app after shortcut release, waits for fresh text and restores the previous clipboard formats. Keep the source app focused until this finishes.
+Accessibility permission lets Big Bang read the focused control's selection on a shortcut. It checks the field before requesting the selection, rejects recognized password fields and stops if it cannot establish focus or the security check times out. Big Bang also skips a selection shortcut when the focused control reports that an input method is still composing text.
+
+During capture, Big Bang watches for changes to the active application, focused window, control and selection. Support varies by app. It rechecks the source after credential lookup and before automatic processing. Closing the note or taking over input ends observation. There is no ongoing selection monitoring between shortcuts.
+
+If **Read via Clipboard** is enabled and direct reading fails, Big Bang waits for the shortcut to be released, saves the available clipboard items and formats in memory, and sends ⌘C to the source application. If it cannot save every format, it skips copying. Clipboard results require explicit submission before Big Bang contacts a model.
+
+Big Bang tries to restore the original items and formats in order. Its temporary marker and the restored contents stay on this Mac. To share the restored contents through Universal Clipboard, copy them again. The source app controls sharing for its own ⌘C operation.
+
+Big Bang leaves detected conflicting writes alone. The clipboard change count cannot identify the writer, so an unrelated write can still look like the expected copy and be replaced during restoration. Keep the source app focused and avoid other clipboard operations until capture finishes. Disable **Read via Clipboard** to avoid this temporary clipboard access.
 
 Launch at Login uses macOS Login Items and can require system approval. System permission dialogs follow the macOS language independently of the app language.

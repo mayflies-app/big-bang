@@ -48,6 +48,42 @@ The targeted runner writes fresh reports and logs without changing user settings
 
 For the shared bilingual UI check, run `./scripts/app.py test --native --case localization --app /Applications/BigBang.app --output /private/tmp/big-bang-localization --timeout-seconds 90`. This invokes the existing product runner with a prebuilt bundle; it does not build or sign. See [Localization](localization.md) for coverage and restoration behavior.
 
+### Selection and automatic submission
+
+Each selection shortcut snapshots the model configuration and credential revision. For an external selection, the AX worker starts before the note is constructed. The first batch checks the control's role, subrole, window, reported focus and marked text. Only then does the reader request selection attributes. An unsupported optional attribute is expected. A failed query for the complete set of ranges cannot authorize sending just the primary selection.
+
+`NSWorkspace` tracks application switches. A temporary `AXObserver` watches the source process for changes to the focused window, control or selection and for destruction of the control. A notification invalidates this capture even if the original selection returns. Some controls omit notifications, so the reader rechecks the focused element, available window, ranges or marker and exact UTF-8 text. Web text markers work by capability. The reader stays on the focused control and never requests its complete value.
+
+The system focus determines which evidence is usable. A web document that the system identifies as focused in a window can still report `AXFocused=false`. The reader requests its selected marker even when ordinary selected text is present. Any nonempty direct text must agree with the marker text. If the marker cannot prove the selection and the same document remains focused, the note stays open for manual input without copying or sending text. A change to the active source still cancels delivery.
+
+WebKit can include generated list labels in rendered text while excluding them from the marker length. On a web area without a positive ordinary range, a longer rendering is accepted only for a positive-length marker with distinct endpoints and byte-identical plain and attributed text. The reader preserves the entire rendering and checks the same marker, length and text again before submission. Ordinary text ranges still require an exact UTF-16 length match.
+
+The automatic path rechecks the model, endpoint, credential revision and relevant preset settings before and after asynchronous credential lookup. A changed destination or prompt opens a review draft. Renaming a preset and explicitly switching to another unchanged preset are allowed. The note path reads the current WebKit selection again after credential lookup. Closing a note or taking over input drops the source observation while a pending credential lookup finishes.
+
+Accessibility reads can finish while the shortcut is held. Only the copy fallback waits for Carbon's release event and checks the physical key and modifiers. A missing event falls back to bounded key-state checks. The reader materializes the original pasteboard items and formats on a worker, preserving their order, then rechecks focus, selection and pasteboard version before posting a targeted copy. Cancellation and normal quit allow a posted copy to finish cleanup. The result opens for review because the [pasteboard change count](https://developer.apple.com/documentation/appkit/nspasteboard/changecount) cannot identify the process that wrote it.
+
+The marker and restoration both use [currentHostOnly](https://developer.apple.com/documentation/appkit/nspasteboard/contentsoptions/currenthostonly). The saved formats do not reveal the original sharing policy. The reader checks the version returned by prepareForNewContents before writing. This narrows the race with other writers but cannot make the check and write atomic.
+
+After `./scripts/app.py test` and a signed app build, use a visible desktop with Accessibility and event posting already authorized for that build. Keep the keyboard, pointer and clipboard idle while the owned fixture windows run. These checks cover focus, manual review, ordinary and nonactivating controls, and the clipboard fallback. The transport check injects the selection and verifies one automatic request plus one explicit retry for each API mode. The last command sends a real fixture selection through the production hotkey handler and checks for exactly one HTTP request with the expected text and preset. All requests use a loopback server with test credentials or no credential.
+
+```sh
+mkdir -p TestResults
+out="$(mktemp -d "$PWD/TestResults/selection.XXXXXX")"
+fixture="$(Tests/Tools/build-external-selection-fixture.sh)"
+app="$PWD/dist/dev/BigBang.app"
+runner=".build/app/debug/$(uname -m)/out/Products/Debug/BigBangFixture"
+open -n -W "$app" --args --sticky-input-test --capture-focus-only \
+  --fixture-app "$fixture" --report "$out/capture.json"
+open -n -W "$app" --args --sticky-selection-test \
+  --fixture-app "$fixture" --report "$out/notes.json"
+"$runner" --app "$app/Contents/MacOS/BigBang" --report "$out/transport.json"
+"$runner" --app "$app/Contents/MacOS/BigBang" --selection-fixture "$fixture" --report "$out/loopback.json"
+```
+
+Check `passed` in all four reports. Rebuild the external fixture when its source changes. It covers multiple ranges, a secure field and a transient selection change that returns to the original range. The notes case checks Carbon release, reselection during credential lookup, direct input and marked text. Without `--fixture-app`, the capture-focus case uses only injected selections and owned notes. The clipboard case briefly uses the general pasteboard and skips copying if its snapshot is incomplete. The hotkey loopback case disables clipboard fallback and only forwards the exact fixture text.
+
+For an individual app, open a disposable document with known text. Launch the signed app with `--selection-test --selection-fixture /absolute/path/expected.txt --target-pid PID --no-copy-fallback --report /absolute/path/report.json`. Wait for `ready` and `trusted` in the report, focus the document, select exactly the expected text, then press Control-Option-9. Check `success`, `sourceStillCurrent`, `disposition` and `millisecondsFromShortcut`. This diagnostic never submits a request. Omitting `--no-copy-fallback` permits a temporary copy. Use only synthetic text because the diagnostic can record the fixture's copy metadata.
+
 ### Explicit Live API Diagnosis
 
 Only run this diagnostic with the user's authorization to read the saved Keychain credential and contact their configured service:
