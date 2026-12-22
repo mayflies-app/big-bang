@@ -63,7 +63,7 @@ final class RecorderButton: NSButton {
     var onRecord: ((Shortcut) -> Void)?
     var onRecordingChange: ((Bool) -> Void)?
     var language: AppLanguage = L10n.currentLanguage {
-        didSet { if recording { title = L10n.string("按下快捷键…", language: language) } }
+        didSet { if recording { title = L10n.string(.presetRecordShortcut, language: language) } }
     }
     private var recording = false
     private var hovered = false
@@ -94,7 +94,7 @@ final class RecorderButton: NSButton {
     }
     @objc func beginRecording() {
         guard !recording, let window, window.isKeyWindow, window.makeFirstResponder(self) else { return }
-        previousTitle = title; recording = true; title = L10n.string("按下快捷键…", language: language); needsDisplay = true
+        previousTitle = title; recording = true; title = L10n.string(.presetRecordShortcut, language: language); needsDisplay = true
         // A retained window keeps its first responder when it closes or loses key
         // status. End capture there so shortcuts resume before another window types.
         for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
@@ -217,9 +217,16 @@ private final class RecorderTitleLabel: NSTextField {
     let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
     private enum Field: Hashable { case key, model, endpoint, presetName(UUID), prompt(UUID) }
     private enum Action: Hashable { case preview, add, restore, clear, undoDelete, dismissDeleted, permission, loginSettings, languageChinese, languageEnglish, deleteKey, deletePreset(UUID), movePresetUp(UUID), movePresetDown(UUID), apiResponses, apiChatCompletions }
-    enum Section: String, CaseIterable, Identifiable {
-        case general = "常规"
-        case connection = "模型服务", presets = "处理预设", selection = "文本读取"
+    enum Section: CaseIterable, Identifiable {
+        case general, connection, presets, selection
+        var title: L10n.Key {
+            switch self {
+            case .general: .generalTitle
+            case .connection: .serviceTitle
+            case .presets: .presetTitle
+            case .selection: .readingTitle
+            }
+        }
         var id: Self { self }
         var accessibilityID: String {
             switch self {
@@ -232,18 +239,18 @@ private final class RecorderTitleLabel: NSTextField {
         var symbol: String {
             switch self { case .general: "gearshape"; case .connection: "network"; case .presets: "command"; case .selection: "text.cursor" }
         }
-        var detail: String {
+        var detail: L10n.Key {
             switch self {
-            case .general: "选择显示语言和启动方式。"
-            case .connection: "设置模型连接、生成选项和缓存，查看用量。"
-            case .presets: "为每个预设设置指令和快捷键。"
-            case .selection: "选择如何读取其他应用中的选中文本。"
+            case .general: .generalDetail
+            case .connection: .serviceDetail
+            case .presets: .presetDetail
+            case .selection: .readingDetail
             }
         }
     }
     private var palette: SettingsPalette { .init(dark: colorScheme == .dark) }
-    private func tr(_ value: String) -> String { L10n.string(value, language: editor.draft.language) }
-    private func trFormat(_ value: String, _ argument: String) -> String { L10n.format(value, argument, language: editor.draft.language) }
+    private func tr(_ value: L10n.Key) -> String { L10n.string(value, language: editor.draft.language) }
+    private func trFormat(_ value: L10n.Key, _ argument: String) -> String { L10n.format(value, argument, language: editor.draft.language) }
 
     init(editor: SettingsEditor, demo: @escaping () -> Void, onRecordingChange: @escaping (Bool) -> Void, initialSection: Section = .connection, loginItems: LoginItemController? = nil) {
         self.editor = editor
@@ -261,7 +268,7 @@ private final class RecorderTitleLabel: NSTextField {
                 header
                 Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
                 if let error = editor.error {
-                    Label(tr(error), systemImage: "exclamationmark.circle")
+                    Label(error, systemImage: "exclamationmark.circle")
                         .font(.system(size: 12))
                         .foregroundStyle(Color.red)
                         .fixedSize(horizontal: false, vertical: true)
@@ -338,16 +345,16 @@ private final class RecorderTitleLabel: NSTextField {
                 }
                     .frame(width: 44, height: 44)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(tr("大爆炸应用图标"))
+                    .accessibilityLabel(tr(.appIcon))
                     .accessibilityIdentifier("settings.appIcon")
-                Text(tr("大爆炸")).font(.system(size: 17, weight: .semibold))
+                Text(tr(.appName)).font(.system(size: 17, weight: .semibold))
             }.padding(.horizontal, 20).padding(.top, 34).padding(.bottom, 27)
             VStack(spacing: 5) {
                 ForEach(Section.allCases) { item in
                     Button { section = item } label: {
                         HStack(spacing: 9) {
                             Image(systemName: item.symbol).font(.system(size: 13)).frame(width: 17)
-                            Text(tr(item.rawValue)).font(.system(size: 12, weight: section == item ? .semibold : .regular))
+                            Text(tr(item.title)).font(.system(size: 12, weight: section == item ? .semibold : .regular))
                             Spacer(minLength: 0)
                         }
                         .foregroundStyle(section == item ? palette.text : palette.secondary)
@@ -361,7 +368,7 @@ private final class RecorderTitleLabel: NSTextField {
             }.padding(.horizontal, 10)
             Spacer()
             if let version = appVersion {
-                Text(trFormat("版本 %@", version))
+                Text(trFormat(.appVersion, version))
                     .font(.system(size: 11)).foregroundStyle(palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 20).padding(.bottom, 18)
@@ -373,40 +380,40 @@ private final class RecorderTitleLabel: NSTextField {
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(tr(section.rawValue)).font(.system(size: 21, weight: .semibold))
+                Text(tr(section.title)).font(.system(size: 21, weight: .semibold))
                 Text(tr(section.detail)).font(.system(size: 12)).foregroundStyle(palette.secondary)
             }
             Spacer(minLength: 8)
             Button(action: demo) {
-                Label(tr("预览便签"), systemImage: "rectangle.on.rectangle")
+                Label(tr(.menuPreviewNote), systemImage: "rectangle.on.rectangle")
             }.buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .preview))
                 .focused($focusedAction, equals: .preview)
-                .help(tr("预览便签")).accessibilityLabel(tr("预览便签"))
+                .help(tr(.menuPreviewNote)).accessibilityLabel(tr(.menuPreviewNote))
                 .accessibilityIdentifier("settings.preview")
         }.padding(.horizontal, 28).padding(.vertical, 23)
     }
 
     private var generalPane: some View {
         VStack(alignment: .leading, spacing: 28) {
-            field(tr("界面语言"), detail: tr("立即更新界面和默认预设，保留自定义内容。")) {
+            field(tr(.generalLanguage), detail: tr(.generalLanguageDetail)) {
                 HStack(spacing: 3) {
-                    languageButton(.simplifiedChinese, title: "简体中文", action: .languageChinese, identifier: "settings.language.zh-Hans")
-                    languageButton(.english, title: "English", action: .languageEnglish, identifier: "settings.language.en")
+                    languageButton(.simplifiedChinese, action: .languageChinese, identifier: "settings.language.zh-Hans")
+                    languageButton(.english, action: .languageEnglish, identifier: "settings.language.en")
                 }.padding(3)
                     .background(palette.field, in: RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.border).allowsHitTesting(false))
-                    .accessibilityElement(children: .contain).accessibilityLabel(tr("界面语言"))
+                    .accessibilityElement(children: .contain).accessibilityLabel(tr(.generalLanguage))
             }
             Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 7) {
-                    Text(tr("登录时启动")).font(.system(size: 13, weight: .semibold))
-                    Text(tr("登录 Mac 时自动打开大爆炸。"))
+                    Text(tr(.loginTitle)).font(.system(size: 13, weight: .semibold))
+                    Text(tr(.loginDetail))
                         .font(.system(size: 12)).foregroundStyle(palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                Toggle(tr("登录时启动"), isOn: Binding(get: { loginItems.isEnabled }, set: { loginItems.setEnabled($0) }))
+                Toggle(tr(.loginTitle), isOn: Binding(get: { loginItems.isEnabled }, set: { loginItems.setEnabled($0) }))
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     .disabled(!loginItems.canToggle)
                     .accessibilityIdentifier("settings.launchAtLogin")
@@ -416,13 +423,13 @@ private final class RecorderTitleLabel: NSTextField {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("settings.launchAtLogin.status")
                 if loginItems.status == .requiresApproval {
-                    Button(tr("打开登录项设置")) { loginItems.openSystemSettings() }
+                    Button(tr(.loginOpenSettings)) { loginItems.openSystemSettings() }
                         .buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .loginSettings))
                         .focused($focusedAction, equals: .loginSettings)
                         .accessibilityIdentifier("settings.launchAtLogin.openSettings")
                 }
-                if let error = loginItems.error {
-                    Label(tr(error), systemImage: "exclamationmark.circle")
+                if let key = loginItems.errorKey {
+                    Label(tr(key), systemImage: "exclamationmark.circle")
                         .font(.system(size: 12)).foregroundStyle(Color.red)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("settings.launchAtLogin.error")
@@ -431,17 +438,17 @@ private final class RecorderTitleLabel: NSTextField {
         }
     }
 
-    private var loginStatusDescription: String {
+    private var loginStatusDescription: L10n.Key {
         switch loginItems.status {
-        case .enabled: "已启用登录时启动。"
-        case .disabled: "登录时启动已关闭。"
-        case .requiresApproval: "请在系统设置的登录项中允许大爆炸启动。"
-        case .unavailable: "请从应用程序文件夹运行已安装的大爆炸，以设置登录时启动。"
+        case .enabled: .loginEnabled
+        case .disabled: .loginDisabled
+        case .requiresApproval: .loginApprovalRequired
+        case .unavailable: .loginInstallRequired
         }
     }
 
-    private func languageButton(_ language: AppLanguage, title: String, action: Action, identifier: String) -> some View {
-        Button { editor.changeLanguage(to: language); loginItems.refresh() } label: { Text(title).frame(maxWidth: .infinity) }
+    private func languageButton(_ language: AppLanguage, action: Action, identifier: String) -> some View {
+        Button { editor.changeLanguage(to: language); loginItems.refresh() } label: { Text(language.title).frame(maxWidth: .infinity) }
             .buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == action, selected: editor.draft.language == language, segmented: true))
             .focused($focusedAction, equals: action)
             .accessibilityAddTraits(editor.draft.language == language ? .isSelected : [])
@@ -452,16 +459,16 @@ private final class RecorderTitleLabel: NSTextField {
 
     private var connectionPane: some View {
         VStack(alignment: .leading, spacing: 23) {
-            Text(tr("服务连接")).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
-            field(tr("API 基础地址"), detail: tr("填写服务提供的基础地址，省略 /responses 或 /chat/completions。")) {
-                TextField(tr("API 基础地址"), text: $editor.draft.apiBaseURL,
+            Text(tr(.connectionTitle)).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            field(tr(.connectionBaseURL), detail: tr(.connectionBaseURLDetail)) {
+                TextField(tr(.connectionBaseURL), text: $editor.draft.apiBaseURL,
                     prompt: Text("https://api.openai.com/v1").foregroundStyle(palette.secondary))
                     .modifier(SettingsInputSurface(palette: palette, focused: focusedField == .endpoint))
                     .focused($focusedField, equals: .endpoint)
-                    .accessibilityLabel(tr("API 基础地址"))
+                    .accessibilityLabel(tr(.connectionBaseURL))
                     .accessibilityIdentifier("settings.endpoint")
             }
-            field(tr("API 类型")) {
+            field(tr(.connectionType)) {
                 HStack(spacing: 3) {
                     ForEach(APIMode.allCases) { mode in
                         Button { editor.draft.apiMode = mode } label: {
@@ -477,40 +484,40 @@ private final class RecorderTitleLabel: NSTextField {
                 }.padding(3)
                     .background(palette.field, in: RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.border).allowsHitTesting(false))
-                    .accessibilityElement(children: .contain).accessibilityLabel(tr("API 类型"))
+                    .accessibilityElement(children: .contain).accessibilityLabel(tr(.connectionType))
             }
-            field(tr("模型名称"), detail: tr("填写服务提供的模型 ID。")) {
-                TextField(tr("模型名称"), text: $editor.draft.model,
-                    prompt: Text(tr("模型名称")).foregroundStyle(palette.secondary))
+            field(tr(.connectionModel), detail: tr(.connectionModelDetail)) {
+                TextField(tr(.connectionModel), text: $editor.draft.model,
+                    prompt: Text(tr(.connectionModel)).foregroundStyle(palette.secondary))
                     .modifier(SettingsInputSurface(palette: palette, focused: focusedField == .model))
-                    .focused($focusedField, equals: .model).accessibilityLabel(tr("模型名称"))
+                    .focused($focusedField, equals: .model).accessibilityLabel(tr(.connectionModel))
                     .accessibilityIdentifier("settings.model")
             }
-            field(tr("API 密钥"), detail: editor.hasKey ? tr("留空沿用已保存的密钥，输入新密钥即可替换。无需密钥时，请删除已保存的密钥。") : tr("密钥保存在系统钥匙串中。服务无需密钥时可留空。")) {
+            field(tr(.connectionKey), detail: editor.hasKey ? tr(.connectionReplaceKeyDetail) : tr(.connectionKeyDetail)) {
                 HStack(spacing: 10) {
-                    SecureField(tr("API 密钥"), text: $editor.apiKeyInput, prompt: Text(""))
+                    SecureField(tr(.connectionKey), text: $editor.apiKeyInput, prompt: Text(""))
                         .overlay(alignment: .leading) {
                             if editor.apiKeyInput.isEmpty {
-                                Text(editor.hasKey ? tr("已保存在钥匙串") : tr("输入密钥"))
+                                Text(editor.hasKey ? tr(.connectionSavedKey) : tr(.connectionEnterKey))
                                     .foregroundStyle(palette.secondary)
                                     .allowsHitTesting(false).accessibilityHidden(true)
                             }
                         }
                         .modifier(SettingsInputSurface(palette: palette, focused: focusedField == .key))
-                        .focused($focusedField, equals: .key).accessibilityLabel(tr("API 密钥"))
+                        .focused($focusedField, equals: .key).accessibilityLabel(tr(.connectionKey))
                         .accessibilityIdentifier("settings.key")
                     if editor.hasKey {
                         Button { editor.deleteCredential() } label: {
                             Image(systemName: "trash").frame(width: 16)
                         }.buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .deleteKey))
                             .focused($focusedAction, equals: .deleteKey)
-                            .help(tr("删除已保存的密钥")).accessibilityLabel(tr("删除已保存的密钥"))
+                            .help(tr(.connectionDeleteKey)).accessibilityLabel(tr(.connectionDeleteKey))
                     }
                 }
             }
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "lock.shield").font(.system(size: 12)).padding(.top, 1)
-                Text(tr("请求会将预设指令、原文和已保存的密钥发送到上述地址。"))
+                Text(tr(.connectionRequestDetail))
                     .fixedSize(horizontal: false, vertical: true)
             }.font(.system(size: 11)).foregroundStyle(palette.secondary).padding(.top, 1)
             Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
@@ -522,24 +529,24 @@ private final class RecorderTitleLabel: NSTextField {
         }
     }
 
-    private var cacheScopeDetail: String {
+    private var cacheScopeDetail: L10n.Key {
         switch editor.draft.resultCache {
-        case .off: "settings.cache.off.detail"
-        case .note: "settings.cache.note.detail"
-        case .shared: "settings.cache.shared.detail"
+        case .off: .cacheOffDetail
+        case .note: .cacheNoteDetail
+        case .shared: .cacheSharedDetail
         }
     }
 
     private var cacheOptions: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(tr("缓存设置")).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text(tr(.cacheTitle)).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
             HStack {
-                Text(tr("本地结果缓存")).accessibilityHidden(true)
+                Text(tr(.cacheScope)).accessibilityHidden(true)
                 Spacer()
-                Picker(tr("本地结果缓存"), selection: $editor.draft.resultCache) {
-                    Text(tr("关闭")).tag(ResultCacheMode.off)
-                    Text(tr("仅此便签")).tag(ResultCacheMode.note)
-                    Text(tr("所有便签")).tag(ResultCacheMode.shared)
+                Picker(tr(.cacheScope), selection: $editor.draft.resultCache) {
+                    Text(tr(.commonOff)).tag(ResultCacheMode.off)
+                    Text(tr(.cacheNote)).tag(ResultCacheMode.note)
+                    Text(tr(.cacheShared)).tag(ResultCacheMode.shared)
                 }
                 .labelsHidden().frame(width: 180)
                 .accessibilityIdentifier("settings.resultCache")
@@ -549,13 +556,13 @@ private final class RecorderTitleLabel: NSTextField {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("settings.cache.scopeDetail")
             HStack {
-                Text(tr("长文缓存优化（实验性）")).accessibilityHidden(true)
+                Text(tr(.cacheLongText)).accessibilityHidden(true)
                 Spacer()
-                Toggle(tr("长文缓存优化（实验性）"), isOn: $editor.draft.sharedDocumentPrefix)
+                Toggle(tr(.cacheLongText), isOn: $editor.draft.sharedDocumentPrefix)
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     .accessibilityIdentifier("settings.sharedDocumentPrefix")
             }
-            Text(tr("在翻译、解释和总结之间切换时，服务端可能复用同一篇长文的缓存。仅适用于默认指令和至少 4,096 字节的原文，可能影响生成结果。"))
+            Text(tr(.cacheLongTextDetail))
                 .font(.system(size: 11)).foregroundStyle(palette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -563,28 +570,28 @@ private final class RecorderTitleLabel: NSTextField {
 
     private var generationOptions: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(tr("生成选项")).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text(tr(.generationTitle)).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
             HStack {
-                Text(tr("流式输出")).accessibilityHidden(true)
+                Text(tr(.generationStream)).accessibilityHidden(true)
                 Spacer()
-                Toggle(tr("流式输出"), isOn: $editor.draft.streaming)
+                Toggle(tr(.generationStream), isOn: $editor.draft.streaming)
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     .accessibilityIdentifier("settings.streaming")
             }
             if editor.draft.streaming && editor.draft.apiMode == .chatCompletions && !editor.draft.usesOfficialOpenAIAPI {
                 HStack {
-                    Text(tr("请求流式用量")).accessibilityHidden(true)
+                    Text(tr(.generationStreamUsage)).accessibilityHidden(true)
                     Spacer()
-                    Toggle(tr("请求流式用量"), isOn: $editor.draft.includeStreamUsage)
+                    Toggle(tr(.generationStreamUsage), isOn: $editor.draft.includeStreamUsage)
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                         .accessibilityIdentifier("settings.includeStreamUsage")
                 }
-                Text(tr("如果看不到用量，请先确认服务支持 stream_options.include_usage 再开启。若请求被拒绝，请关闭后重试。"))
+                Text(tr(.generationStreamUsageDetail))
                     .font(.system(size: 11)).foregroundStyle(palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             reasoningControls($editor.draft.reasoning, prefix: "settings")
-            Text(tr("不确定时选“服务默认”。提高推理等级可能增加等待时间和费用。"))
+            Text(tr(.effortDetail))
                 .font(.system(size: 11)).foregroundStyle(palette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -595,27 +602,27 @@ private final class RecorderTitleLabel: NSTextField {
         return Group {
             if editor.draft.allowsThinkingExtension {
                 HStack {
-                    Text(tr("思考模式")).accessibilityHidden(true)
+                    Text(tr(.generationThinking)).accessibilityHidden(true)
                     Spacer()
-                    Picker(tr("思考模式"), selection: Binding(
+                    Picker(tr(.generationThinking), selection: Binding(
                         get: { effectiveThinking },
                         set: { settings.wrappedValue.thinking = $0 }
                     )) {
-                        Text(tr("服务默认")).tag(ThinkingMode.automatic)
-                        Text(tr("开启")).tag(ThinkingMode.enabled)
+                        Text(tr(.generationDefault)).tag(ThinkingMode.automatic)
+                        Text(tr(.commonOn)).tag(ThinkingMode.enabled)
                             .disabled(settings.wrappedValue.effort == .none)
-                        Text(tr("关闭")).tag(ThinkingMode.disabled)
+                        Text(tr(.commonOff)).tag(ThinkingMode.disabled)
                     }
                     .labelsHidden().frame(width: 180)
                     .accessibilityIdentifier("\(prefix).thinking")
                 }
             }
             HStack {
-                Text(tr("推理等级")).accessibilityHidden(true)
+                Text(tr(.effortTitle)).accessibilityHidden(true)
                 Spacer()
-                Picker(tr("推理等级"), selection: settings.effort) {
+                Picker(tr(.effortTitle), selection: settings.effort) {
                     ForEach(ReasoningEffort.allCases, id: \.self) { effort in
-                        Text(effort == .automatic ? tr("服务默认") : effort == .none ? tr("关闭推理") : effort.rawValue)
+                        Text(effort.title(language: editor.draft.language))
                             .tag(effort)
                             .disabled(effort == .none && effectiveThinking == .enabled)
                     }
@@ -630,94 +637,94 @@ private final class RecorderTitleLabel: NSTextField {
     private var presetsPane: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 8) {
-                Button { restorePresets() } label: { Text(tr("恢复默认预设")) }
+                Button { restorePresets() } label: { Text(tr(.presetRestore)) }
                     .buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .restore))
                     .focused($focusedAction, equals: .restore)
-                    .help(tr("补回缺失的默认预设，保留现有预设及修改。"))
+                    .help(tr(.presetRestoreDetail))
                     .accessibilityIdentifier("settings.preset.restore")
-                Button { confirmingClear = true } label: { Text(tr("清空预设")) }
+                Button { confirmingClear = true } label: { Text(tr(.presetClear)) }
                     .buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .clear))
                     .focused($focusedAction, equals: .clear)
                     .disabled(editor.draft.presets.isEmpty)
                     .accessibilityIdentifier("settings.preset.clear")
-                    .alert(tr("清空所有预设？"), isPresented: $confirmingClear) {
-                        Button(tr("取消"), role: .cancel) {}
-                        Button(tr("清空预设"), role: .destructive) {
+                    .alert(tr(.presetClearTitle), isPresented: $confirmingClear) {
+                        Button(tr(.commonCancel), role: .cancel) {}
+                        Button(tr(.presetClear), role: .destructive) {
                             if editor.clearPresets() {
                                 focusedField = nil
                                 focusedAction = .undoDelete
                             }
                         }
                     } message: {
-                        Text(tr("将移除所有预设和快捷键。添加或恢复预设、退出应用或关闭撤销提示后，将无法撤销。"))
+                        Text(tr(.presetClearDetail))
                     }
                 Spacer()
-                Button { addPreset() } label: { Label(tr("添加预设"), systemImage: "plus") }
+                Button { addPreset() } label: { Label(tr(.presetAdd), systemImage: "plus") }
                     .buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .add))
                     .focused($focusedAction, equals: .add)
                     .accessibilityIdentifier("settings.preset.add")
             }
-            Text(editor.draft.presets.isEmpty ? tr("添加预设或恢复默认预设即可使用快捷键。") : tr("恢复默认预设只会补回缺失项，保留已有修改。"))
+            Text(editor.draft.presets.isEmpty ? tr(.presetEmptyDetail) : tr(.presetRestoreDetail))
                 .font(.system(size: 11)).foregroundStyle(palette.secondary)
             ForEach(editor.draft.presets) { preset in
                 let presetBinding = binding(for: preset)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
-                        TextField(tr("预设名称"), text: presetBinding.name,
-                            prompt: Text(tr("预设名称")).foregroundStyle(palette.secondary))
+                        TextField(tr(.presetName), text: presetBinding.name,
+                            prompt: Text(tr(.presetName)).foregroundStyle(palette.secondary))
                             .font(.system(size: 13, weight: .medium))
                             .modifier(SettingsInputSurface(palette: palette, focused: focusedField == .presetName(preset.id)))
                             .focused($focusedField, equals: .presetName(preset.id))
-                            .accessibilityLabel(tr("预设名称"))
+                            .accessibilityLabel(tr(.presetName))
                             .accessibilityIdentifier("settings.preset.\(preset.id).name")
                         ShortcutRecorder(shortcut: presetBinding.shortcut, palette: palette, language: editor.draft.language, onRecordingChange: onRecordingChange)
                             .frame(width: 104, height: 36)
-                            .accessibilityLabel(trFormat("%@的快捷键", preset.name))
+                            .accessibilityLabel(trFormat(.presetShortcutLabel, preset.name))
                             .accessibilityIdentifier("settings.preset.\(preset.id).shortcut")
                         Button { deletePreset(preset.id) } label: {
                             Image(systemName: "trash").frame(width: 16)
                         }.buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .deletePreset(preset.id)))
                             .focused($focusedAction, equals: .deletePreset(preset.id))
-                            .help(tr("删除预设")).accessibilityLabel(trFormat("删除%@预设", preset.name))
+                            .help(tr(.presetDelete)).accessibilityLabel(trFormat(.presetDeleteLabel, preset.name))
                             .accessibilityIdentifier("settings.preset.\(preset.id).delete")
                     }
                     HStack(spacing: 6) {
-                        Text(tr("处理指令")).font(.system(size: 11, weight: .medium)).foregroundStyle(palette.secondary)
+                        Text(tr(.presetInstructions)).font(.system(size: 11, weight: .medium)).foregroundStyle(palette.secondary)
                         Spacer()
                         Button { _ = editor.movePreset(id: preset.id, by: -1) } label: {
                             Image(systemName: "arrow.up").frame(width: 16)
                         }.buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .movePresetUp(preset.id)))
                             .focused($focusedAction, equals: .movePresetUp(preset.id))
                             .disabled(!canMovePreset(preset.id, by: -1))
-                            .help(tr("上移预设")).accessibilityLabel(trFormat("上移%@预设", preset.name))
+                            .help(tr(.presetMoveUp)).accessibilityLabel(trFormat(.presetMoveUpLabel, preset.name))
                             .accessibilityIdentifier("settings.preset.\(preset.id).moveUp")
                         Button { _ = editor.movePreset(id: preset.id, by: 1) } label: {
                             Image(systemName: "arrow.down").frame(width: 16)
                         }.buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .movePresetDown(preset.id)))
                             .focused($focusedAction, equals: .movePresetDown(preset.id))
                             .disabled(!canMovePreset(preset.id, by: 1))
-                            .help(tr("下移预设")).accessibilityLabel(trFormat("下移%@预设", preset.name))
+                            .help(tr(.presetMoveDown)).accessibilityLabel(trFormat(.presetMoveDownLabel, preset.name))
                             .accessibilityIdentifier("settings.preset.\(preset.id).moveDown")
                     }
                     SettingsTextEditor(text: presetBinding.prompt, focused: focusBinding(for: .prompt(preset.id)),
-                        palette: palette, label: trFormat("%@的处理指令", preset.name),
+                        palette: palette, label: trFormat(.presetInstructionsLabel, preset.name),
                         identifier: "settings.preset.\(preset.id).prompt")
                         .frame(height: 92).padding(8)
                         .modifier(SettingsFieldOutline(palette: palette, focused: focusedField == .prompt(preset.id)))
                     HStack(spacing: 22) {
-                        Toggle(tr("直接输入"), isOn: presetBinding.directInput)
+                        Toggle(tr(.presetDirectInput), isOn: presetBinding.directInput)
                             .toggleStyle(.switch).controlSize(.small)
-                            .help(tr("按快捷键直接打开输入框，不读取选中文本。"))
-                            .accessibilityLabel(trFormat("%@的直接输入", preset.name))
-                            .accessibilityHint(tr("按快捷键直接打开输入框，不读取选中文本。"))
+                            .help(tr(.presetDirectInputDetail))
+                            .accessibilityLabel(trFormat(.presetDirectInputLabel, preset.name))
+                            .accessibilityHint(tr(.presetDirectInputDetail))
                             .accessibilityIdentifier("settings.preset.\(preset.id).directInput")
                         HStack(spacing: 8) {
-                            Text(tr("单独设置推理")).accessibilityHidden(true)
-                            Toggle(tr("单独设置推理"), isOn: presetBinding.customReasoning)
+                            Text(tr(.presetCustomReasoning)).accessibilityHidden(true)
+                            Toggle(tr(.presetCustomReasoning), isOn: presetBinding.customReasoning)
                                 .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                                .help(tr("关闭后使用全局推理设置，并保留此预设的选择。"))
-                                .accessibilityLabel(trFormat("%@的独立推理设置", preset.name))
-                                .accessibilityHint(tr("关闭后使用全局推理设置，并保留此预设的选择。"))
+                                .help(tr(.presetCustomReasoningDetail))
+                                .accessibilityLabel(trFormat(.presetCustomReasoningLabel, preset.name))
+                                .accessibilityHint(tr(.presetCustomReasoningDetail))
                                 .accessibilityIdentifier("settings.preset.\(preset.id).customReasoning")
                         }
                     }
@@ -730,7 +737,7 @@ private final class RecorderTitleLabel: NSTextField {
                 }
             }
             if !editor.draft.presets.isEmpty {
-                Text(tr("点按快捷键，再按包含 ⌃、⌥ 或 ⌘ 的组合键。按 Esc 取消。"))
+                Text(tr(.presetShortcutDetail))
                     .font(.system(size: 11)).foregroundStyle(palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -739,11 +746,11 @@ private final class RecorderTitleLabel: NSTextField {
 
     private var deletedPresetNotice: some View {
         HStack(spacing: 10) {
-            Text(editor.lastDeletedPreset.map { trFormat("已删除“%@”", $0.name) } ?? tr("已清空预设"))
+            Text(editor.lastDeletedPreset.map { trFormat(.presetDeleted, $0.name) } ?? tr(.presetCleared))
                 .font(.system(size: 12)).lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("settings.preset.deleted.notice")
-            Button(tr("撤销删除")) { undoDeletePreset() }
+            Button(tr(.presetUndoDelete)) { undoDeletePreset() }
                 .buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .undoDelete))
                 .focused($focusedAction, equals: .undoDelete)
                 .accessibilityIdentifier("settings.preset.undoDelete")
@@ -752,7 +759,7 @@ private final class RecorderTitleLabel: NSTextField {
             }
             .buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .dismissDeleted))
             .focused($focusedAction, equals: .dismissDeleted)
-            .help(tr("关闭撤销提示")).accessibilityLabel(tr("关闭撤销提示"))
+            .help(tr(.presetDismissUndo)).accessibilityLabel(tr(.presetDismissUndo))
             .accessibilityIdentifier("settings.preset.dismissDeleted")
         }
         .padding(.horizontal, 28).padding(.vertical, 10)
@@ -763,18 +770,18 @@ private final class RecorderTitleLabel: NSTextField {
     private var selectionPane: some View {
         VStack(alignment: .leading, spacing: 28) {
             VStack(alignment: .leading, spacing: 14) {
-                Text(tr("辅助功能权限")).font(.system(size: 13, weight: .semibold))
+                Text(tr(.readingPermission)).font(.system(size: 13, weight: .semibold))
                 HStack(spacing: 12) {
                     Image(systemName: trusted ? "checkmark.circle.fill" : "lock.circle")
                         .font(.system(size: 24)).foregroundStyle(trusted ? palette.accent : palette.secondary)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(trusted ? tr("已授权") : tr("需要授权")).font(.system(size: 13, weight: .medium))
-                        Text(tr("允许大爆炸读取你在其他应用中选中的文本。"))
+                        Text(trusted ? tr(.readingGranted) : tr(.readingPermissionRequired)).font(.system(size: 13, weight: .medium))
+                        Text(tr(.readingPermissionDetail))
                             .font(.system(size: 11)).foregroundStyle(palette.secondary)
                     }
                     Spacer(minLength: 4)
                     if !trusted {
-                        Button(tr("打开系统设置")) { requestPermission() }
+                        Button(tr(.readingOpenSettings)) { requestPermission() }
                             .buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .permission))
                             .focused($focusedAction, equals: .permission)
                     }
@@ -783,13 +790,13 @@ private final class RecorderTitleLabel: NSTextField {
             Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 7) {
-                    Text(tr("使用剪贴板读取")).font(.system(size: 13, weight: .semibold))
-                    Text(tr("无法直接读取选中文本时，自动按 ⌘C 复制，随后恢复剪贴板。"))
+                    Text(tr(.readingClipboard)).font(.system(size: 13, weight: .semibold))
+                    Text(tr(.readingClipboardDetail))
                         .font(.system(size: 12)).foregroundStyle(palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                Toggle(tr("使用剪贴板读取"), isOn: $editor.draft.copyFallback)
+                Toggle(tr(.readingClipboard), isOn: $editor.draft.copyFallback)
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     .accessibilityIdentifier("settings.copyFallback")
             }
@@ -865,48 +872,48 @@ typealias SettingsPalette = MacAppSettingsPalette
         self.palette = palette
     }
 
-    private func tr(_ key: String) -> String { L10n.string(key, language: language) }
+    private func tr(_ key: L10n.Key) -> String { L10n.string(key, language: language) }
 
     var body: some View {
         let stats = cache.statistics
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(tr("用量统计")).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text(tr(.usageTitle)).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button(tr("清除本地缓存并重置统计")) { cache.reset() }
+                Button(tr(.usageReset)) { cache.reset() }
                     .buttonStyle(SettingsButtonStyle(palette: palette, focused: resetFocused))
                     .focused($resetFocused)
                     .accessibilityIdentifier("settings.cache.reset")
             }
             Grid(horizontalSpacing: 24, verticalSpacing: 8) {
                 GridRow {
-                    metric("本地缓存命中次数", stats.localHits.formatted(), "localHits")
-                    metric("合并请求次数", stats.coalescedRequests.formatted(), "coalescedRequests")
+                    metric(.usageLocalHits, stats.localHits.formatted(), "localHits")
+                    metric(.usageCombined, stats.coalescedRequests.formatted(), "coalescedRequests")
                 }
                 GridRow {
-                    metric("API 请求成功次数", stats.completedRequests.formatted(), "completedRequests")
+                    metric(.usageRequests, stats.completedRequests.formatted(), "completedRequests")
                         .gridCellColumns(2)
                 }
                 GridRow {
-                    metric("输入 Token", stats.inputTokens?.formatted(), "inputTokens")
-                    metric("输出 Token", stats.outputTokens?.formatted(), "outputTokens")
+                    metric(.usageInputTokens, stats.inputTokens?.formatted(), "inputTokens")
+                    metric(.usageOutputTokens, stats.outputTokens?.formatted(), "outputTokens")
                 }
                 GridRow {
-                    metric("已缓存的输入 Token", stats.cachedTokens?.formatted(), "cachedTokens")
-                    metric("服务端缓存命中率", stats.hitRate?.formatted(.percent.precision(.fractionLength(1))), "hitRate")
+                    metric(.usageCachedTokens, stats.cachedTokens?.formatted(), "cachedTokens")
+                    metric(.usageHitRate, stats.hitRate?.formatted(.percent.precision(.fractionLength(1))), "hitRate")
                 }
                 GridRow {
-                    metric("平均首字等待时间", stats.averageFirstTextMS.map { $0.formatted() + " ms" }, "firstText")
-                    metric("平均请求耗时", stats.averageDurationMS.map { $0.formatted() + " ms" }, "duration")
+                    metric(.usageFirstText, stats.averageFirstTextMS.map { L10n.format(.usageMilliseconds, $0.formatted(), language: language) }, "firstText")
+                    metric(.usageDuration, stats.averageDurationMS.map { L10n.format(.usageMilliseconds, $0.formatted(), language: language) }, "duration")
                 }
             }
-            Text(tr("统计从启动或上次重置开始。“—”表示暂无数据。服务端缓存命中率按输入 Token 占比计算，仅包括返回缓存数据的请求。"))
+            Text(tr(.usageDetail))
                 .font(.system(size: 11)).foregroundStyle(palette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func metric(_ label: String, _ value: String?, _ identifier: String) -> some View {
+    private func metric(_ label: L10n.Key, _ value: String?, _ identifier: String) -> some View {
         HStack {
             Text(tr(label)).foregroundStyle(palette.secondary)
             Spacer(minLength: 4)

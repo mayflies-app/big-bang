@@ -33,8 +33,8 @@ enum Keychain {
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw failure(status) }
     }
-    private static func failure(_ status: OSStatus) -> ValidationError {
-        ValidationError(format: "钥匙串操作失败（%@）。请检查系统钥匙串授权。", arguments: [String(status)])
+    private static func failure(_ status: OSStatus) -> AppError {
+        AppError(.errorKeychain, String(status))
     }
 }
 
@@ -50,7 +50,7 @@ enum Keychain {
                 let saved = try JSONDecoder().decode(Configuration.self, from: data)
                 try saved.validate()
                 configuration = saved
-            } catch { loadError = L10n.format("保存的设置无法读取，已使用默认预设。%@", error.localizedDescription, language: configuration.language) }
+            } catch { loadError = L10n.format(.errorSettings, error.localizedDescription, language: configuration.language) }
         }
         L10n.currentLanguage = configuration.language
     }

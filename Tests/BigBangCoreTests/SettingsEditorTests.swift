@@ -10,7 +10,7 @@ import Combine
     var didSave: ((String) -> Void)?
     var fail = false
     func save(_ configuration: Configuration, _ key: String) throws {
-        if fail { throw ValidationError("保存失败") }
+        if fail { throw AppError.literal("保存失败") }
         try configuration.validate()
         self.configuration = configuration; writes += 1
         if !key.isEmpty { self.key = key; keyWrites += 1 }
@@ -109,7 +109,7 @@ final class SettingsEditorTests: XCTestCase {
         let form = sink.editor()
         let rejected = expectation(description: "An invalid endpoint reports a validation error")
         rejected.assertForOverFulfill = true
-        let errorObservation = form.$error.dropFirst().compactMap { $0 }.sink { _ in rejected.fulfill() }
+        let errorObservation = form.$failure.dropFirst().compactMap { $0 }.sink { _ in rejected.fulfill() }
         defer { errorObservation.cancel() }
         form.draft.apiBaseURL = "https://"
         await fulfillment(of: [rejected], timeout: 2)

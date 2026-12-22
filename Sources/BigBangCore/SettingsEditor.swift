@@ -19,7 +19,8 @@ import Combine
     }
     @Published public var apiKeyInput = "" { didSet { if oldValue != apiKeyInput { scheduleSave() } } }
     @Published public var hasKey: Bool
-    @Published public var error: String?
+    @Published public var failure: AppError?
+    public var error: String? { failure?.message(language: draft.language) }
     @Published public private(set) var lastDeletedPreset: Preset?
     private let save: (Configuration, String) throws -> Void
     private let deleteKey: () throws -> Void
@@ -57,12 +58,12 @@ import Combine
             try candidate.validate()
             let key = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
             let keyChanged = !savingPresetTransaction && !key.isEmpty && key != savedKeyInput
-            guard candidate != saved || keyChanged else { error = nil; return }
+            guard candidate != saved || keyChanged else { failure = nil; return }
             try save(candidate, keyChanged ? key : "")
             saved = candidate
             if keyChanged { savedKeyInput = key; hasKey = true }
-            error = nil
-        } catch { self.error = error.localizedDescription }
+            failure = nil
+        } catch { failure = AppError(catching: error) }
     }
     /// Adds a custom preset with a free shortcut, keeping an undoable shortcut free when possible.
     @discardableResult public func addPreset() -> UUID? {
@@ -70,11 +71,11 @@ import Combine
         let available = Self.presetShortcutCandidates.filter { !occupied.contains($0.identity) }
         let deletedShortcut = lastDeletedPreset?.shortcut.identity
         guard let shortcut = available.first(where: { $0.identity != deletedShortcut }) ?? available.first else {
-            error = L10n.string("没有可用的预设快捷键，请先释放一个 Control + Option 数字组合。", language: draft.language)
+            failure = AppError(.presetNoShortcut)
             return nil
         }
-        let preset = Preset(name: L10n.string("新预设", language: draft.language),
-                            prompt: L10n.string("请处理用户提供的文本。", language: draft.language), shortcut: shortcut)
+        let preset = Preset(name: L10n.string(.presetNewName, language: draft.language),
+                            prompt: L10n.string(.presetNewInstructions, language: draft.language), shortcut: shortcut)
         var candidate = draft
         candidate.presets.append(preset)
         return persistPresetTransaction(candidate) ? preset.id : nil
@@ -113,13 +114,13 @@ import Combine
         var candidate = draft
         if let existingIndex = candidate.presets.firstIndex(where: { $0.id == preset.id }) {
             guard let restoredDeletedPreset, candidate.presets[existingIndex] == restoredDeletedPreset else {
-                error = L10n.string("无法撤销删除：此预设已存在。", language: draft.language)
+                failure = AppError(.presetAlreadyExists)
                 return nil
             }
             candidate.presets.remove(at: existingIndex)
         }
         guard !candidate.presets.contains(where: { $0.shortcut.identity == preset.shortcut.identity }) else {
-            error = L10n.string("无法撤销删除：原快捷键已被其他预设使用，请先更改该快捷键。", language: draft.language)
+            failure = AppError(.presetShortcutTaken)
             return nil
         }
         candidate.presets.insert(preset, at: min(index, candidate.presets.count))
@@ -134,7 +135,7 @@ import Combine
         restoredDeletedPreset = nil
     }
     private func persistPresetTransaction(_ candidate: Configuration) -> Bool {
-        do { try candidate.validate() } catch { self.error = error.localizedDescription; return false }
+        do { try candidate.validate() } catch { failure = AppError(catching: error); return false }
         let previousDraft = draft
         savingPresetTransaction = true
         defer {
@@ -145,7 +146,7 @@ import Combine
         }
         draft = candidate
         flush() // Content-only replacements also require one synchronous, rollback-capable save.
-        guard error == nil else { draft = previousDraft; return false }
+        guard failure == nil else { draft = previousDraft; return false }
         if !candidate.presets.isEmpty && !clearedPresets.isEmpty { clearedPresets = [] }
         return true
     }
@@ -186,7 +187,7 @@ import Combine
             guard !candidate.presets.contains(where: { $0.builtIn == preset.builtIn || $0.id == preset.id }) else { continue }
             if occupied.contains(preset.shortcut.identity) {
                 guard let available = Self.presetShortcutCandidates.first(where: { !occupied.contains($0.identity) }) else {
-                    error = L10n.string("没有可用的恢复快捷键，请先释放一个 Control + Option 数字组合。", language: candidate.language)
+                    failure = AppError(.presetNoRecoveryShortcut)
                     return []
                 }
                 preset.shortcut = available
@@ -215,9 +216,9 @@ import Combine
         do {
             try deleteKey()
             deletingKey = true; apiKeyInput = ""; deletingKey = false
-            savedKeyInput = ""; hasKey = false; error = nil
+            savedKeyInput = ""; hasKey = false; failure = nil
             flush()
-        } catch { self.error = error.localizedDescription }
+        } catch { failure = AppError(catching: error) }
     }
     deinit { pending?.cancel() }
 }

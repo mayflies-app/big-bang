@@ -79,7 +79,7 @@ final class LoginItemControllerTests: XCTestCase {
         XCTAssertEqual(controller.status, .requiresApproval)
         XCTAssertTrue(controller.isEnabled)
         XCTAssertTrue(controller.canToggle)
-        XCTAssertNil(controller.error)
+        XCTAssertNil(controller.errorKey)
         controller.openSystemSettings()
         XCTAssertEqual(manager.settingsCalls, 1)
         controller.setEnabled(false)
@@ -102,38 +102,38 @@ final class LoginItemControllerTests: XCTestCase {
 
     @MainActor func testFailedRegistrationReportsActualDisabledState() {
         let manager = LoginItemFake()
-        manager.registerFailure = ValidationError("mock registration failure")
+        manager.registerFailure = AppError.literal("mock registration failure")
         let controller = LoginItemController(manager: manager)
         controller.setEnabled(true)
         XCTAssertEqual(controller.status, .disabled)
         XCTAssertFalse(controller.isEnabled)
-        XCTAssertNotNil(controller.error)
+        XCTAssertNotNil(controller.errorKey)
         manager.registerFailure = nil
         controller.setEnabled(true)
         XCTAssertEqual(controller.status, .enabled)
-        XCTAssertNil(controller.error)
+        XCTAssertNil(controller.errorKey)
     }
 
     @MainActor func testFailedUnregistrationKeepsActualEnabledState() {
         let manager = LoginItemFake()
         manager.status = .enabled
-        manager.unregisterFailure = ValidationError("mock unregistration failure")
+        manager.unregisterFailure = AppError.literal("mock unregistration failure")
         let controller = LoginItemController(manager: manager)
         controller.setEnabled(false)
         XCTAssertEqual(controller.status, .enabled)
         XCTAssertTrue(controller.isEnabled)
-        XCTAssertNotNil(controller.error)
+        XCTAssertNotNil(controller.errorKey)
     }
 
     @MainActor func testFailureDoesNotUndoAnObservedSystemStateChange() {
         let manager = LoginItemFake()
-        manager.registerFailure = ValidationError("mock registration failure")
+        manager.registerFailure = AppError.literal("mock registration failure")
         manager.statusBeforeRegistrationFailure = .requiresApproval
         let controller = LoginItemController(manager: manager)
         controller.setEnabled(true)
         XCTAssertEqual(controller.status, .requiresApproval)
         XCTAssertTrue(controller.isEnabled)
-        XCTAssertNotNil(controller.error)
+        XCTAssertNotNil(controller.errorKey)
     }
 
     @MainActor func testUnavailableServiceDisablesToggleAndExplainsWhy() {
@@ -142,7 +142,7 @@ final class LoginItemControllerTests: XCTestCase {
         let controller = LoginItemController(manager: manager)
         XCTAssertFalse(controller.canToggle)
         XCTAssertFalse(controller.isEnabled)
-        XCTAssertNotNil(controller.error)
+        XCTAssertNotNil(controller.errorKey)
         controller.setEnabled(true)
         XCTAssertEqual(manager.registrationCalls, 0)
         XCTAssertEqual(controller.status, .unavailable)

@@ -28,7 +28,7 @@ import CryptoKit
         }
         setupMainMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let image = NSImage(systemSymbolName: "text.quote", accessibilityDescription: L10n.string("大爆炸"))?
+        let image = NSImage(systemSymbolName: "text.quote", accessibilityDescription: L10n.string(.appName))?
             .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
         image?.isTemplate = true
         statusItem.button?.image = image
@@ -99,9 +99,9 @@ import CryptoKit
         let configuration = configuration ?? store.configuration
         L10n.currentLanguage = configuration.language
         setupMainMenu()
-        statusItem.button?.setAccessibilityLabel(L10n.string("大爆炸"))
+        statusItem.button?.setAccessibilityLabel(L10n.string(.appName))
         rebuildMenu(configuration: configuration)
-        settingsWindow?.title = L10n.string("大爆炸设置")
+        settingsWindow?.title = L10n.string(.settingsTitle)
         for sticky in stickies.values { sticky.updateConfiguration(configuration) }
     }
     func applicationWillTerminate(_ notification: Notification) {
@@ -112,19 +112,19 @@ import CryptoKit
     private func setupMainMenu() {
         let main = NSMenu()
         let app = NSMenuItem(); let appMenu = NSMenu()
-        appMenu.addItem(withTitle: L10n.string("大爆炸设置…"), action: #selector(showSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(withTitle: L10n.string(.menuAppSettings), action: #selector(showSettings), keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: L10n.string("退出大爆炸"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: L10n.string(.menuQuitApp), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         app.submenu = appMenu; main.addItem(app)
-        let file = NSMenuItem(title: L10n.string("文件"), action: nil, keyEquivalent: "")
-        let fileMenu = NSMenu(title: L10n.string("文件"))
-        fileMenu.addItem(withTitle: L10n.string("关闭窗口"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let file = NSMenuItem(title: L10n.string(.menuFile), action: nil, keyEquivalent: "")
+        let fileMenu = NSMenu(title: L10n.string(.menuFile))
+        fileMenu.addItem(withTitle: L10n.string(.menuCloseWindow), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         file.submenu = fileMenu; main.addItem(file)
-        let edit = NSMenuItem(title: L10n.string("编辑"), action: nil, keyEquivalent: "")
-        let editMenu = NSMenu(title: L10n.string("编辑"))
-        for (title, action, key) in [("撤销", Selector(("undo:")), "z"), ("重做", Selector(("redo:")), "Z"), ("剪切", #selector(cutFromMenu(_:)), "x"),
-                                     ("复制", #selector(copyFromMenu(_:)), "c"), ("粘贴", #selector(pasteFromMenu(_:)), "v"),
-                                     ("全选", #selector(NSText.selectAll(_:)), "a")] {
+        let edit = NSMenuItem(title: L10n.string(.menuEdit), action: nil, keyEquivalent: "")
+        let editMenu = NSMenu(title: L10n.string(.menuEdit))
+        for (title, action, key) in [(L10n.Key.menuUndo, Selector(("undo:")), "z"), (.menuRedo, Selector(("redo:")), "Z"), (.menuCut, #selector(cutFromMenu(_:)), "x"),
+                                     (.menuCopy, #selector(copyFromMenu(_:)), "c"), (.menuPaste, #selector(pasteFromMenu(_:)), "v"),
+                                     (.menuSelectAll, #selector(NSText.selectAll(_:)), "a")] {
             let item = editMenu.addItem(withTitle: L10n.string(title), action: action, keyEquivalent: key)
             if action == Selector(("redo:")) { item.keyEquivalentModifierMask = [.command, .shift] }
             if clipboardAction(for: action) != nil { item.target = self }
@@ -157,16 +157,16 @@ import CryptoKit
     private func rebuildMenu(configuration: Configuration? = nil) {
         let configuration = configuration ?? store.configuration
         let menu = NSMenu()
-        menu.addItem(withTitle: L10n.string(configuration.presets.isEmpty ? "暂无预设" : "大爆炸 · 预设快捷键"), action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: L10n.string(configuration.presets.isEmpty ? .presetEmpty : .menuPresetShortcuts), action: nil, keyEquivalent: "")
         for preset in configuration.presets {
             menu.addItem(withTitle: "\(preset.name)    \(preset.shortcut.label)", action: nil, keyEquivalent: "")
         }
         menu.addItem(.separator())
-        menu.addItem(withTitle: L10n.string("设置…"), action: #selector(showSettings), keyEquivalent: ",").target = self
-        menu.addItem(withTitle: L10n.string("预览便签"), action: #selector(showDemo), keyEquivalent: "").target = self
-        menu.addItem(withTitle: L10n.string("关闭全部便签"), action: #selector(closeAll), keyEquivalent: "").target = self
+        menu.addItem(withTitle: L10n.string(.menuSettings), action: #selector(showSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: L10n.string(.menuPreviewNote), action: #selector(showDemo), keyEquivalent: "").target = self
+        menu.addItem(withTitle: L10n.string(.menuCloseAllNotes), action: #selector(closeAll), keyEquivalent: "").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: L10n.string("退出"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: L10n.string(.menuQuit), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
     }
     @objc func showSettings() {
@@ -202,7 +202,7 @@ import CryptoKit
         }
         guard let settingsEditor else { return }
         do { settingsEditor.hasKey = !(try Keychain.read()).isEmpty }
-        catch { settingsEditor.error = error.localizedDescription }
+        catch { settingsEditor.failure = AppError(catching: error) }
         if settingsWindow?.contentView == nil || settingsWindow?.contentView?.subviews.isEmpty == true {
             let content = NSHostingView(rootView: SettingsView(editor: settingsEditor, demo: { [weak self] in self?.showDemo() }, onRecordingChange: { [weak self] recording in
                 guard let self else { return }
@@ -346,8 +346,8 @@ import CryptoKit
         }
     }
     private func notify(_ message: String) {
-        let alert = NSAlert(); alert.messageText = L10n.string("大爆炸"); alert.informativeText = message
-        alert.addButton(withTitle: L10n.string("好"))
+        let alert = NSAlert(); alert.messageText = L10n.string(.appName); alert.informativeText = message
+        alert.addButton(withTitle: L10n.string(.commonOk))
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
@@ -358,12 +358,12 @@ import CryptoKit
         var removals = 0
         func register() throws {
             registrations += 1
-            if fail { throw ValidationError("fixture failure") }
+            if fail { throw AppError.literal("fixture failure") }
             status = .enabled
         }
         func unregister() throws {
             removals += 1
-            if fail { throw ValidationError("fixture failure") }
+            if fail { throw AppError.literal("fixture failure") }
             status = .disabled
         }
         func openSystemSettings() {}
@@ -411,10 +411,10 @@ import CryptoKit
         let controller = LoginItemController(manager: manager)
         let preview = SettingsWindow()
         let editor = SettingsEditor(configuration: isolatedStore.configuration, save: { [weak self] configuration, key in
-            guard key.isEmpty else { throw ValidationError("fixture must not write credentials") }
+            guard key.isEmpty else { throw AppError.literal("fixture must not write credentials") }
             try isolatedStore.save(configuration)
             self?.refreshLocalization(configuration: configuration)
-            preview.title = L10n.string("大爆炸设置")
+            preview.title = L10n.string(.settingsTitle)
         }, deleteKey: {})
         let note = createSticky(preset: Preset.defaults[2], source: "Local fixture")
         note.updateConfiguration(isolatedStore.configuration)
@@ -562,7 +562,7 @@ import CryptoKit
             }
             manager.fail = true
             checks["failedSystemWriteKeepsRealState"] = press("settings.launchAtLogin") && controller.status == .requiresApproval &&
-                controller.error == "Could not change launch at login. Check Login Items in System Settings, then try again."
+                controller.errorKey.map { L10n.string($0, language: .english) } == "Could not change launch at login. Check Login Items in System Settings, then try again."
             checks["systemWriteErrorRenderedInEnglish"] = await waitFor {
                 accessibilityElement(in: preview, identifier: "settings.launchAtLogin.error") != nil
             }
@@ -571,7 +571,7 @@ import CryptoKit
             _ = press("settings.launchAtLogin")
             manager.status = .unavailable; controller.refresh()
             checks["unavailableStatusKeepsToggleOff"] = !controller.canToggle && !controller.isEnabled &&
-                controller.error?.hasPrefix("Launch at login is unavailable.") == true
+                controller.errorKey.map { L10n.string($0, language: .english) }?.hasPrefix("Launch at login is unavailable.") == true
             manager.status = .disabled; controller.refresh()
             checks["presetsNavigationWorksInEnglish"] = press("settings.section.presets")
             checks["englishPresetsRendered"] = await waitFor {
@@ -647,9 +647,9 @@ import CryptoKit
             }
             for scope in [ResultCacheMode.off, .shared, .note] {
                 editor.draft.resultCache = scope
-                let expected = L10n.string("settings.cache.\(scope.rawValue).detail", language: .english)
+                let expected = L10n.string(scope == .off ? .cacheOffDetail : scope == .shared ? .cacheSharedDetail : .cacheNoteDetail, language: .english)
                 checks["cacheScopeDetail." + scope.rawValue] = await waitFor {
-                    staticText("settings.cache.scopeDetail") == expected && !expected.hasPrefix("settings.cache.")
+                    staticText("settings.cache.scopeDetail") == expected && !expected.hasPrefix("cache.")
                 }
             }
             checks["responsesPrefixOptIn"] = !isolatedStore.configuration.sharedDocumentPrefix &&
@@ -711,7 +711,7 @@ import CryptoKit
                 isolatedStore.configuration.presets.first?.name == "🌐 翻译"
             _ = press("settings.section.connection")
             checks["chineseCacheScopeDetail"] = await waitFor {
-                staticText("settings.cache.scopeDetail") == L10n.string("settings.cache.note.detail", language: .simplifiedChinese)
+                staticText("settings.cache.scopeDetail") == L10n.string(.cacheNoteDetail, language: .simplifiedChinese)
             }
             snapshot(preview, name: "settings-connection-zh.png", includeFrame: true)
             await snapshotCacheSettings("zh")

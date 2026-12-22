@@ -57,7 +57,7 @@ import BigBangCore
             var ref: EventHotKeyRef?
             let id = EventHotKeyID(signature: signature, id: UInt32(index + 1))
             let status = RegisterEventHotKey(preset.shortcut.keyCode, preset.shortcut.modifiers, id, GetApplicationEventTarget(), 0, &ref)
-            guard status == noErr, let ref else { throw ValidationError(format: "无法注册 %@（%@），可能被其他应用占用。请修改快捷键。", arguments: [preset.shortcut.label, String(status)]) }
+            guard status == noErr, let ref else { throw AppError(.errorShortcut, preset.shortcut.label, String(status)) }
             refs.append(ref)
         }
         presets = list

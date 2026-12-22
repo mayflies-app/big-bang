@@ -7,7 +7,7 @@ import BigBangCore
         super.init(contentRect: NSRect(x: 0, y: 0, width: 710, height: 690),
                    styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                    backing: .buffered, defer: false)
-        title = L10n.string("大爆炸设置")
+        title = L10n.string(.settingsTitle)
         titleVisibility = .hidden
         isReleasedWhenClosed = false
         minSize = NSSize(width: 680, height: 600)

@@ -40,7 +40,7 @@ public enum LoginItemSystemStatus: Equatable {
 
 @MainActor public final class LoginItemController: ObservableObject {
     @Published public private(set) var status: LoginItemStatus
-    @Published public private(set) var error: String?
+    @Published public private(set) var errorKey: L10n.Key?
     private let manager: any LoginItemManaging
     private var operationFailed = false
 
@@ -56,11 +56,11 @@ public enum LoginItemSystemStatus: Equatable {
     public func refresh() {
         status = manager.status
         if status == .unavailable {
-            error = L10n.string("登录时启动不可用。请将大爆炸放入应用程序文件夹，并检查系统登录项。")
+            errorKey = .loginUnavailable
         } else if operationFailed {
-            error = L10n.string("无法更改登录时启动设置。请在系统设置中检查登录项后重试。")
+            errorKey = .loginUpdateFailed
         } else {
-            error = nil
+            errorKey = nil
         }
     }
 

@@ -138,7 +138,7 @@ import BigBangCore
             recorder.beginRecording()
             let rejected = send("k", keyCode: 40, modifiers: [.shift])
             checks[prefix + "shiftAloneKeepsRecordingWithoutSaving"] = rejected && recorded.isEmpty && changes == [true] &&
-                window.firstResponder === recorder && recorder.title == L10n.string("按下快捷键…", language: language)
+                window.firstResponder === recorder && recorder.title == L10n.string(.presetRecordShortcut, language: language)
             let accepted = send("k", keyCode: 40, modifiers: [.control, .option, .shift, .command])
             checks[prefix + "validInputAfterRejectionPreservesAllModifiers"] = accepted && recorded.count == 1 &&
                 recorded.first == Shortcut(keyCode: 40, modifiers: 6912, label: "⌃⌥⇧⌘K") &&
@@ -164,9 +164,9 @@ import BigBangCore
         }
         var rejectsPresetSave = false
         lazy var editor = SettingsEditor(configuration: persisted, save: { [unowned self] configuration, key in
-            guard key.isEmpty else { throw ValidationError("Unexpected credential write in IME fixture") }
+            guard key.isEmpty else { throw AppError.literal("Unexpected credential write in IME fixture") }
             try configuration.validate()
-            if rejectsPresetSave { throw ValidationError("Fixture rejected preset save") }
+            if rejectsPresetSave { throw AppError.literal("Fixture rejected preset save") }
             persisted = configuration
             saves.append(configuration)
         }, deleteKey: {})
@@ -860,7 +860,7 @@ import BigBangCore
             checks["longPromptCanScrollToFocusedCaret"] = scroll.documentVisibleRect.maxY >= document.bounds.maxY - 25 &&
                 window.firstResponder === text
             let offset = scroll.contentView.bounds.origin.y
-            editor.error = nil
+            editor.failure = nil
             await pause(80)
             checks["statusNotificationPreservesReadingOffset"] = abs(scroll.contentView.bounds.origin.y - offset) < 2
             let width = text.bounds.width
@@ -1054,7 +1054,7 @@ import BigBangCore
 
             // A save status notification can redraw the settings view while the
             // input method still owns marked text, even when its value is unchanged.
-            editor.error = nil
+            editor.failure = nil
             await pause(80)
             checks[name + ".compositionSurvivesStatusNotification"] = text.hasMarkedText() && text.string == intermediate &&
                 text.markedRange() == NSRange(location: replacementRange.location, length: 2) &&
