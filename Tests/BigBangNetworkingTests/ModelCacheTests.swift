@@ -1,5 +1,6 @@
 import XCTest
 import BigBangCore
+import BigBangTestSupport
 @testable import BigBangNetworking
 
 @MainActor final class ModelCacheTests: XCTestCase {
@@ -127,6 +128,87 @@ import BigBangCore
             XCTAssertNil(try cache.begin(other, note: id).result)
         }
         XCTAssertEqual(try cache.begin(request("é"), note: id).result, "ok")
+    }
+
+    func testFailedRefreshJoinsReadersAndPreservesOnlyTheOriginalLifetime() async throws {
+        let server = try SSEFixture(paceForInteraction: false); defer { server.stop() }
+        var now = ContinuousClock.now
+        let cache = ModelCache(now: { now })
+        let input = request("incomplete") { $0.apiBaseURL = server.baseURL; $0.resultCache = .shared }
+        cache.complete(try cache.begin(input, note: UUID()), output: "last good")
+        now += .seconds(590)
+        let failed = expectation(description: "Both notes see the refresh fail")
+        failed.expectedFulfillmentCount = 2
+        var received = [[StreamEvent]](repeating: [], count: 2)
+        for index in received.indices {
+            XCTAssertNil(try cache.start(input, note: UUID(), refresh: index == 0) { event in
+                received[index].append(event)
+                if case .failed = event { failed.fulfill() }
+            })
+        }
+        await fulfillment(of: [failed], timeout: 4)
+        XCTAssertEqual(received[0], received[1])
+        XCTAssertEqual(received[0].first, .delta("部分结果"))
+        XCTAssertEqual(server.recordedRequests.count, 1)
+        XCTAssertEqual(cache.statistics.completedRequests, 1)
+        XCTAssertEqual(cache.statistics.coalescedRequests, 1)
+        XCTAssertEqual(cache.statistics.localHits, 0)
+        XCTAssertEqual(try cache.begin(input, note: UUID()).result, "last good")
+        now += .seconds(10)
+        XCTAssertNil(try cache.begin(input, note: UUID()).result)
+    }
+
+    func testCancelledRefreshRespectsScopeAndCannotResurrectEvictedEntries() async throws {
+        let server = try SSEFixture(); defer { server.stop() }
+        for mode in [ResultCacheMode.note, .shared] {
+            let cache = ModelCache(capacity: 1), id = UUID()
+            let input = request("transport-waiting-headers") { $0.apiBaseURL = server.baseURL; $0.resultCache = mode }
+            cache.complete(try cache.begin(input, note: id), output: "good")
+            XCTAssertNil(try cache.start(input, note: id, refresh: true) { _ in XCTFail("Cancelled") })
+            if mode == .shared { cache.close(note: id) } else { cache.cancel(note: id) }
+            let next = mode == .shared ? UUID() : id
+            XCTAssertEqual(try cache.begin(input, note: next).result, "good")
+            XCTAssertNil(try cache.start(input, note: next, refresh: true) { _ in XCTFail("Cancelled") })
+            cache.complete(try cache.begin(request("other"), note: UUID()), output: "new")
+            cache.cancel(note: next)
+            XCTAssertNil(try cache.begin(input, note: next).result)
+        }
+    }
+
+    func testSuccessfulRefreshRetiresPreviousResultEvenWhenTooLargeToCache() async throws {
+        let server = try SSEFixture(paceForInteraction: false); defer { server.stop() }
+        let input = request("success") { $0.apiBaseURL = server.baseURL; $0.resultCache = .shared }
+        for limit in [3, 1024] {
+            let cache = ModelCache(byteLimit: limit)
+            cache.complete(try cache.begin(input, note: UUID()), output: "old")
+            let complete = expectation(description: "New result delivered to both notes")
+            complete.expectedFulfillmentCount = 2
+            for refresh in [true, false] {
+                XCTAssertNil(try cache.start(input, note: UUID(), refresh: refresh) { event in
+                    if event == .completed { complete.fulfill() }
+                })
+            }
+            await fulfillment(of: [complete], timeout: 4)
+            XCTAssertEqual(cache.statistics.coalescedRequests, 1)
+            XCTAssertEqual(cache.statistics.completedRequests, 2)
+            XCTAssertEqual(try cache.begin(input, note: UUID()).result, limit == 3 ? nil : "你好 🌍\n流式完成")
+        }
+        XCTAssertEqual(server.recordedRequests.count, 2)
+    }
+
+    func testSupersededRefreshDeliversToItsReaderWithoutReplacingLastGoodAnswer() async throws {
+        let server = try SSEFixture(paceForInteraction: false); defer { server.stop() }
+        let cache = ModelCache(), newer = UUID()
+        let input = request("success") { $0.apiBaseURL = server.baseURL; $0.resultCache = .shared }
+        cache.complete(try cache.begin(input, note: UUID()), output: "old")
+        let complete = expectation(description: "Original reader completes independently")
+        XCTAssertNil(try cache.start(input, note: UUID(), refresh: true) { event in
+            if event == .completed { complete.fulfill() }
+        })
+        XCTAssertNil(try cache.start(input, note: newer, refresh: true) { _ in XCTFail("Cancelled") })
+        cache.cancel(note: newer)
+        await fulfillment(of: [complete], timeout: 4)
+        XCTAssertEqual(try cache.begin(input, note: UUID()).result, "old")
     }
 
     func testLimitsExpiryAndInvalidationWhileRunning() async throws {

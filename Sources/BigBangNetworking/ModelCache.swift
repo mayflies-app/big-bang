@@ -94,7 +94,7 @@ public struct CacheStatistics: Codable {
     }
     struct Lookup {
         public let result: String?
-        fileprivate let key: Key?
+        fileprivate var key: Key?
         fileprivate let generation: UUID
         fileprivate let statisticsSession: UUID
         fileprivate let start: ContinuousClock.Instant
@@ -106,7 +106,7 @@ public struct CacheStatistics: Codable {
         let expires: ContinuousClock.Instant
     }
     @MainActor private final class Pending {
-        let lookup: Lookup
+        private(set) var lookup: Lookup
         let stream = ModelStream()
         var receivers: [UUID: @MainActor (StreamEvent) -> Void] = [:]
         var usage: ModelUsage?
@@ -117,6 +117,14 @@ public struct CacheStatistics: Codable {
         init(_ lookup: Lookup) {
             self.lookup = lookup
             replay = lookup.key == nil ? nil : ""
+        }
+
+        /// Retired requests keep delivering to their readers, but cannot replace
+        /// or evict the last successful result. An oversized live request, in
+        /// contrast, still owns its key until it ends or another request takes over.
+        func retire() {
+            lookup.key = nil
+            replay = nil
         }
     }
     private var active: [UUID: Pending] = [:]
@@ -142,17 +150,15 @@ public struct CacheStatistics: Codable {
         let lookup = try begin(request, note: note, refresh: refresh)
         if let result = lookup.result { return result }
         if let key = lookup.key, key.note == nil,
-           let existing = active.values.first(where: { $0.lookup.key == key && $0.replay != nil }) {
-            if refresh {
-                // Keep existing readers connected, but only the new generation may be reused.
-                existing.replay = nil
-            } else {
+           let existing = active.values.first(where: { $0.lookup.key == key }) {
+            if !refresh, let prefix = existing.replay {
                 existing.receivers[note] = receive
                 active[note] = existing
                 record { $0.coalescedRequests += 1 }
-                if let prefix = existing.replay, !prefix.isEmpty { receive(.delta(prefix)) }
+                if !prefix.isEmpty { receive(.delta(prefix)) }
                 return nil
             }
+            existing.retire()
         }
 
         let pending = Pending(lookup)
@@ -176,14 +182,15 @@ public struct CacheStatistics: Codable {
                 if text.utf8.count <= byteLimit - size { pending.replay?.append(text) }
                 else { pending.replay = nil }
             }
-        case .completed:
+        case .completed, .failed:
             terminal = true
-            complete(pending.lookup, output: pending.replay, usage: pending.usage, firstText: pending.firstText)
-        case .failed:
-            terminal = true
+            // A receiver may restart synchronously while others still await this terminal.
+            let lookup = pending.lookup, output = pending.replay
+            pending.retire()
+            if case .completed = event {
+                complete(lookup, output: output, usage: pending.usage, firstText: pending.firstText)
+            }
         }
-        // A receiver may restart synchronously while others still await this terminal.
-        if terminal { pending.replay = nil }
         // A receiver can synchronously stop or replace another note's subscription.
         for (note, receive) in pending.receivers where active[note] === pending {
             if terminal { active[note] = nil }
@@ -211,9 +218,12 @@ public struct CacheStatistics: Codable {
         let key = Key(note: config.resultCache == .note ? note : nil,
                       digest: SHA256.hash(data: try JSONEncoder().encode(fields)))
         var result: String?
-        if let index = entries.firstIndex(where: { $0.key == key }) {
+        // A refresh hides the prior entry without extending its expiry, promoting
+        // it in the LRU or pinning it outside the byte budget. Prefer a live join.
+        if !refresh, let index = entries.firstIndex(where: { $0.key == key }),
+           !active.values.contains(where: { $0.lookup.key == key }) {
             let entry = entries.remove(at: index)
-            if !refresh && entry.expires > start {
+            if entry.expires > start {
                 entries.append(entry)
                 result = entry.output
                 record { $0.localHits += 1 }
@@ -231,9 +241,12 @@ public struct CacheStatistics: Codable {
         let elapsed = lookup.start.duration(to: end)
         record { $0.record(usage: usage, first: first, elapsed: elapsed) }
         // A slow request from another note must not replace a more recent retry.
-        guard lookup.generation == generation, let key = lookup.key, let output, output.utf8.count <= byteLimit,
+        guard lookup.generation == generation, let key = lookup.key,
               !entries.contains(where: { $0.key == key && $0.started > lookup.start }) else { return }
         entries.removeAll { $0.key == key || $0.expires <= end }
+        // A successful replacement supersedes the prior answer even if it
+        // cannot itself fit. Failed and cancelled requests never reach here.
+        guard let output, output.utf8.count <= byteLimit else { scheduleExpiry(); return }
         entries.append(Entry(key: key, output: output, started: lookup.start, expires: end + .seconds(600)))
         var bytes = entries.reduce(0) { $0 + $1.output.utf8.count }
         while entries.count > capacity || bytes > byteLimit { bytes -= entries.removeFirst().output.utf8.count }
@@ -247,7 +260,7 @@ public struct CacheStatistics: Codable {
 
     public func invalidate() {
         generation = UUID()
-        for pending in active.values { pending.replay = nil }
+        for pending in active.values { pending.retire() }
         expiry?.cancel()
         entries.removeAll()
     }
