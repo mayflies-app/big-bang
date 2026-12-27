@@ -10,7 +10,10 @@ import CryptoKit
     var statusItem: NSStatusItem!
     let store = SettingsStore()
     let hotKeys = HotKeyManager()
+    private var canCreateNote: Bool { stickies.count < 8 }
     private let presetMenu = PresetMenu()
+    private(set) lazy var searchPanel = PresetSearchPanel()
+    private var preparingSearch = false
     private var settingsWindow: NSWindow?
     private var settingsEditor: SettingsEditor?
     var stickies: [UUID: StickyWindow] = [:]
@@ -31,6 +34,9 @@ import CryptoKit
                   configuration.apiMode == latest.apiMode, configuration.model.utf8.elementsEqual(latest.model.utf8)
             else { return .inputServiceChanged }
 
+            // A switch to Direct Input during AX capture must still wait for an
+            // explicit submission. This check also runs after credential lookup.
+            guard !selected.directInput else { return .inputPresetChanged }
             let original = selected.id == invoked.id ? invoked : configuration.presets.first { $0.id == selected.id }
             guard let original, let saved = latest.presets.first(where: { $0.id == selected.id }),
                   configuration.language == latest.language, configuration.sharedDocumentPrefix == latest.sharedDocumentPrefix,
@@ -80,7 +86,8 @@ import CryptoKit
         guard !runVerificationIfRequested(args) else { return }
         bindPresetActions { [weak self] in self?.trigger($0) }
         ModelCache.shared.enableStatisticsPersistence(in: .standard)
-        do { try hotKeys.register(store.configuration.presets) } catch { notify(error.localizedDescription) }
+        hotKeys.onSearch = { [weak self] in self?.searchPresets() }
+        do { try hotKeys.register(store.configuration.presets, search: store.configuration.searchShortcut) } catch { notify(error.localizedDescription) }
         if args.contains("--demo") { showDemo(); return }
         if !launchedAtLogin { showSettings() }
         if let error = store.loadError { notify(error) }
@@ -158,6 +165,12 @@ import CryptoKit
         }
     }
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(closeAll): return !stickies.isEmpty
+        case #selector(showDemo): return canCreateNote
+        case #selector(searchPresets): return canSearch
+        default: break
+        }
         guard let action = clipboardAction(for: menuItem.action) else { return true }
         guard !ClipboardAccessGate.shared.isBusy, let target = NSApp.target(forAction: action) else { return false }
         let nativeItem = NSMenuItem(title: menuItem.title, action: action, keyEquivalent: menuItem.keyEquivalent)
@@ -175,6 +188,12 @@ import CryptoKit
     func rebuildMenu(configuration: Configuration? = nil) {
         let configuration = configuration ?? store.configuration
         let menu = NSMenu()
+        if !configuration.presets.isEmpty {
+            let shortcut = configuration.searchShortcut
+            let title = L10n.string(.presetSearch) + (shortcut == .unbound ? "" : "    " + shortcut.label)
+            menu.addItem(withTitle: title, action: #selector(searchPresets), keyEquivalent: "").target = self
+            menu.addItem(.separator())
+        }
         presetMenu.append(configuration.presets, to: menu)
         menu.addItem(.separator())
         menu.addItem(withTitle: L10n.string(.menuSettings), action: #selector(showSettings), keyEquivalent: ",").target = self
@@ -184,6 +203,50 @@ import CryptoKit
         menu.addItem(withTitle: L10n.string(.menuQuit), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = menu
     }
+    private var isComposing: Bool {
+        (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+    }
+    private var canSearch: Bool {
+        !reading && !quitAfterCopy && !preparingSearch && !store.configuration.presets.isEmpty &&
+            !searchPanel.isVisible && !isComposing
+    }
+    @objc func searchPresets() {
+        guard canSearch, let source = NSWorkspace.shared.frontmostApplication else { return }
+        let original = NSApp.keyWindow
+        let sourceNote = focusedSticky
+        let context = triggerContext
+        preparingSearch = true
+        Task { @MainActor [self] in
+            defer { preparingSearch = false }
+            // No text, clipboard or selection is requested until the user chooses a preset.
+            let focus = sourceNote == nil ? await SelectionReader.searchFocus(workspacePID: source.processIdentifier) : nil
+            guard !reading, !quitAfterCopy, NSWorkspace.shared.frontmostApplication == source,
+                  NSApp.keyWindow === original, context.configuration == store.configuration,
+                  context.credentialRevision == credentialRevision else { return }
+            searchPanel.present(context.configuration.presets) { [weak self] id in
+                // Let AppKit return keyboard focus to the source before reading AX.
+                let presentation = self?.searchPanel.presentationID
+                DispatchQueue.main.async {
+                    guard let self, !self.preparingSearch, !self.searchPanel.isVisible,
+                          presentation == self.searchPanel.presentationID,
+                          NSWorkspace.shared.frontmostApplication == source,
+                          context.configuration == self.store.configuration,
+                          context.credentialRevision == self.credentialRevision else { return }
+                    if let sourceNote {
+                        guard let window = sourceNote.window, window === original, window.isVisible,
+                              NSApp.keyWindow == nil || NSApp.keyWindow === window,
+                              self.stickies.values.contains(where: { $0 === sourceNote }) else { return }
+                        window.makeKey()
+                        guard window.isKeyWindow else { return }
+                    } else if NSApp.keyWindow !== original {
+                        return
+                    }
+                    self.presetMenu.onInvoke?(PresetInvocation(id: id, searchFocus: focus))
+                }
+            }
+        }
+    }
+
     @objc func showSettings() {
         if settingsWindow == nil {
             let window = SettingsWindow()
@@ -195,15 +258,15 @@ import CryptoKit
                 guard let self else { return }
                 try config.validate()
                 let old = self.store.configuration
-                try self.hotKeys.register(config.presets)
+                try self.hotKeys.register(config.presets, search: config.searchShortcut)
                 do {
                     if !key.isEmpty {
                         try Keychain.save(key)
-                        self.credentialRevision = UUID()
-                        ModelCache.shared.invalidate()
+                        self.credentialDidChange()
                     }
                     try self.store.save(config)
-                } catch { try? self.hotKeys.register(old.presets); throw error }
+                    if self.searchPanel.isVisible { self.searchPanel.dismiss() }
+                } catch { try? self.hotKeys.register(old.presets, search: old.searchShortcut); throw error }
                 // The exact prompt, language and effective generation options are part of the key.
                 // Renaming, reordering or editing one preset should not evict other presets.
                 if old.resultCache != config.resultCache || old.apiBaseURL != config.apiBaseURL ||
@@ -213,8 +276,7 @@ import CryptoKit
                 if old.language != config.language || old.presets != config.presets { self.refreshLocalization() }
             }, deleteKey: { [weak self] in
                 try Keychain.delete()
-                self?.credentialRevision = UUID()
-                ModelCache.shared.invalidate()
+                self?.credentialDidChange()
             })
         }
         guard let settingsEditor else { return }
@@ -232,14 +294,26 @@ import CryptoKit
         settingsWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
+    func credentialDidChange() {
+        if searchPanel.isVisible { searchPanel.dismiss() }
+        credentialRevision = UUID()
+        ModelCache.shared.invalidate()
+    }
     func windowWillClose(_ notification: Notification) {
         if let window = notification.object as? NSWindow, window === settingsWindow { settingsEditor?.finishEditing() }
     }
     func bindPresetActions(_ handler: ((PresetInvocation) -> Void)?) {
-        hotKeys.onInvoke = handler
-        presetMenu.onInvoke = handler
+        let dispatch: ((PresetInvocation) -> Void)? = handler.map { invoke in
+            { [weak self] invocation in
+                guard let self, !self.preparingSearch, !self.searchPanel.isVisible,
+                      !(NSApp.keyWindow is PresetSearchPanel) else { return }
+                invoke(invocation)
+            }
+        }
+        hotKeys.onInvoke = dispatch
+        presetMenu.onInvoke = dispatch
     }
-    func trigger(_ invocation: PresetInvocation) {
+    private func trigger(_ invocation: PresetInvocation) {
         beginTrigger(invocation, readKey: { try Keychain.read() }, readAutomaticKey: {
             try await Task.detached(priority: .userInitiated) { try Keychain.read() }.value
         }, start: { sticky, configuration, key in
@@ -253,25 +327,28 @@ import CryptoKit
               let sticky = stickies.values.first(where: { $0.window === focused }) else { return nil }
         return try sticky.selectedOutputText()
     }
+    private var focusedSticky: StickyWindow? {
+        guard let window = NSApp.keyWindow else { return nil }
+        return stickies.values.first { $0.window === window }
+    }
     func beginTrigger(_ invocation: PresetInvocation, readKey: @escaping () throws -> String,
                               readAutomaticKey: (@MainActor () async throws -> String)? = nil,
                               expectedTargetPID: Int32? = nil,
                               start: @escaping (StickyWindow, Configuration, String) -> Void,
                               failure: @escaping (String) -> Void) {
         // Taking keyboard focus now could interrupt an in-flight copy and clipboard restoration.
-        guard !reading, !quitAfterCopy, let preset = invocation.resolve(in: store.configuration.presets) else { return }
-        guard stickies.count < 8 else { failure(L10n.string(.noteLimit)); return }
+        guard !reading, !quitAfterCopy, !isComposing, let preset = invocation.resolve(in: store.configuration.presets) else { return }
+        guard canCreateNote else { failure(L10n.string(.noteLimit)); return }
         if preset.directInput {
             let sticky = createTriggeredSticky(preset, capturingSelection: false, readKey: readKey, start: start)
             sticky.window?.makeKeyAndOrderFront(nil)
             return
         }
-        if let input = NSApp.keyWindow?.firstResponder as? NSTextInputClient, input.hasMarkedText() { return }
-        let focusedSticky = stickies.values.first(where: { $0.window === NSApp.keyWindow })
+        let focusedSticky = self.focusedSticky
         let workspacePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let context = triggerContext
         reading = true
-        let reader = SelectionReader(expectedTargetPID: expectedTargetPID)
+        let reader = SelectionReader(expectedTargetPID: expectedTargetPID, searchFocus: invocation.searchFocus)
         if focusedSticky == nil, let workspacePID { reader.prepare(expectedWorkspacePID: workspacePID) }
         Task { @MainActor [self] in
             do {
@@ -407,7 +484,7 @@ import CryptoKit
     }
     @objc func closeAll() { for sticky in Array(stickies.values) { sticky.window?.close() } }
     @objc func showDemo() {
-        guard stickies.count < 8 else { return }
+        guard canCreateNote else { return }
         let language = L10n.currentLanguage
         let sticky = createSticky(preset: Preset.defaults(for: language)[2], source: L10n.string(.demoSource, language: language))
         sticky.model.running = true; sticky.model.state = .demoRunning

@@ -1377,6 +1377,7 @@ extension AppDelegate {
 
     private func checkPresetKeyboardShortcuts() async -> [String: Bool] {
         var checks = checkHotKeyRegistration()
+        checks.merge(searchPanel.verifySearch()) { _, new in new }
         let defaults = Preset.defaults(for: .english)
         checks["defaultPresetShortcutMappings"] = defaults.map(\.shortcut.keyCode) == [18, 19, 20, UInt32(kVK_ANSI_Grave)] &&
             defaults.map(\.shortcut.modifiers) == Array(repeating: UInt32(controlKey | optionKey), count: 4) &&
@@ -1490,6 +1491,8 @@ extension AppDelegate {
         var checks: [String: Bool] = [:]
         var presets = Preset.defaults
         presets[0].name = presets[1].name
+        presets[0].shortcut = .unbound
+        presets[1].shortcut = .unbound
         store.configuration.presets = presets
         rebuildMenu()
         guard let menu = statusItem.menu else { return ["menuCreated": false] }
@@ -1503,30 +1506,40 @@ extension AppDelegate {
         }
         defer { bindPresetActions(nil); closeAll() }
         menu.update()
-        checks["menuPresetsEnabled"] = menu.items.dropFirst().prefix(presets.count).allSatisfy {
-            $0.isEnabled && $0.keyEquivalent.isEmpty
-        } && !menu.items[0].isEnabled
+        let rows = menu.items.filter { $0.representedObject is UUID }
+        guard rows.compactMap({ $0.representedObject as? UUID }) == presets.map(\.id),
+              let firstIndex = menu.items.firstIndex(of: rows[0]), firstIndex > 0 else { return ["presetMenuOrder": false] }
+        checks["menuUnboundHasNoShortcut"] = !rows[0].title.contains("⌃") && rows[0].title.contains(presets[0].name)
+        checks["duplicateMenuNamesDistinguishable"] = rows[0].title != rows[1].title
+        checks["searchAvailable"] = menu.items.first?.action == #selector(searchPresets) && menu.items.first?.isEnabled == true
+        checks["closeDisabledWhenEmpty"] = menu.items.first { $0.action == #selector(closeAll) }?.isEnabled == false
+        checks["menuPresetsEnabled"] = rows.allSatisfy { $0.isEnabled && $0.keyEquivalent.isEmpty } &&
+            !menu.items[firstIndex - 1].isEnabled
         // Retain the old menu across edits. A row must never run another preset
         // occupying the same index, or a deleted preset's previous instructions.
         presets[0].directInput = true
         presets[0].prompt = "Updated"
         store.configuration.presets = [presets[1], presets[0]]
         rebuildMenu()
-        menu.performActionForItem(at: 1)
+        menu.performActionForItem(at: firstIndex)
         let note = stickies.values.first
+        menu.update()
+        checks["closeAvailableWhenOpen"] = menu.items.first { $0.action == #selector(closeAll) }?.isEnabled == true
         checks["menuUsesCurrentPresetByID"] = invocations.map(\.id) == [presets[0].id] &&
             invocations.first?.keyRelease == nil && stickies.count == 1 && note?.model.preset == presets[0] &&
             note?.model.awaitingInput == true && note?.model.draft.isEmpty == true && reads == 0
         closeAll()
         store.configuration.presets = []
         rebuildMenu()
-        menu.performActionForItem(at: 1)
+        menu.performActionForItem(at: firstIndex)
         checks["menuIgnoresDeletedPreset"] = invocations.count == 2 && stickies.isEmpty && !reading && reads == 0
         checks["emptyMenuHasNoPresetActions"] = statusItem.menu?.items.first?.action == nil &&
             statusItem.menu?.items.dropFirst().first?.isSeparatorItem == true
         return checks
     }
 
+    /// The settings validation fixture stops at a failing key read. Exercise the
+    /// successful native button with the same local server as the notes.
     private func runIntegrationTest() {
         Task { @MainActor in
             var checks = checkPresetMenu()

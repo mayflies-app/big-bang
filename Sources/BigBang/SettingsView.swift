@@ -429,6 +429,20 @@ private final class RecorderTitleLabel: NSTextField {
                     .accessibilityElement(children: .contain).accessibilityLabel(tr(.generalLanguage))
             }
             Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
+            HStack {
+                Text(tr(.presetSearchLabel)).font(.system(size: 13, weight: .semibold))
+                Spacer()
+                ShortcutRecorder(shortcut: $editor.draft.searchShortcut, palette: palette,
+                                 language: editor.draft.language, onRecordingChange: onRecordingChange)
+                    .frame(width: 104, height: 36)
+                    .accessibilityLabel(tr(.presetSearchLabel))
+                    .accessibilityIdentifier("settings.searchShortcut")
+                clearShortcut($editor.draft.searchShortcut, label: tr(.presetSearchLabel))
+                    .accessibilityIdentifier("settings.searchShortcut.clear")
+            }
+            Text(tr(.presetShortcutDetail)).font(.system(size: 12)).foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(tr(.loginTitle)).font(.system(size: 13, weight: .semibold))
