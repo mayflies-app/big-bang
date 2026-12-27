@@ -6,7 +6,8 @@ import Combine
     @Published public var draft: Configuration {
         didSet {
             guard !savingPresetTransaction, oldValue != draft else { return }
-            let immediate = oldValue.copyFallback != draft.copyFallback || oldValue.apiMode != draft.apiMode || oldValue.language != draft.language ||
+            let immediate = oldValue.searchShortcut != draft.searchShortcut ||
+                oldValue.copyFallback != draft.copyFallback || oldValue.apiMode != draft.apiMode || oldValue.language != draft.language ||
                 oldValue.resultCache != draft.resultCache || oldValue.sharedDocumentPrefix != draft.sharedDocumentPrefix ||
                 oldValue.streaming != draft.streaming || oldValue.reasoningEffort != draft.reasoningEffort ||
                 oldValue.includeStreamUsage != draft.includeStreamUsage || oldValue.thinking != draft.thinking ||
@@ -67,15 +68,8 @@ import Combine
     }
     /// Adds a custom preset with a free shortcut, keeping an undoable shortcut free when possible.
     @discardableResult public func addPreset() -> UUID? {
-        let occupied = Set(draft.presets.map { $0.shortcut.identity })
-        let available = Self.presetShortcutCandidates.filter { !occupied.contains($0.identity) }
-        let deletedShortcut = lastDeletedPreset?.shortcut.identity
-        guard let shortcut = available.first(where: { $0.identity != deletedShortcut }) ?? available.first else {
-            failure = AppError(.presetNoShortcut)
-            return nil
-        }
         let preset = Preset(name: L10n.string(.presetNewName, language: draft.language),
-                            prompt: L10n.string(.presetNewInstructions, language: draft.language), shortcut: shortcut)
+                            prompt: L10n.string(.presetNewInstructions, language: draft.language), shortcut: .unbound)
         var candidate = draft
         candidate.presets.append(preset)
         return persistPresetTransaction(candidate) ? preset.id : nil
@@ -119,7 +113,9 @@ import Combine
             }
             candidate.presets.remove(at: existingIndex)
         }
-        guard !candidate.presets.contains(where: { $0.shortcut.identity == preset.shortcut.identity }) else {
+        if preset.shortcut != .unbound,
+           candidate.searchShortcut.identity == preset.shortcut.identity ||
+            candidate.presets.contains(where: { $0.shortcut.identity == preset.shortcut.identity }) {
             failure = AppError(.presetShortcutTaken)
             return nil
         }
@@ -150,30 +146,30 @@ import Combine
         if !candidate.presets.isEmpty && !clearedPresets.isEmpty { clearedPresets = [] }
         return true
     }
-    private static let presetShortcutCandidates: [Shortcut] = {
-        let digitCodes: [UInt32] = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
-        return [UInt32(6144), UInt32(6656)].flatMap { modifiers in
-            digitCodes.enumerated().map { index, keyCode in
-                Shortcut(keyCode: keyCode, modifiers: modifiers,
-                         label: "⌃⌥\(modifiers == 6656 ? "⇧" : "")\((index + 1) % 10)")
-            }
-        }
-    }()
     /// Updates only untouched default content; identity, order, shortcuts, and custom edits survive.
     @discardableResult public func changeLanguage(to language: AppLanguage) -> Bool {
         guard language != draft.language else { return true }
         var candidate = draft
         let previousDefaults = Preset.defaults(for: draft.language)
         let nextDefaults = Preset.defaults(for: language)
-        for index in candidate.presets.indices {
-            guard let builtIn = candidate.presets[index].builtIn,
+        func localized(_ preset: Preset) -> Preset {
+            guard let builtIn = preset.builtIn,
                   let oldDefault = previousDefaults.first(where: { $0.builtIn == builtIn }),
-                  let newDefault = nextDefaults.first(where: { $0.builtIn == builtIn }) else { continue }
-            if candidate.presets[index].name == oldDefault.name { candidate.presets[index].name = newDefault.name }
-            if candidate.presets[index].prompt == oldDefault.prompt { candidate.presets[index].prompt = newDefault.prompt }
+                  let newDefault = nextDefaults.first(where: { $0.builtIn == builtIn }) else { return preset }
+            var result = preset
+            if preset.name.utf8.elementsEqual(oldDefault.name.utf8) { result.name = newDefault.name }
+            if preset.prompt.utf8.elementsEqual(oldDefault.prompt.utf8) { result.prompt = newDefault.prompt }
+            return result
         }
+        // Only a still-pristine restored default may be overwritten on undo.
+        // Establish that before translating, when an edit is still distinguishable.
+        let replaceable = restoredDeletedPreset.flatMap { draft.presets.contains($0) ? localized($0) : nil }
+        candidate.presets = candidate.presets.map(localized)
         candidate.language = language
         guard persistPresetTransaction(candidate) else { return false }
+        lastDeletedPreset = lastDeletedPreset.map(localized)
+        clearedPresets = clearedPresets.map(localized)
+        restoredDeletedPreset = replaceable
         L10n.currentLanguage = language
         return true
     }
@@ -182,15 +178,11 @@ import Combine
         var candidate = draft
         var added: [UUID] = []
         var restoredPendingDeletion: Preset?
-        var occupied = Set(candidate.presets.map { $0.shortcut.identity })
+        var occupied = Set(candidate.presets.map { $0.shortcut.identity } + [candidate.searchShortcut.identity])
         for var preset in Preset.defaults(for: candidate.language) {
             guard !candidate.presets.contains(where: { $0.builtIn == preset.builtIn || $0.id == preset.id }) else { continue }
             if occupied.contains(preset.shortcut.identity) {
-                guard let available = Self.presetShortcutCandidates.first(where: { !occupied.contains($0.identity) }) else {
-                    failure = AppError(.presetNoRecoveryShortcut)
-                    return []
-                }
-                preset.shortcut = available
+                preset.shortcut = .unbound
             }
             occupied.insert(preset.shortcut.identity)
             candidate.presets.append(preset); added.append(preset.id)

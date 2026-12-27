@@ -157,7 +157,7 @@
 "preset.add" = "Add Preset";
 "preset.alreadyExists" = "Cannot undo deletion: this preset already exists.";
 "preset.clear" = "Clear All";
-"preset.clearDetail" = "This removes all presets and shortcuts. You can undo until you add or restore a preset, dismiss the notice or quit.";
+"preset.clearDetail" = "This removes all presets and their shortcuts. You can undo until you add or restore a preset, dismiss the notice or quit.";
 "preset.clearTitle" = "Clear all presets?";
 "preset.cleared" = "All presets cleared";
 "preset.customReasoning" = "Custom Reasoning";
@@ -182,14 +182,17 @@
 "preset.name" = "Preset Name";
 "preset.newInstructions" = "Process the text provided by the user.";
 "preset.newName" = "New Preset";
-"preset.noRecoveryShortcut" = "No shortcut is available for restored presets. Free a Control + Option number shortcut first.";
-"preset.noShortcut" = "No preset shortcut is available. Free a Control + Option number combination first.";
 "preset.recordShortcut" = "Press shortcut…";
 "preset.restore" = "Restore Defaults";
 "preset.restoreDetail" = "Restore Defaults adds missing presets and keeps your edits.";
-"preset.shortcutDetail" = "Click a shortcut, then press a key combination with ⌃, ⌥ or ⌘. Press Esc to cancel.";
+"preset.search" = "Search Presets…";
+"preset.searchEmpty" = "No matching presets";
+"preset.searchLabel" = "Search Presets Shortcut";
+"preset.shortcutClear" = "Clear shortcut";
+"preset.shortcutDetail" = "Click a shortcut, then press a combination with ⌃, ⌥ or ⌘. Delete clears it. Esc cancels.";
 "preset.shortcutLabel" = "Shortcut for %@";
 "preset.shortcutTaken" = "Cannot undo deletion: another preset uses its original shortcut. Change that shortcut first.";
+"preset.shortcutUnbound" = "Not Set";
 "preset.title" = "Presets";
 "preset.undoDelete" = "Undo Delete";
 

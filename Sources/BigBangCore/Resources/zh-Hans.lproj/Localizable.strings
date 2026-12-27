@@ -157,7 +157,7 @@
 "preset.add" = "添加预设";
 "preset.alreadyExists" = "无法撤销删除：此预设已存在。";
 "preset.clear" = "清空预设";
-"preset.clearDetail" = "将移除所有预设和快捷键。添加或恢复预设、退出应用或关闭撤销提示后，将无法撤销。";
+"preset.clearDetail" = "将移除所有预设及其快捷键。添加或恢复预设、退出应用或关闭撤销提示后，将无法撤销。";
 "preset.clearTitle" = "清空所有预设？";
 "preset.cleared" = "已清空预设";
 "preset.customReasoning" = "单独设置推理";
@@ -182,14 +182,17 @@
 "preset.name" = "预设名称";
 "preset.newInstructions" = "请处理用户提供的文本。";
 "preset.newName" = "新预设";
-"preset.noRecoveryShortcut" = "没有可用的恢复快捷键，请先释放一个 Control + Option 数字组合。";
-"preset.noShortcut" = "没有可用的预设快捷键，请先释放一个 Control + Option 数字组合。";
 "preset.recordShortcut" = "按下快捷键…";
 "preset.restore" = "恢复默认预设";
 "preset.restoreDetail" = "恢复默认预设只会补回缺失项，保留已有修改。";
-"preset.shortcutDetail" = "点按快捷键，再按包含 ⌃、⌥ 或 ⌘ 的组合键。按 Esc 取消。";
+"preset.search" = "搜索预设…";
+"preset.searchEmpty" = "没有匹配的预设";
+"preset.searchLabel" = "搜索预设快捷键";
+"preset.shortcutClear" = "清除快捷键";
+"preset.shortcutDetail" = "点按快捷键，再按包含 ⌃、⌥ 或 ⌘ 的组合键。按 Delete 清除，按 Esc 取消。";
 "preset.shortcutLabel" = "%@的快捷键";
 "preset.shortcutTaken" = "无法撤销删除：原快捷键已被其他预设使用，请先更改该快捷键。";
+"preset.shortcutUnbound" = "未设置";
 "preset.title" = "处理预设";
 "preset.undoDelete" = "撤销删除";
 

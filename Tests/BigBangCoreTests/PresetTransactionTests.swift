@@ -44,7 +44,7 @@ final class PresetTransactionTests: XCTestCase {
         XCTAssertEqual(reopened, expected)
     }
 
-    @MainActor func testUndoRecognizesRestoredDefaultWithFallbackShortcutAndRestoresCustomShortcut() throws {
+    @MainActor func testUndoRecognizesRestoredUnboundDefaultAndRestoresCustomShortcut() throws {
         var configuration = Configuration(language: .simplifiedChinese)
         configuration.presets[2].name = "Custom"; configuration.presets[2].prompt = "Custom instructions"
         configuration.presets[2].shortcut = .init(keyCode: 29, modifiers: 6656, label: "⌃⌥⇧0")
@@ -55,7 +55,7 @@ final class PresetTransactionTests: XCTestCase {
         XCTAssertTrue(form.deletePreset(id: deleted.id))
         XCTAssertEqual(form.restoreDefaultPresets(), [deleted.id])
         let restored = try XCTUnwrap(form.draft.presets.first { $0.id == deleted.id })
-        XCTAssertEqual(restored.shortcut.label, "⌃⌥4")
+        XCTAssertEqual(restored.shortcut, .unbound)
         XCTAssertNotEqual(restored.shortcut.identity, deleted.shortcut.identity)
         XCTAssertEqual(form.undoDeletePreset(), deleted.id)
         XCTAssertEqual(form.draft, configuration)
@@ -372,39 +372,32 @@ final class PresetTransactionTests: XCTestCase {
         XCTAssertEqual(form.undoDeletePreset(), deleted.id)
     }
 
-    @MainActor func testConsecutiveAddsChooseUniqueShortcutsUntilPoolExhaustion() throws {
+    @MainActor func testNewPresetsNeedNoGlobalShortcutAndCanBeRestored() throws {
         let sink = PresetTransactionSink(); let form = sink.editor()
         let original = form.draft
-        for _ in 0..<17 {
-            XCTAssertNotNil(form.addPreset())
-            XCTAssertNoThrow(try form.draft.validate())
-        }
-        XCTAssertEqual(form.draft.presets.count, 21)
-        XCTAssertEqual(Set(form.draft.presets.map { $0.shortcut.identity }).count, 21)
+        for _ in 0..<24 { XCTAssertNotNil(form.addPreset()) }
         XCTAssertEqual(Array(form.draft.presets.prefix(original.presets.count)), original.presets)
-        XCTAssertEqual(form.draft.presets[4].shortcut.label, "⌃⌥4")
-        XCTAssertEqual(form.draft.presets[11].shortcut.label, "⌃⌥⇧1")
-        XCTAssertEqual(form.draft.presets.last?.shortcut.label, "⌃⌥⇧0")
-        let full = form.draft; let writes = sink.writes
-        XCTAssertNil(form.addPreset())
-        XCTAssertEqual(form.draft, full)
-        XCTAssertEqual(sink.writes, writes)
-        XCTAssertNotNil(form.error)
+        XCTAssertTrue(form.draft.presets.dropFirst(original.presets.count).allSatisfy { $0.shortcut == .unbound })
+        let id = try XCTUnwrap(form.draft.presets.last?.id)
+        XCTAssertTrue(form.deletePreset(id: id))
+        XCTAssertEqual(form.undoDeletePreset(), id)
+        XCTAssertEqual(sink.configuration, form.draft)
+        try form.draft.validate()
     }
 
-    @MainActor func testAddPrefersKeepingDeletedShortcutFreeButCanUseItWhenOnlyChoice() throws {
+    @MainActor func testSearchShortcutAndClearedBindingsPersistAndShareConflictChecks() throws {
         let sink = PresetTransactionSink(); let form = sink.editor()
-        let deleted = form.draft.presets[0]
-        XCTAssertTrue(form.deletePreset(id: deleted.id))
-        for _ in 0..<17 {
-            let id = try XCTUnwrap(form.addPreset())
-            XCTAssertNotEqual(form.draft.presets.first { $0.id == id }?.shortcut.identity, deleted.shortcut.identity)
-        }
-        XCTAssertEqual(form.lastDeletedPreset, deleted)
-        let finalID = try XCTUnwrap(form.addPreset())
-        XCTAssertEqual(form.draft.presets.first { $0.id == finalID }?.shortcut.identity, deleted.shortcut.identity)
-        XCTAssertNil(form.undoDeletePreset())
-        XCTAssertEqual(form.lastDeletedPreset, deleted)
+        let shortcut = form.draft.presets[0].shortcut
+        form.draft.searchShortcut = shortcut
+        XCTAssertNotNil(form.error)
+        XCTAssertEqual(sink.configuration.searchShortcut, .unbound)
+        form.draft.presets[0].shortcut = .unbound
+        XCTAssertNil(form.error)
+        XCTAssertEqual(sink.configuration.searchShortcut, shortcut)
+        let data = try JSONEncoder().encode(form.draft)
+        XCTAssertEqual(try JSONDecoder().decode(Configuration.self, from: data), form.draft)
+        form.draft.searchShortcut = .init(keyCode: 42, modifiers: 512, label: "Shift")
+        XCTAssertNotNil(form.error)
     }
 
     @MainActor func testEnglishNewPresetUsesDraftLanguageAndFailedAddRollsBack() throws {

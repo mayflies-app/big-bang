@@ -20,6 +20,54 @@ import XCTest
 }
 
 final class PresetRecoveryTests: XCTestCase {
+    @MainActor func testLanguageChangePreservesUndoAfterRestoringAnEditedDefault() throws {
+        let language = L10n.currentLanguage
+        defer { L10n.currentLanguage = language }
+        var configuration = Configuration(language: .english)
+        configuration.presets[0].prompt = "My instructions"
+        configuration.presets[0].modelOverride = "custom-model"
+        let original = configuration.presets[0]
+        let sink = PresetRecoverySink(configuration)
+        let editor = sink.editor()
+        XCTAssertTrue(editor.deletePreset(id: original.id))
+        XCTAssertEqual(editor.restoreDefaultPresets(), [original.id])
+        sink.fail = true
+        XCTAssertFalse(editor.changeLanguage(to: .simplifiedChinese))
+        XCTAssertEqual(editor.lastDeletedPreset, original)
+        sink.fail = false
+        XCTAssertTrue(editor.changeLanguage(to: .simplifiedChinese))
+        var expected = original
+        expected.name = Preset.defaults(for: .simplifiedChinese)[0].name
+        XCTAssertEqual(editor.lastDeletedPreset, expected)
+        XCTAssertEqual(editor.undoDeletePreset(), original.id)
+        XCTAssertEqual(sink.configuration.presets.first, expected)
+
+        XCTAssertTrue(editor.deletePreset(id: original.id))
+        XCTAssertEqual(editor.restoreDefaultPresets(), [original.id])
+        let index = try XCTUnwrap(editor.draft.presets.firstIndex { $0.id == original.id })
+        editor.draft.presets[index].prompt = "Newer edit"
+        XCTAssertTrue(editor.changeLanguage(to: .english))
+        XCTAssertNil(editor.undoDeletePreset())
+        XCTAssertEqual(editor.draft.presets[index].prompt, "Newer edit")
+    }
+
+    @MainActor func testUndoClearAfterLanguageChangeUsesCurrentDefaultsAndOriginalUserContent() {
+        let language = L10n.currentLanguage
+        defer { L10n.currentLanguage = language }
+        var config = Configuration(language: .english)
+        config.presets[0].name = "Custom name"
+        config.presets[1].prompt = "Preserve this."
+        let editor = PresetRecoverySink(config).editor()
+        XCTAssertTrue(editor.clearPresets())
+        XCTAssertTrue(editor.changeLanguage(to: .simplifiedChinese))
+        XCTAssertEqual(editor.undoDeletePreset(), config.presets.first?.id)
+        let localized = Preset.defaults(for: .simplifiedChinese)
+        XCTAssertEqual(editor.draft.presets[0].name, "Custom name")
+        XCTAssertEqual(editor.draft.presets[0].prompt, localized[0].prompt)
+        XCTAssertEqual(editor.draft.presets[1].name, localized[1].name)
+        XCTAssertEqual(editor.draft.presets[1].prompt, "Preserve this.")
+    }
+
     @MainActor func testPendingKeyAutosavesAfterRestoreWithoutAnotherConfigurationWrite() async {
         var configuration = Configuration(language: .simplifiedChinese); configuration.presets.remove(at: 1)
         let sink = PresetRecoverySink(configuration); let form = sink.editor(saveDelay: .milliseconds(30))
@@ -142,7 +190,7 @@ final class PresetRecoveryTests: XCTestCase {
         XCTAssertEqual(sink.configuration.presets.count, Preset.defaults.count)
         XCTAssertEqual(sink.configuration.presets[0].name, "改名后的翻译")
     }
-    @MainActor func testRecoveryAvoidsCustomShortcutCollisionsIncludingShiftFallback() {
+    @MainActor func testRecoveryLeavesConflictingDefaultsUnbound() {
         var configuration = Configuration(language: .simplifiedChinese); configuration.presets = []
         let codes: [UInt32] = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29, 50]
         for (index, code) in codes.enumerated() {
@@ -150,11 +198,9 @@ final class PresetRecoveryTests: XCTestCase {
         }
         let sink = PresetRecoverySink(configuration); let form = sink.editor()
         XCTAssertEqual(form.restoreDefaultPresets().count, Preset.defaults.count)
-        XCTAssertEqual(Array(form.draft.presets.suffix(Preset.defaults.count)).map(\.shortcut.modifiers), Array(repeating: UInt32(6656), count: Preset.defaults.count))
-        XCTAssertEqual(Array(form.draft.presets.suffix(Preset.defaults.count)).map(\.shortcut.label), ["⌃⌥⇧1", "⌃⌥⇧2", "⌃⌥⇧3", "⌃⌥⇧4"])
-        XCTAssertNoThrow(try form.draft.validate())
+        XCTAssertTrue(form.draft.presets.suffix(Preset.defaults.count).allSatisfy { $0.shortcut == .unbound })
     }
-    @MainActor func testExhaustedShortcutPoolDoesNotPartiallyRestore() {
+    @MainActor func testExhaustedShortcutPoolRestoresAllPresetsAtomically() {
         var configuration = Configuration(language: .simplifiedChinese); configuration.presets = []
         let codes: [UInt32] = [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
         for modifiers: UInt32 in [6144, 6656] {
@@ -162,13 +208,15 @@ final class PresetRecoveryTests: XCTestCase {
                 configuration.presets.append(Preset(name: "自定义 \(index)", prompt: "自定义", shortcut: .init(keyCode: code, modifiers: modifiers, label: "占用")))
             }
         }
-        configuration.presets.removeLast() // One free shortcut cannot accommodate all missing presets.
         let sink = PresetRecoverySink(configuration); let form = sink.editor()
-        XCTAssertTrue(form.restoreDefaultPresets().isEmpty)
-        XCTAssertEqual(form.draft, configuration)
-        XCTAssertEqual(sink.configuration, configuration)
-        XCTAssertEqual(sink.writes, 0)
-        XCTAssertNotNil(form.error)
+        XCTAssertEqual(form.restoreDefaultPresets().count, Preset.defaults.count)
+        XCTAssertEqual(form.draft, sink.configuration)
+        XCTAssertEqual(sink.writes, 1)
+        XCTAssertNil(form.error)
+        let restored = form.draft.presets
+        XCTAssertNotNil(form.addPreset())
+        XCTAssertEqual(Array(sink.configuration.presets.dropLast()), restored)
+        XCTAssertEqual(sink.configuration.presets.last?.shortcut, .unbound)
     }
     @MainActor func testFailedSaveRollsBackRecoveryAndRetryDoesNotWriteKey() {
         var configuration = Configuration(language: .simplifiedChinese); configuration.presets.remove(at: 1)
@@ -207,7 +255,7 @@ final class PresetRecoveryTests: XCTestCase {
             XCTAssertEqual(assistant.builtIn?.rawValue, "assistant")
             XCTAssertEqual(assistant.name, language == .english ? "🤖 Assistant" : "🤖 助手")
             XCTAssertTrue(assistant.directInput)
-            XCTAssertEqual(assistant.shortcut, .init(keyCode: 21, modifiers: 6144, label: "⌃⌥4"))
+            XCTAssertEqual(assistant.shortcut, .unbound)
             XCTAssertNoThrow(try editor.draft.validate())
             XCTAssertTrue(editor.restoreDefaultPresets().isEmpty)
             XCTAssertEqual(sink.writes, 1)

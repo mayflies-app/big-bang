@@ -1365,10 +1365,10 @@ extension AppDelegate {
         print("sidebar divider samples", top.redComponent, line.redComponent, left.redComponent, right.redComponent)
         return top.alphaComponent > 0.98 && difference < 0.05 && contrast > 0.02
     }
-    private func dispatchHotKeyEvent(index: UInt32) {
+    private func dispatchHotKeyEvent(index: Int, previousID: UInt32? = nil) {
         var event: EventRef?
         if CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), GetCurrentEventTime(), 0, &event) == noErr, let event {
-            var id = EventHotKeyID(signature: 0x42424E47, id: index)
+            var id = EventHotKeyID(signature: 0x42424E47, id: previousID ?? hotKeys.registeredID(at: index - 1) ?? 0)
             SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), MemoryLayout<EventHotKeyID>.size, &id)
             SendEventToEventTarget(event, GetApplicationEventTarget())
             ReleaseEvent(event)
@@ -1429,7 +1429,7 @@ extension AppDelegate {
             let status = RegisterEventHotKey(occupied.shortcut.keyCode, modifiers,
                                             EventHotKeyID(signature: 0x54455354, id: 99), GetApplicationEventTarget(), 0, &competitor)
             result["nativeHotkeyRegistered"] = status == noErr
-            do { try hotKeys.register([occupied]); result["hotkeyConflictRejected"] = false }
+            do { try hotKeys.register([probe, occupied]); result["hotkeyConflictRejected"] = false }
             catch { result["hotkeyConflictRejected"] = true }
             dispatchHotKeyEvent(index: 1)
             result["hotkeyRollbackAndEventDispatch"] = triggered?.id == probe.id
@@ -1455,12 +1455,29 @@ extension AppDelegate {
             if let competitor { UnregisterEventHotKey(competitor) }
             competitor = nil
             try hotKeys.register([edited, occupied])
+            let obsolete = hotKeys.registeredID(at: 0)
             try hotKeys.register([occupied, edited])
+            triggered = nil; dispatchHotKeyEvent(index: 1, previousID: obsolete)
+            result["reorderedIgnoresQueuedPreviousBinding"] = obsolete != nil && triggered == nil
             saved = [occupied, edited]
             triggered = nil; dispatchHotKeyEvent(index: 1)
             result["reorderedHotkeysDispatchCorrectPreset"] = triggered?.id == occupied.id
-            try hotKeys.register([])
+            let menuOnly = Preset(name: "Menu Only", prompt: "Fixture", shortcut: .unbound)
+            var searches = 0
+            hotKeys.onSearch = { searches += 1 }
+            defer { hotKeys.onSearch = nil }
+            try hotKeys.register([edited, occupied])
+            let previousSecond = hotKeys.registeredID(at: 1)
+            try hotKeys.register([menuOnly, edited], search: occupied.shortcut)
+            triggered = nil; dispatchHotKeyEvent(index: 2, previousID: previousSecond)
+            result["searchIgnoresRetiredPresetKey"] = previousSecond != nil && searches == 0 && triggered == nil
             triggered = nil; dispatchHotKeyEvent(index: 1)
+            result["unboundDoesNotShiftCarbonIndex"] = triggered == edited && searches == 0
+            triggered = nil; dispatchHotKeyEvent(index: 2)
+            result["searchShortcutDoesNotDispatchPreset"] = searches == 1 && triggered == nil
+            let previousFirst = hotKeys.registeredID(at: 0)
+            try hotKeys.register([], search: occupied.shortcut)
+            triggered = nil; dispatchHotKeyEvent(index: 1, previousID: previousFirst)
             result["emptyPresetsIgnoreOldHotkeyEvents"] = triggered == nil
         } catch { result["nativeHotkeyRegistered"] = false }
         if let competitor { UnregisterEventHotKey(competitor) }

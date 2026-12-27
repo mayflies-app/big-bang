@@ -7,11 +7,16 @@ public struct Shortcut: Codable, Equatable, Hashable {
     public init(keyCode: UInt32, modifiers: UInt32, label: String) {
         self.keyCode = keyCode; self.modifiers = modifiers; self.label = label
     }
+    /// A complete value outside the Carbon key range. Existing saved combinations decode unchanged.
+    public static var unbound: Self { .init(keyCode: .max, modifiers: 0, label: "") }
     public var identity: String { "\(keyCode):\(modifiers)" }
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.keyCode == rhs.keyCode && lhs.modifiers == rhs.modifiers && lhs.label.utf8.elementsEqual(rhs.label.utf8)
+    }
 }
 
 public struct Preset: Codable, Identifiable, Equatable {
-    public enum BuiltIn: String, Codable { case translate, explain, summarize, visualize, assistant }
+    public enum BuiltIn: String, Codable { case translate, explain, summarize, assistant }
     public var id: UUID
     public var name: String
     public var prompt: String
@@ -19,6 +24,14 @@ public struct Preset: Codable, Identifiable, Equatable {
     /// Retains a default preset's identity even after its name, prompt, or shortcut is edited.
     public var builtIn: BuiltIn?
     public var directInput: Bool
+    public var modelOverride = ""
+    public func effectiveModel(in configuration: Configuration) -> String {
+        effectiveModel(defaultModel: configuration.model)
+    }
+    public func effectiveModel(defaultModel: String) -> String {
+        let override = modelOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        return override.isEmpty ? defaultModel.trimmingCharacters(in: .whitespacesAndNewlines) : override
+    }
     public var customReasoning = false
     public var reasoning = ReasoningSettings()
     public init(id: UUID = UUID(), name: String, prompt: String, shortcut: Shortcut, builtIn: BuiltIn? = nil,
@@ -26,18 +39,18 @@ public struct Preset: Codable, Identifiable, Equatable {
         self.id = id; self.name = name; self.prompt = prompt; self.shortcut = shortcut; self.builtIn = builtIn
         self.directInput = directInput ?? (builtIn == .assistant)
     }
-    private enum CodingKeys: String, CodingKey { case id, name, prompt, shortcut, builtIn, directInput, customReasoning, reasoning }
     public init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(id: values.decode(UUID.self, forKey: .id),
-                      name: values.decode(String.self, forKey: .name),
-                      prompt: values.decode(String.self, forKey: .prompt),
-                      shortcut: values.decode(Shortcut.self, forKey: .shortcut),
-                      builtIn: values.decodeIfPresent(BuiltIn.self, forKey: .builtIn),
-                      directInput: values.decodeIfPresent(Bool.self, forKey: .directInput))
-        customReasoning = try values.decodeIfPresent(Bool.self, forKey: .customReasoning) ?? false
-        reasoning = try values.decodeIfPresent(ReasoningSettings.self, forKey: .reasoning) ?? ReasoningSettings()
+        self = try ArchivedPreset(from: decoder).value
     }
+
+    // Migration and undo must distinguish even canonically equivalent edits to persisted text.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.builtIn == rhs.builtIn && lhs.shortcut == rhs.shortcut &&
+            lhs.directInput == rhs.directInput && lhs.customReasoning == rhs.customReasoning &&
+            lhs.reasoning == rhs.reasoning && lhs.name.utf8.elementsEqual(rhs.name.utf8) &&
+            lhs.prompt.utf8.elementsEqual(rhs.prompt.utf8) && lhs.modelOverride.utf8.elementsEqual(rhs.modelOverride.utf8)
+    }
+
     public static let defaults = makeDefaults(for: .simplifiedChinese)
     private static let englishDefaults = makeDefaults(for: .english)
 
@@ -112,6 +125,7 @@ public struct Configuration: Codable, Equatable {
     public var streaming = true
     public var reasoningEffort: ReasoningEffort = .automatic
     public var thinking: ThinkingMode = .automatic
+    public var searchShortcut: Shortcut = .unbound
     public var copyFallback = true
     public var language: AppLanguage
     public var presets: [Preset]
@@ -123,6 +137,7 @@ public struct Configuration: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case resultCache, sharedDocumentPrefix, includeStreamUsage
         case model, apiBaseURL, apiMode, streaming, reasoningEffort, thinking
+        case searchShortcut
         case copyFallback, language, presets, presetPromptVersion
     }
     public init(from decoder: Decoder) throws {
@@ -137,42 +152,19 @@ public struct Configuration: Codable, Equatable {
         streaming = try values.decodeIfPresent(Bool.self, forKey: .streaming) ?? streaming
         reasoningEffort = try values.decodeIfPresent(ReasoningEffort.self, forKey: .reasoningEffort) ?? reasoningEffort
         thinking = try values.decodeIfPresent(ThinkingMode.self, forKey: .thinking) ?? thinking
+        searchShortcut = try values.decodeIfPresent(Shortcut.self, forKey: .searchShortcut) ?? .unbound
         copyFallback = try values.decodeIfPresent(Bool.self, forKey: .copyFallback) ?? copyFallback
         language = try values.decodeIfPresent(AppLanguage.self, forKey: .language) ?? language
-        presets = try values.decodeIfPresent([Preset].self, forKey: .presets) ?? Preset.defaults(for: language)
         let version = try values.decodeIfPresent(Int.self, forKey: .presetPromptVersion) ?? 0
-        if version < presetPromptVersion { upgradePresets(from: version) }
-    }
-
-    private mutating func upgradePresets(from version: Int) {
-        // Only exact historical values may replace persisted text. Never fall back to another language.
-        let history = LocalizationResources.catalog(language: language.rawValue, table: "PresetHistory", bundle: L10n.resourceBundle)
-        guard let boundary = history["v\(version).singleTurn"] else { return }
-        let defaults = Preset.defaults(for: language)
-        let oldAssistantKey = Shortcut(keyCode: 23, modifiers: 6144, label: "⌃⌥5")
-        let occupied = Set(presets.map(\.shortcut.identity))
-        presets = presets.compactMap { saved in
-            guard let kind = saved.builtIn else { return saved }
-            var updated = saved
-            guard let task = history["v\(version).\(kind.rawValue)"] else { return saved }
-            let previousPrompt = kind == .assistant ? task : boundary + "\n\n" + task
-            if kind == .visualize {
-                // Retire only the complete untouched default. Keep edited copies as custom presets.
-                guard let name = history["visualize.name"] else { return saved }
-                let original = Preset(id: UUID(uuidString: "B16BA900-0000-4000-8000-000000000004")!,
-                                      name: name,
-                                      prompt: previousPrompt, shortcut: .init(keyCode: 21, modifiers: 6144, label: "⌃⌥4"),
-                                      builtIn: .visualize)
-                if saved == original { return nil }
-                updated.builtIn = nil
-                return updated
-            }
-            guard let current = defaults.first(where: { $0.builtIn == kind && $0.id == saved.id }) else { return saved }
-            if saved.prompt == previousPrompt { updated.prompt = current.prompt }
-            if kind == .assistant, saved.shortcut == oldAssistantKey, !occupied.contains(current.shortcut.identity) {
-                updated.shortcut = current.shortcut
-            }
-            return updated
+        guard (0...presetPromptVersion).contains(version) else {
+            throw DecodingError.dataCorruptedError(forKey: .presetPromptVersion, in: values,
+                                                   debugDescription: "Unsupported preset prompt version")
+        }
+        if let archived = try values.decodeIfPresent([ArchivedPreset].self, forKey: .presets) {
+            presets = ArchivedPreset.restore(archived, upgradingFrom: version < presetPromptVersion ? version : nil,
+                                             language: language, searchShortcut: searchShortcut)
+        } else {
+            presets = Preset.defaults(for: language)
         }
     }
 
@@ -202,12 +194,15 @@ public struct Configuration: Codable, Equatable {
         _ = try APIEndpoint(apiBaseURL)
         guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.validationModelRequired) }
         guard Set(presets.map(\.id)).count == presets.count else { throw AppError(.validationDuplicatePreset) }
-        guard Set(presets.map { $0.shortcut.identity }).count == presets.count else { throw AppError(.validationDuplicateShortcut) }
+        let assigned = (presets.map(\.shortcut) + [searchShortcut]).filter { $0 != .unbound }
+        guard Set(assigned.map(\.identity)).count == assigned.count else { throw AppError(.validationDuplicateShortcut) }
+        // Carbon: cmdKey=256, optionKey=2048, controlKey=4096, shiftKey=512.
+        guard assigned.allSatisfy({ $0.modifiers & (256 | 2048 | 4096) != 0 }) else {
+            throw AppError(.validationShortcutModifier)
+        }
         for preset in presets {
             guard !preset.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   !preset.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.validationPresetRequired) }
-            // Carbon: cmdKey=256, optionKey=2048, controlKey=4096, shiftKey=512.
-            guard preset.shortcut.modifiers & (256 | 2048 | 4096) != 0 else { throw AppError(.validationShortcutModifier) }
         }
     }
 }

@@ -19,7 +19,7 @@ struct ShortcutRecorder: NSViewRepresentable {
         return button
     }
     func updateNSView(_ button: RecorderButton, context: Context) {
-        button.updateShortcutTitle(shortcut.label)
+        button.updateShortcutTitle(shortcut == .unbound ? L10n.string(.presetShortcutUnbound, language: language) : shortcut.label)
         button.palette = palette
         button.language = language
         button.onRecord = { shortcut = $0 }
@@ -129,6 +129,14 @@ final class RecorderButton: NSButton {
         guard recording else { super.keyDown(with: event); return }
         if event.keyCode == 53 { endRecording(); window?.makeFirstResponder(nil); return }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if [kVK_Delete, kVK_ForwardDelete].contains(Int(event.keyCode)),
+           flags.intersection([.command, .option, .control, .shift]).isEmpty {
+            endRecording()
+            onRecord?(.unbound)
+            title = L10n.string(.presetShortcutUnbound, language: language)
+            window?.makeFirstResponder(nil)
+            return
+        }
         guard !flags.intersection([.command, .control, .option]).isEmpty else { NSSound.beep(); return }
         var modifiers: UInt32 = 0
         var label = ""
@@ -634,6 +642,14 @@ private final class RecorderTitleLabel: NSTextField {
         }
     }
 
+    private func clearShortcut(_ shortcut: Binding<Shortcut>, label: String) -> some View {
+        Button { shortcut.wrappedValue = .unbound } label: {
+            Image(systemName: "xmark.circle").frame(width: 26, height: 36).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .disabled(shortcut.wrappedValue == .unbound)
+            .help(tr(.presetShortcutClear)).accessibilityLabel(tr(.presetShortcutClear) + " · " + label)
+    }
+
     private var presetsPane: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 8) {
@@ -681,6 +697,8 @@ private final class RecorderTitleLabel: NSTextField {
                             .frame(width: 104, height: 36)
                             .accessibilityLabel(trFormat(.presetShortcutLabel, preset.name))
                             .accessibilityIdentifier("settings.preset.\(preset.id).shortcut")
+                        clearShortcut(presetBinding.shortcut, label: preset.name)
+                            .accessibilityIdentifier("settings.preset.\(preset.id).shortcut.clear")
                         Button { deletePreset(preset.id) } label: {
                             Image(systemName: "trash").frame(width: 16)
                         }.buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .deletePreset(preset.id)))
