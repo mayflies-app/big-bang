@@ -29,7 +29,7 @@ Replace `APP_CHECKOUT` with this app's checkout directory; multiple explicit che
 
 ## Xcode Workflow
 
-Open `BigBang.xcodeproj` and select the `BigBang` scheme for Build, Run, Debug or Archive. The native app target consumes the local Swift package libraries. Xcode and the CLI use the same product identity and bundled resources.
+Open `BigBang.xcodeproj` and select the `BigBang` scheme for Build, Run, Debug or Archive. The native app target consumes the local Swift package libraries. Xcode and the CLI use the same product identity and bundled resources. The app and the Core and Selection test targets follow their Swift source folders automatically. Use `./scripts/app.py test` for the complete offline suite, including networking and script checks.
 
 Debug and Release use ad-hoc signing by default and do not require an Apple Developer team. Hardened Runtime remains enabled. For Developer ID distribution, explicitly select your signing identity and team in Xcode, or use the command-line and CI workflow in [Releasing](releasing.md).
 
