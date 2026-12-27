@@ -1,8 +1,7 @@
 import AppKit
 import BigBangCore
 
-/// A child owns a copy of its input. A question keeps only the fields explicitly
-/// selected by the reader, never the parent window or its remaining results.
+/// A child owns the selected input and its branch, independent of parent windows.
 enum NoteAction {
     case process(Preset, String)
     case draft(Preset, String)
@@ -55,6 +54,8 @@ struct NoteReading {
         let state: L10n.Key
         let following: Bool
         let position: StickyReadingPosition?
+        var answerID = UUID()
+        var sentTo: NoteDestination?
         var id: UUID { preset.id }
     }
 
@@ -63,11 +64,30 @@ struct NoteReading {
         case select(UUID)
     }
 
+    enum Context: Hashable {
+        case source, result, both, selection
+        /// Number of completed turns to include. Zero keeps just the root material.
+        case branch(Int)
+    }
+
+    struct Review: Equatable {
+        let destination: NoteDestination
+        let presetID: UUID
+        let editing: Bool
+    }
+
+    var sentTo: NoteDestination?
+    var review: Review?
     var showSource = false
+    var showBranches = false
+    // These identifiers are strictly local. A retry has a new answer identity,
+    // while a saved tab returns to the answer its children actually saw.
+    var answerID = UUID()
+    var ancestors: [UUID] = []
     var allowsRemoteImages = false
     var question = ""
     var selection: String?
-    var context = FollowUpInput.Context.both
+    var context = Context.both
     var questionDestination: NoteDestination?
     var asking: Bool { questionDestination != nil }
     var problem: AppError?
@@ -95,6 +115,7 @@ struct NoteReading {
     mutating func dismissProblem() {
         problem = nil
         blocked = nil
+        review = nil
     }
 
     mutating func cancelQuestion() {
@@ -143,6 +164,8 @@ struct NoteReading {
         if enabled && !order.contains(id) { order.append(id) }
         cancelQuestion()
         revision = UUID()
+        answerID = UUID()
+        showBranches = false
         return true
     }
 }
@@ -150,6 +173,33 @@ struct NoteReading {
 extension StickyModel {
     var hasCompleteResult: Bool {
         !running && !output.isEmpty && (state == .statusCompleted || state == .statusCached)
+    }
+
+    /// Other presets can operate on this input, but only the actual answer
+    /// to its question belongs in a conversation as an assistant message.
+    var activeQuestion: FollowUpInput? {
+        guard let input = reading.followUp, preset.id == input.preset.id,
+              (reading.generatedBy?.id ?? preset.id) == input.preset.id else { return nil }
+        return input
+    }
+
+    func nextQuestion() throws -> FollowUpInput {
+        let material: FollowUpInput.Context
+        switch reading.context {
+        case .source, .both:
+            guard !reading.isFollowUp else { throw AppError(.readingNotReady) }
+            material = reading.context == .source ? .source : .both
+        case .selection: material = .selection
+        case .result: material = .result
+        case .branch(let count):
+            guard let input = activeQuestion else { throw AppError(.readingNotReady) }
+            if count == input.history.count + 1 {
+                return try input.continuing(question: reading.question, answer: output, language: language)
+            }
+            return try input.branching(after: count, question: reading.question, language: language)
+        }
+        return try FollowUpInput(context: material, question: reading.question, source: source, result: output,
+                                 selection: reading.selection, language: language)
     }
 
     var canRecoverResult: Bool {
@@ -161,7 +211,8 @@ extension StickyModel {
         guard !awaitingInput else { return nil }
         guard hasCompleteResult else { return reading.previous }
         return .init(preset: reading.generatedBy ?? preset, model: reading.modelName, output: output, state: state,
-                     following: autoScroll, position: position ?? restoredReadingPosition)
+                     following: autoScroll, position: position ?? restoredReadingPosition, answerID: reading.answerID,
+                     sentTo: reading.sentTo)
     }
 
     func showSaved(_ result: NoteReading.Result, position: StickyReadingPosition?, discard: Bool = false) {
@@ -170,6 +221,8 @@ extension StickyModel {
         guard reading.transition(from: current, to: result.id, discard: discard) else { return }
         stop()
         usePreset(result.preset)
+        reading.answerID = result.answerID
+        reading.sentTo = result.sentTo
         reading.generatedBy = result.preset
         reading.modelName = result.model
         output = result.output
@@ -190,15 +243,32 @@ extension StickyWindow {
             self.model.showSaved(previous, position: nil)
             self.setLanguage(to: self.model.language)
         }
+        func compose(_ note: StickyWindow, context: NoteReading.Context, selection: String? = nil) {
+            guard note.model.hasCompleteResult, !note.model.reading.asking else { return }
+            let destination = currentDestination()
+            note.model.reading.dismissProblem()
+            note.model.reading.showBranches = false
+            note.model.reading.selection = selection
+            note.model.reading.context = context
+            note.model.destination = destination
+            // Compare with the service which received this path, even when the
+            // user changed services before opening the composer.
+            note.model.reading.questionDestination = note.model.reading.sentTo ?? destination
+            note.window?.makeKeyAndOrderFront(nil)
+        }
         model.beginQuestion = { [weak self] in
             self?.withResultSelection { note, selection in
-                note.model.reading.selection = selection
-                note.model.reading.context = selection != nil ? .selection : note.model.reading.isFollowUp ? .result : .both
-                let destination = currentDestination()
-                note.model.destination = destination
-                note.model.reading.questionDestination = destination
-                note.window?.makeKeyAndOrderFront(nil)
+                let context: NoteReading.Context
+                if selection != nil { context = .selection }
+                else if let input = note.model.activeQuestion { context = .branch(input.history.count + 1) }
+                else { context = note.model.reading.isFollowUp ? .result : .both }
+                compose(note, context: context, selection: selection)
             }
+        }
+        model.forkQuestion = { [weak self] count in
+            guard let self, let input = self.model.activeQuestion,
+                  (0...input.history.count + 1).contains(count) else { return }
+            compose(self, context: .branch(count))
         }
         model.ask = { [weak self] in
             guard let self, self.model.reading.asking, self.model.hasCompleteResult,
@@ -212,10 +282,7 @@ extension StickyWindow {
                     self.model.reading.questionDestination = latest
                     throw AppError(.inputServiceChanged)
                 }
-                let input = try FollowUpInput(context: reading.context, question: reading.question,
-                                              source: self.model.source, result: self.model.output,
-                                              selection: reading.selection, language: self.model.language)
-                try open(.question(input))
+                try open(.question(self.model.nextQuestion()))
                 self.model.reading.cancelQuestion()
             } catch {
                 let problem = AppError(catching: error)

@@ -404,8 +404,8 @@ import UniformTypeIdentifiers
             guard self.canCreateNote else { throw AppError(.noteLimit) }
             let child = self.createTriggeredSticky(action.preset, capturingSelection: false, readKey: readKey, start: start)
             if case .question(let input) = action {
-                child.model.reading.followUp = input
-                child.model.draft = input.question
+                let conversation = sticky.model.conversation ?? NoteConversation()
+                conversation.attach(child, to: sticky, input: input)
             } else {
                 child.model.draft = action.text
             }

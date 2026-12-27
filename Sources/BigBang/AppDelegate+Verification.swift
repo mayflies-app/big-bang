@@ -1370,8 +1370,10 @@ extension AppDelegate {
                     checks[label] = preserved && starts == expectedStarts && reads == expectedReads && observationEnds == 1
                 } catch { checks[label] = false }
             }
+            configuration.resultCache = .shared
             for mode in APIMode.allCases {
                 configuration.apiMode = mode
+                configuration.language = mode == .responses ? .simplifiedChinese : .english
                 store.configuration = configuration
                 var modeChecks: [String: Bool] = [:]
                 var starts = 0
@@ -1402,6 +1404,7 @@ extension AppDelegate {
                 modeChecks["truncatedStreamPreservesOutput"] = truncated.model.error != nil && truncated.model.output == "部分结果"
                 try? await Task.sleep(for: .milliseconds(200))
                 modeChecks["cancelStopsFurtherUpdates"] = cancelled.model.output == partial && cancelled.model.state == .statusStopped
+                for note in [failure, cancelled, truncated] { note.window?.close() }
                 first.model.retry?()
                 let retried = await waitFor { !first.model.running }
                 modeChecks["retryStartsFreshStream"] = retried && starts == 2 && first.model.output == "你好 🌍\n流式完成" && first.model.error == nil
@@ -1461,14 +1464,50 @@ extension AppDelegate {
                     answer.model.cancelEdit?()
                     modeChecks["cancelRestoresExactFollowUp"] = answer.model.source.utf8.elementsEqual(original.utf8) &&
                         answer.model.hasCompleteResult && starts == 3
-                }
-                answer?.window?.close()
+
+                    @MainActor func branch(_ parent: StickyWindow?, question: String) async -> StickyWindow? {
+                        guard let parent, await self.waitFor({
+                            guard let view = parent.outputView else { return false }
+                            return view.isShowing(documentID: parent.model.reading.revision) &&
+                                view.renderedSource.utf8.elementsEqual(parent.model.output.utf8)
+                        }) else { return nil }
+                        let existing = Set(self.stickies.keys)
+                        parent.model.beginQuestion?()
+                        guard await self.waitFor({ parent.model.reading.asking || parent.model.reading.problem != nil }),
+                              parent.model.reading.asking else { return nil }
+                        // Use the composer's actual default, without overriding the inherited scope.
+                        parent.model.reading.question = question
+                        parent.model.ask?()
+                        let added = self.stickies.filter { !existing.contains($0.key) }
+                        guard !parent.model.reading.asking, added.count == 1, let note = added.values.first,
+                              note.model.reading.followUp?.question == question,
+                              await self.waitFor({ !note.model.running }), note.model.state == .statusCompleted,
+                              note.model.output == "回答 \(question) 🌍\n流式完成" else { return nil }
+                        return note
+                    }
+                    let left = await branch(answer, question: "fixture-A")
+                    let right = await branch(answer, question: "fixture-B")
+                    modeChecks["followUpSiblingsKeepRootMaterial"] = starts == 5 &&
+                        left?.model.reading.followUp?.attachments.map(\.text) == [parentOutput] &&
+                        right?.model.reading.followUp?.attachments.map(\.text) == [parentOutput] &&
+                        answer.model.source.utf8.elementsEqual(original.utf8)
+                    answer.window?.close()
+                    let child = await branch(left, question: "fixture-A1")
+                    modeChecks["followUpContinuesAfterParentCloses"] = starts == 6 &&
+                        !stickies.values.contains { $0 === answer } &&
+                        child?.model.reading.followUp?.attachments.map(\.text) == [parentOutput]
+                    if let child, let right {
+                        modeChecks.merge(await verifyConversation(child, sibling: right, mode: mode)) { $0 && $1 }
+                    } else { modeChecks["branchTree"] = false }
+                    for note in [left, right, child] { note?.window?.close() }
+                } else { answer?.window?.close() }
                 store.configuration.presets[1].modelOverride = "fixture-override"
+                let startsBeforeProcessing = starts
                 first.model.continueResult?(configuration.presets[1].id, false)
                 let next = stickies.values.first { $0.model.source == parentOutput }
                 let processed = await waitFor { next?.model.state == .statusCompleted }
                 modeChecks["processUsesPresetModel"] = processed && next?.model.reading.modelName == "fixture-override" &&
-                    starts == 4 && first.model.output == parentOutput
+                    starts == startsBeforeProcessing + 1 && first.model.output == parentOutput
                 next?.window?.close()
                 let closing = createSticky(preset: .defaults[0], source: "cancel")
                 closing.model.start(configuration: configuration, key: "local-test-key")
@@ -1501,6 +1540,156 @@ extension AppDelegate {
             if !quitAfterCopy { NSApp.terminate(nil) }
         }
     }
+
+    /// Navigate by answer identity, then fork from a closed ancestor. An exact
+    /// repeat should return the sibling's answer from local cache with no new POST.
+    private func verifyConversation(_ child: StickyWindow, sibling: StickyWindow, mode: APIMode) async -> [String: Bool] {
+        var checks: [String: Bool] = [:]
+        guard let window = child.window, let tree = child.model.conversation else { return ["branchTree": false] }
+        func press(_ id: String) -> Bool {
+            self.accessibilityElement(in: window, identifier: id)?.accessibilityPerformPress() == true
+        }
+        let rows = tree.rows(for: child.model)
+        checks["branchLineage"] = rows.map(\.depth) == [0, 1, 2, 3, 2] &&
+            rows.compactMap(\.question) == ["fixture-question", "fixture-A", "fixture-A1", "fixture-B"] &&
+            rows.first(where: { $0.fork == 1 })?.open == false
+        guard await waitFor({ self.accessibilityElement(in: window, identifier: "reading.branches") != nil }),
+              press("reading.branches"),
+              await waitFor({ self.accessibilityElement(in: window, identifier: "reading.fork.1") != nil }) else {
+            checks["branchOutlineVisible"] = false
+            return checks
+        }
+        checks["branchOutlineVisible"] = child.model.reading.showBranches
+        let suffix = mode == .responses ? "" : "-en"
+        _ = await StickyPresetSwitchVerification.settledOutputLayout(child, source: child.model.output)
+        snapshot(window, name: "conversation-tree\(suffix).png")
+        let siblingID = sibling.model.reading.answerID
+        if press("reading.branch." + siblingID.uuidString) {
+            checks["branchOpensSibling"] = await waitFor { sibling.window?.isKeyWindow == true }
+        } else { checks["branchOpensSibling"] = false }
+        window.makeKeyAndOrderFront(nil)
+        if press("reading.fork." + siblingID.uuidString), sibling.model.reading.asking {
+            sibling.model.reading.question = "Only the right branch"
+            let other = try? sibling.model.nextQuestion()
+            checks["forkFromSibling"] = other?.history.map(\.question) == ["fixture-question", "fixture-B"] &&
+                !child.model.reading.asking
+            window.makeKeyAndOrderFront(nil)
+            checks["branchProtectsOpenDraft"] = await waitFor {
+                self.accessibilityElement(in: window, identifier: "reading.fork." + siblingID.uuidString) == nil
+            }
+            sibling.model.escape?()
+            checks["branchRestoresActionAfterCancel"] = await waitFor {
+                self.accessibilityElement(in: window, identifier: "reading.fork." + siblingID.uuidString) != nil
+            }
+        } else { checks["forkFromSibling"] = false }
+        window.makeKeyAndOrderFront(nil)
+        guard press("reading.fork.1"), await waitFor({ child.model.reading.asking }) else {
+            checks["forkFromClosedAncestor"] = false
+            return checks
+        }
+        let previous = child.model.output
+        let ids = Set(stickies.keys)
+        let oversized = String(repeating: "x", count: NoteInput.maximumInputBytes)
+        child.model.reading.question = oversized
+        child.model.ask?()
+        checks["branchLimitPreservesDraft"] = child.model.reading.problem?.key == .followUpTooLarge &&
+            child.model.reading.question == oversized && child.model.reading.asking &&
+            child.model.output == previous && Set(stickies.keys) == ids
+        child.model.reading.dismissProblem()
+        child.model.reading.question = "fixture-B"
+        let projected = try? child.model.nextQuestion()
+        checks["forkFromClosedAncestor"] = child.model.reading.context == .branch(1) &&
+            projected?.messages == sibling.model.reading.followUp?.messages &&
+            projected?.history.count == 1 && projected?.attachments == sibling.model.reading.followUp?.attachments
+        if await waitFor({ self.accessibilityElement(in: window, identifier: "reading.contextPreview") != nil }) {
+            _ = press("reading.contextPreview")
+        }
+        checks["branchContextPreview"] = await waitFor {
+            self.accessibilityElement(in: window, identifier: "reading." + L10n.Key.followUpAnswer.rawValue) != nil &&
+                self.accessibilityElement(in: window, identifier: "reading.historyQuestion.2") == nil
+        }
+        let settled = await StickyPresetSwitchVerification.settledOutputLayout(child, source: child.model.output)
+        checks["branchPreviewFitsPanel"] = settled && window.frame.height <= StickyWindow.maximumHeight &&
+            window.contentView.map { $0.bounds.height <= StickyWindow.maximumHeight } == true
+        snapshot(window, name: "conversation-fork\(suffix).png")
+
+        let hits = ModelCache.shared.statistics.localHits
+        let completed = ModelCache.shared.statistics.completedRequests
+        child.model.ask?()
+        let opened = stickies.filter { !ids.contains($0.key) }
+        let repeated = opened.values.first
+        checks["branchCacheReusesMatchingPath"] = opened.count == 1 && repeated?.model.state == .statusCached &&
+            repeated?.model.output == sibling.model.output && previous == child.model.output &&
+            repeated?.model.reading.ancestors == sibling.model.reading.ancestors &&
+            ModelCache.shared.statistics.localHits == hits + 1 &&
+            ModelCache.shared.statistics.completedRequests == completed
+        repeated?.window?.close()
+
+        // A selection in the third answer is a new scope. Neither the original
+        // material nor the siblings may be attached or appear in the new outline.
+        if let view = child.outputView, await waitFor({ view.isShowing(documentID: child.model.reading.revision) }) {
+            _ = try? await view.evaluate("window.sticky.selectRange(0, 2)")
+            child.model.beginQuestion?()
+            let asking = await waitFor { child.model.reading.asking || child.model.reading.problem != nil }
+            checks["branchSelectionDefaultsToNarrowScope"] = asking && child.model.reading.context == .selection &&
+                child.model.reading.selection == "回答"
+            child.model.reading.question = "fixture-narrow"
+            child.model.ask?()
+            if let narrow = stickies.first(where: { !ids.contains($0.key) })?.value {
+                let complete = await waitFor { narrow.model.hasCompleteResult }
+                let path = narrow.model.reading.followUp
+                let outline = narrow.model.conversation?.rows(for: narrow.model)
+                checks["branchSelectionStartsNewRoot"] = complete && path?.history.isEmpty == true &&
+                    path?.attachments.map(\.text) == ["回答"] && path?.messages.count == 1 &&
+                    outline?.map(\.depth) == [0, 1] && outline?.compactMap(\.question) == ["fixture-narrow"] &&
+                    outline?.first?.id != child.model.reading.answerID
+                narrow.window?.close()
+            } else { checks["branchSelectionStartsNewRoot"] = false }
+        } else { checks["branchSelectionDefaultsToNarrowScope"] = false }
+
+        // A different service selected before the composer opens must not receive old material.
+        let current = store.configuration
+        defer { store.configuration = current }
+        store.configuration.model = "review-before-sending"
+        child.model.forkQuestion?(1)
+        child.model.reading.question = "keep draft"
+        child.model.ask?()
+        checks["branchDestinationReviewedBeforeSending"] = child.model.reading.problem?.key == .inputServiceChanged &&
+            child.model.reading.asking && child.model.reading.question == "keep draft" && Set(stickies.keys) == ids
+        child.model.escape?()
+        child.model.retry?()
+        checks["branchRetryReviewKeepsAnswer"] = child.model.reading.problem?.key == .inputServiceChanged &&
+            child.model.output == previous && child.model.hasCompleteResult
+        child.model.reading.dismissProblem()
+        child.model.editInput?()
+        child.model.draft = "edited on previous service"
+        child.model.submit?()
+        checks["branchEditReviewKeepsDraft"] = child.model.error?.key == .inputServiceChanged &&
+            child.model.awaitingInput && child.model.draft == "edited on previous service"
+        child.model.cancelEdit?()
+
+        // A saved non-question tab must never supply an assistant answer.
+        let id = child.model.reading.answerID
+        let questionID = child.model.preset.id
+        let alternate = NoteReading.Result(preset: current.presets[0], model: current.model, output: "alternate",
+                                           state: .statusCompleted, following: true, position: nil)
+        child.model.showSaved(alternate, position: nil)
+        child.model.forkQuestion?(1)
+        checks["branchExcludesOtherPreset"] = child.model.activeQuestion == nil && !child.model.reading.asking &&
+            child.model.reading.answerID != id
+        child.model.openResult?(questionID)
+        checks["branchRestoredWithSavedAnswer"] = child.model.activeQuestion?.question == "fixture-A1" &&
+            child.model.reading.answerID == id && child.model.output == previous &&
+            child.model.reading.sentTo?.model == current.model && tree.rows(for: child.model).map(\.id) == rows.map(\.id)
+        child.model.reading.showBranches = true
+        child.model.editInput?()
+        child.model.draft = "discard this edit"
+        child.model.escape?()
+        checks["branchEscapeCancelsEdit"] = !child.model.awaitingInput && child.model.output == previous &&
+            child.model.reading.answerID == id && child.model.reading.showBranches
+        return checks
+    }
+
     private func waitFor(_ condition: () -> Bool) async -> Bool {
         for _ in 0..<500 {
             if condition() { return true }

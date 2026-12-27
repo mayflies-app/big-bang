@@ -8,7 +8,9 @@ public struct RecordedRequest {
 
     private var messages: [[String: Any]]? { body["messages"] as? [[String: Any]] }
     public var input: String? {
-        path.hasSuffix("/chat/completions") ? messages?.last?["content"] as? String : body["input"] as? String
+        if path.hasSuffix("/chat/completions") { return messages?.last?["content"] as? String }
+        if let text = body["input"] as? String { return text }
+        return (body["input"] as? [[String: Any]])?.last?["content"] as? String
     }
     public var instructions: String? {
         path.hasSuffix("/chat/completions") ? messages?.first?["content"] as? String : body["instructions"] as? String
@@ -160,7 +162,15 @@ public final class SSEFixture: @unchecked Sendable {
             }
             return
         }
-        let firstText = scenario == "truncated" || scenario == "incomplete" ? "部分结果" : scenario == "refusal" ? "无法协助" : "你好 🌍"
+        let firstText: String
+        if scenario == "truncated" || scenario == "incomplete" { firstText = "部分结果" }
+        else if scenario == "refusal" { firstText = "无法协助" }
+        else if scenario.hasPrefix("{"),
+                let fields = try? JSONDecoder().decode([String: String].self, from: Data(scenario.utf8)),
+                let question = fields["question"], question.hasPrefix("fixture-") {
+            // Each branch needs a distinguishable answer to catch swapped ancestors.
+            firstText = "回答 \(question) 🌍"
+        } else { firstText = "你好 🌍" }
         let first = delta(firstText, chat: isChat, sequence: 1, refusal: scenario == "refusal")
         // Split a real four-byte emoji in the middle of its UTF-8 encoding.
         let split = first.range(of: Data("🌍".utf8)).map { $0.lowerBound + 2 } ?? first.count / 2

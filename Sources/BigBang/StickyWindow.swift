@@ -9,23 +9,39 @@ import BigBangSelection
     @Published private(set) var availablePresets: [Preset] = []
     @Published private(set) var source: String
     @Published var draft = ""
-    @Published var reading = NoteReading()
+    @Published var conversation: NoteConversation?
+    @Published var reading = NoteReading() {
+        didSet {
+            // Other notes can navigate here or offer to fork from this path.
+            // Refresh their outline on availability changes, never on token deltas.
+            if reading.answerID != oldValue.answerID || reading.asking != oldValue.asking {
+                conversation?.objectWillChange.send()
+            }
+        }
+    }
     @Published var destination: NoteDestination?
     var openResult: ((UUID) -> Void)?
     var openChild: ((NoteAction) throws -> Void)?
     var recoverResult: (() -> Void)?
     var confirmReplacement: (() -> Void)?
     var beginQuestion: (() -> Void)?
+    var forkQuestion: ((Int) -> Void)?
     var ask: (() -> Void)?
     var continueResult: ((UUID, Bool) -> Void)?
     var readingHeightChanged: ((CGFloat) -> Void)?
     @Published var captureHint: L10n.Key?
-    @Published private(set) var awaitingInput: Bool
+    @Published private(set) var awaitingInput: Bool {
+        didSet { if awaitingInput != oldValue { conversation?.objectWillChange.send() } }
+    }
     @Published private(set) var capturingSelection: Bool
     var canSubmit: Bool { !capturingSelection && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @Published var output = ""
     lazy var outputPasteboard = NSPasteboard.general
-    @Published var state: L10n.Key = .statusPreparing
+    @Published var state: L10n.Key = .statusPreparing {
+        didSet {
+            if state == .statusCompleted || state == .statusCached { conversation?.objectWillChange.send() }
+        }
+    }
     @Published var running = false
     @Published var error: AppError?
     @Published var pinned = true
@@ -84,8 +100,11 @@ import BigBangSelection
         resultBeforeEditing = nil
         clearReadingRestoration()
         let enabled = reading.enabled
+        if followUp == nil { conversation?.detach(self) }
+        let ancestors = reading.ancestors
         reading = NoteReading()
         reading.followUp = followUp
+        if followUp != nil { reading.ancestors = ancestors }
         reading.setEnabled(enabled)
         source = text
         draft = ""
@@ -120,6 +139,7 @@ import BigBangSelection
         draft = ""
         awaitingInput = false
         resultBeforeEditing = nil
+        reading.dismissProblem()
     }
     func restorePosition(_ position: StickyReadingPosition?) {
         restoredReadingPosition = position
@@ -176,6 +196,7 @@ import BigBangSelection
     func closeSession() {
         stop()
         ModelCache.shared.close(note: cacheScope)
+        conversation?.detach(self)
         reading = NoteReading()
         resultBeforeEditing = nil
     }
@@ -696,10 +717,25 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
                              start: @escaping @MainActor (StickyWindow, Configuration, String) -> Void = {
                                  $0.model.start(configuration: $1, key: $2)
                              }) {
+        func currentDestination() -> NoteDestination {
+            NoteDestination(configuration(), credentialRevision: credentialRevision())
+        }
         func restart(_ sticky: StickyWindow, preset: Preset, configuration: Configuration, input: String? = nil,
                      discard: Bool = false) {
             let model = sticky.model
             do {
+                let destination = NoteDestination(configuration, credentialRevision: credentialRevision())
+                if let original = model.reading.sentTo, original != destination {
+                    let review = NoteReading.Review(destination: destination, presetID: preset.id, editing: input != nil)
+                    guard model.reading.review == review else {
+                        model.reading.review = review
+                        model.destination = destination
+                        if input != nil { model.error = AppError(.inputServiceChanged) }
+                        else { model.reading.problem = AppError(.inputServiceChanged) }
+                        return
+                    }
+                }
+                model.reading.dismissProblem()
                 let current = input == nil ? model.resultSnapshot(position: sticky.readingPosition()) : nil
                 let editedQuestion: FollowUpInput?
                 if let input {
@@ -714,6 +750,10 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
                 }
                 try configuration.validate()
                 let key = try readKey()
+                guard !model.reading.isFollowUp || currentDestination() == destination else {
+                    model.destination = currentDestination()
+                    throw AppError(.inputServiceChanged)
+                }
                 try ModelRequest.validateAPIKey(key)
                 guard !configuration.requiresAPIKey || !key.isEmpty else {
                     throw AppError(.apiKeyRequired)
@@ -722,6 +762,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
                 model.stop()
                 model.clearReadingRestoration()
                 if let input { model.acceptInput(editedQuestion?.text ?? input, followUp: editedQuestion) }
+                if model.reading.isFollowUp { model.reading.sentTo = destination }
                 model.usePreset(preset)
                 sticky.setLanguage(to: configuration.language)
                 start(sticky, configuration, key)
@@ -743,7 +784,6 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
             let model = sticky.model
             guard !model.reading.asking, !model.awaitingInput, !model.capturingSelection else { return }
             sticky.cancelOutputFocus()
-            model.reading.dismissProblem()
             let latest = configuration()
             switch action {
             case .retry:
@@ -822,6 +862,8 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
             else { cancelOutputFocus() }
         } else if model.canReturnToResult {
             model.cancelEdit?()
+        } else if model.reading.showBranches {
+            model.reading.showBranches = false
         } else if model.reading.problem != nil {
             model.reading.dismissProblem()
         } else {

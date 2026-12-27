@@ -40,6 +40,29 @@ struct NoteDestinationLabel: View {
     }
 }
 
+/// Keep the header and the measured panel height in the same layout pass.
+/// An animated disclosure can finish resizing the panel after its height was clamped.
+private struct ReadingDisclosure: View {
+    @ObservedObject var model: StickyModel
+    let key: L10n.Key
+    let expanded: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .semibold)).frame(width: 12)
+                Text(L10n.string(key, language: model.language))
+            }.frame(minHeight: 22).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .foregroundStyle(expanded ? Color.accentColor : Color(nsColor: .labelColor))
+        .accessibilityValue(L10n.string(expanded ? .commonOn : .commonOff, language: model.language))
+    }
+}
+
 struct NoteReadingBar: View {
     @ObservedObject var model: StickyModel
     private func tr(_ key: L10n.Key) -> String { L10n.string(key, language: model.language) }
@@ -50,7 +73,9 @@ struct NoteReadingBar: View {
                 FollowUpComposer(model: model)
             } else {
                 actions
-                if model.reading.showSource {
+                if let conversation = model.conversation, model.reading.showBranches {
+                    BranchOutline(model: model, conversation: conversation)
+                } else if model.reading.showSource {
                     NoteSourceView(model: model, input: model.reading.followUp)
                 }
                 if !model.reading.saved.isEmpty { ResultTabs(model: model) }
@@ -74,6 +99,10 @@ struct NoteReadingBar: View {
                     .buttonStyle(.plain).accessibilityLabel(tr(.readingDismiss))
                 }
                 .foregroundStyle(Color(nsColor: .systemRed))
+                if let review = model.reading.review {
+                    NoteDestinationLabel(destination: review.destination,
+                                         preset: model.availablePresets.first { $0.id == review.presetID })
+                }
                 if let blocked = model.reading.blocked {
                     Button(tr(blocked == .retry ? .readingReplace : .readingDiscard), role: .destructive) {
                         model.confirmReplacement?()
@@ -89,17 +118,14 @@ struct NoteReadingBar: View {
 
     private var actions: some View {
         HStack(spacing: 12) {
-            Button { model.reading.showSource.toggle() } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: model.reading.showSource ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold)).frame(width: 12)
-                    Text(tr(.readingSource))
-                }.frame(minHeight: 22).contentShape(Rectangle())
+            ReadingDisclosure(model: model, key: .readingSource, expanded: model.reading.showSource) {
+                model.reading.showBranches = false
+                model.reading.showSource.toggle()
             }
-            .fixedSize()
-            .foregroundStyle(model.reading.showSource ? Color.accentColor : Color(nsColor: .labelColor))
             .accessibilityIdentifier("reading.source")
-            .accessibilityValue(model.reading.showSource ? tr(.commonOn) : tr(.commonOff))
+            if let conversation = model.conversation {
+                BranchButton(model: model, conversation: conversation)
+            }
             if !model.reading.modelName.isEmpty {
                 Text(verbatim: model.reading.modelName)
                     .font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
@@ -151,10 +177,116 @@ struct NoteReadingBar: View {
     }
 }
 
+private struct BranchButton: View {
+    @ObservedObject var model: StickyModel
+    @ObservedObject var conversation: NoteConversation
+
+    var body: some View {
+        if conversation.hasBranches(for: model) {
+            let title = L10n.string(.followUpBranches, language: model.language)
+            Button {
+                model.reading.showSource = false
+                model.reading.showBranches.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.triangle.branch")
+                    if let input = model.activeQuestion {
+                        Text(L10n.format(.followUpTurn, String(input.history.count + 1), language: model.language))
+                            .monospacedDigit()
+                    }
+                }
+                .frame(minWidth: 22, minHeight: 22).contentShape(Rectangle())
+            }
+            .fixedSize()
+            .foregroundStyle(model.reading.showBranches ? Color.accentColor : Color(nsColor: .labelColor))
+            .help(title)
+            .accessibilityLabel(title)
+            .accessibilityValue(model.reading.showBranches ? L10n.string(.commonOn, language: model.language)
+                                                           : L10n.string(.commonOff, language: model.language))
+            .accessibilityIdentifier("reading.branches")
+        }
+    }
+}
+
+private struct BranchOutline: View {
+    @ObservedObject var model: StickyModel
+    @ObservedObject var conversation: NoteConversation
+    private func tr(_ key: L10n.Key) -> String { L10n.string(key, language: model.language) }
+
+    var body: some View {
+        let rows = conversation.rows(for: model)
+        if !rows.isEmpty {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(rows) { item in
+                            row(item).id(item.id)
+                        }
+                    }
+                    .padding(4)
+                }
+                .frame(height: min(CGFloat(rows.count) * 28 + 6, 146))
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                .onAppear { proxy.scrollTo(model.reading.answerID, anchor: .center) }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(tr(.followUpBranches))
+            .accessibilityIdentifier("reading.branchOutline")
+        }
+    }
+
+    private func row(_ item: NoteConversation.Row) -> some View {
+        let current = item.id == model.reading.answerID
+        let title = item.question?.trimmingCharacters(in: .whitespacesAndNewlines) ?? tr(.followUpInitial)
+        return HStack(spacing: 6) {
+            Button {
+                if current { model.reading.showBranches = false }
+                else if item.open { conversation.reveal(item.id) }
+                else { conversation.ask(from: item.id, in: model) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: item.depth == 0 ? "doc.text" : "arrow.turn.down.right")
+                        .font(.system(size: 11)).frame(width: 14)
+                    Text(verbatim: title)
+                        .lineLimit(1).truncationMode(.tail)
+                        .fontWeight(current ? .semibold : .regular)
+                    Spacer(minLength: 2)
+                    if current { Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)) }
+                }
+                .padding(.leading, CGFloat(min(7, item.depth)) * 12)
+                .frame(height: 26).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!item.open && item.fork == nil && !item.canForkElsewhere)
+            .accessibilityIdentifier("reading.branch." + item.id.uuidString)
+            .accessibilityAddTraits(current ? .isSelected : [])
+            if item.fork != nil || item.canForkElsewhere {
+                Button { conversation.ask(from: item.id, in: model) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus.bubble")
+                        if current { Text(tr(.followUpFork)) }
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(minWidth: 22, minHeight: 24).contentShape(Rectangle())
+                }
+                .fixedSize().buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                .accessibilityLabel(tr(.followUpFork))
+                .accessibilityValue(Text(verbatim: title))
+                .help(tr(.followUpFork))
+                .accessibilityIdentifier("reading.fork." + (item.fork.map(String.init) ?? item.id.uuidString))
+            }
+        }
+        .padding(.horizontal, 7)
+        .foregroundStyle(current ? Color.accentColor : Color(nsColor: .labelColor))
+        .background(current ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 5))
+    }
+}
+
 struct NoteSourceView: View {
     @ObservedObject var model: StickyModel
     let input: FollowUpInput?
     var includeQuestion = true
+    var through: Int?
 
     var body: some View {
         ScrollView {
@@ -168,6 +300,14 @@ struct NoteSourceView: View {
                         case .selection: field(.readingSelected, text: item.text)
                         }
                     }
+                    let count = through ?? input.history.count
+                    ForEach(0..<min(count, input.history.count), id: \.self) { index in
+                        let turn = input.history[index]
+                        pair(index + 1, question: turn.question, answer: turn.answer)
+                    }
+                    if count > input.history.count {
+                        pair(count, question: input.question, answer: model.output)
+                    }
                 } else {
                     Text(verbatim: model.source).accessibilityIdentifier("reading.original")
                 }
@@ -176,13 +316,30 @@ struct NoteSourceView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxHeight: 106).fixedSize(horizontal: false, vertical: true)
+        .frame(maxHeight: through != nil || (includeQuestion && input?.history.isEmpty == false) ? 160 : 106)
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 8).padding(.horizontal, 10)
         .background(Color.accentColor.opacity(0.065), in: RoundedRectangle(cornerRadius: 7))
         .overlay(alignment: .leading) {
             Capsule().fill(Color.accentColor.opacity(0.50)).frame(width: 2).padding(.vertical, 5)
                 .accessibilityHidden(true).allowsHitTesting(false)
         }
+    }
+
+    private func pair(_ number: Int, question: String, answer: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Divider()
+            HStack(spacing: 4) {
+                Text(L10n.format(.followUpTurn, String(number), language: model.language))
+                    .fontWeight(.semibold).foregroundStyle(Color.accentColor)
+                Text(L10n.string(.followUpQuestion, language: model.language))
+                    .foregroundStyle(.secondary)
+            }
+            Text(verbatim: question).accessibilityIdentifier("reading.historyQuestion.\(number)")
+            field(.followUpAnswer, text: answer)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("reading.turn.\(number)")
     }
 
     private func field(_ title: L10n.Key, text: String) -> some View {
@@ -252,6 +409,7 @@ private struct ResultTabs: View {
 private struct FollowUpComposer: View {
     @ObservedObject var model: StickyModel
     @State private var focused = true
+    @State private var showingContext = false
     @Environment(\.colorScheme) private var scheme
     private func tr(_ key: L10n.Key) -> String { L10n.string(key, language: model.language) }
 
@@ -259,18 +417,39 @@ private struct FollowUpComposer: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Picker(tr(.readingInclude), selection: $model.reading.context) {
-                    if !model.reading.isFollowUp {
-                        Text(tr(.readingBoth)).tag(FollowUpInput.Context.both)
-                        Text(tr(.readingSource)).tag(FollowUpInput.Context.source)
+                    if let input = model.activeQuestion {
+                        let depth = input.history.count + 1
+                        Text(depth == 1 ? tr(.followUpContinueFirst) :
+                            L10n.format(.followUpContinue, String(depth), language: model.language))
+                            .tag(NoteReading.Context.branch(depth))
+                        ForEach(input.history.indices.reversed(), id: \.self) { index in
+                            Text(L10n.format(.followUpBranchAfter, String(index + 1), language: model.language))
+                                .tag(NoteReading.Context.branch(index + 1))
+                        }
+                        Text(tr(.followUpOnlyInitial)).tag(NoteReading.Context.branch(0))
+                        Divider()
+                    } else if !model.reading.isFollowUp {
+                        Text(tr(.readingBoth)).tag(NoteReading.Context.both)
+                        Text(tr(.readingSource)).tag(NoteReading.Context.source)
                     }
-                    Text(tr(.readingResult)).tag(FollowUpInput.Context.result)
+                    Text(tr(model.reading.isFollowUp ? .followUpOnlyResult : .readingResult)).tag(NoteReading.Context.result)
                     if model.reading.selection != nil {
-                        Text(tr(.readingSelected)).tag(FollowUpInput.Context.selection)
+                        Text(tr(.readingSelected)).tag(NoteReading.Context.selection)
                     }
                 }
                 .accessibilityIdentifier("reading.context")
                 Button(tr(.commonCancel)) { model.escape?() }
                     .accessibilityIdentifier("reading.cancel")
+            }
+            if case .branch(let count) = model.reading.context, let input = model.activeQuestion {
+                ReadingDisclosure(model: model, key: .followUpHistory, expanded: showingContext) {
+                    showingContext.toggle()
+                }
+                .accessibilityIdentifier("reading.contextPreview")
+                if showingContext {
+                    NoteSourceView(model: model, input: input, includeQuestion: false, through: count)
+                        .id(count)
+                }
             }
             if model.reading.context == .selection, let selection = model.reading.selection {
                 Text(verbatim: selection).lineLimit(2).truncationMode(.middle).foregroundStyle(.secondary)

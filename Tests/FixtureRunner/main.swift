@@ -1,6 +1,40 @@
 import Foundation
 import BigBangTestSupport
 
+/// Compare the full role sequence. Reading only the latest question would miss
+/// a dropped ancestor, a sibling leak or an earlier answer used as an instruction.
+private func matchesFollowUpBranches(_ posts: [RecordedRequest], result: String) -> Bool {
+    guard posts.count == 5, let root = posts.first, let original = root.input,
+          let prompt = root.instructions, !prompt.isEmpty,
+          let fields = try? JSONDecoder().decode([String: String].self, from: Data(original.utf8)),
+          fields == ["question": "fixture-question", "result": result] else { return false }
+    func question(_ name: String) -> [String: String] {
+        ["role": "user", "content": #"{"question":"\#(name)"}"#]
+    }
+    func answer(_ name: String) -> [String: String] {
+        ["role": "assistant", "content": "回答 \(name) 🌍\n流式完成"]
+    }
+    let first = [["role": "user", "content": original]]
+    let parent = first + [answer("fixture-question")]
+    let left = parent + [question("fixture-A")]
+    let right = parent + [question("fixture-B")]
+    let child = left + [answer("fixture-A"), question("fixture-A1")]
+    let narrow = [["role": "user", "content": #"{"selection":"回答","question":"fixture-narrow"}"#]]
+    for (post, expected) in zip(posts, [first, left, right, child, narrow]) {
+        guard post.body["model"] as? String == "test-model", post.instructions == prompt else { return false }
+        if post.path.hasSuffix("/chat/completions") {
+            let system = ["role": "system", "content": prompt]
+            guard post.body["messages"] as? [[String: String]] == [system] + expected else { return false }
+        } else {
+            guard post.body["store"] as? Bool == false else { return false }
+            if expected.count == 1 {
+                guard post.body["input"] as? String == expected[0]["content"] else { return false }
+            } else if post.body["input"] as? [[String: String]] != expected { return false }
+        }
+    }
+    return true
+}
+
 do {
     let selection = CommandLine.arguments.firstIndex(of: "--selection-fixture")
     let manualInput = CommandLine.arguments.contains("--sticky-input-test")
@@ -103,16 +137,16 @@ do {
                 let inputs = modeRequests.map(\.input)
                 let valid = inputs.filter { $0 == "success" }.count == 2 && !inputs.contains("fixture")
                 report[name + ".oneAutomaticRequestAndOneExplicitRetry"] = valid
-                let questions = inputs.compactMap { input -> [String: String]? in
-                    guard let input else { return nil }
-                    return try? JSONDecoder().decode([String: String].self, from: Data(input.utf8))
-                }
                 let result = "你好 🌍\n流式完成"
-                let exact = questions == [["question": "fixture-question", "result": result]] &&
-                    inputs.filter { $0 == result }.count == 1 &&
-                    modeRequests.filter { $0.body["model"] as? String == "fixture-override" }.count == 1
+                // Every other POST must be part of a branch, including malformed bodies.
+                let otherInputs = ["Ping", "success", "unauthorized", "cancel", "truncated", result]
+                let questions = modeRequests.filter { !otherInputs.contains($0.input ?? "") }
+                let branches = matchesFollowUpBranches(questions, result: result)
+                let processed = modeRequests.filter { $0.body["model"] as? String == "fixture-override" }
+                let exact = inputs.filter { $0 == result }.count == 1 && processed.count == 1 && processed.first?.input == result
+                report[name + ".followUpHTTPBranches"] = branches
                 report[name + ".exactChildRequests"] = exact
-                report["passed"] = report["passed"] as? Bool == true && valid && exact
+                report["passed"] = report["passed"] as? Bool == true && valid && branches && exact
             }
         } else {
             // Switching back to B after cancelling C reuses B. Explicit retries still reach the server.
