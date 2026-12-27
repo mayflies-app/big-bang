@@ -66,7 +66,7 @@ Keep the keyboard and pointer idle during **settings** and **selection**. Only `
 
 `main.swift` validates the launch mode before AppKit starts. Each diagnostic or native test needs a single `--report` pointing to a fresh absolute path. Native verification in `AppDelegate+Verification.swift` uses in-memory preferences and synthetic credentials. The live diagnostic is a separate, explicit mode.
 
-`ConfigurationArchive.swift` handles historical preset tags and compares bundled defaults byte for byte. Preserve edited entries, shortcuts and UUIDs when changing the catalog. An unreadable or unsupported configuration blocks normal actions until a compatible app can open it or the user supplies a trusted endpoint and saves a verified backup. Recovery exports only the raw `configuration` value, not the Keychain item.
+`ConfigurationArchive.swift` handles historical preset tags and compares bundled defaults byte for byte. Preserve edited entries, shortcuts and UUIDs when changing the catalog. An unreadable or unsupported configuration blocks normal actions until a compatible app can open it or the user supplies a trusted endpoint and saves a verified backup. The backup contains only the original `configuration` value. A saved profile requires an explicit endpoint. If the profile is absent, normal startup checks for a Keychain item using metadata only. A possible remaining key requires confirmation of a trusted endpoint, with no backup step. Fixtures use isolated stores and simulated credentials.
 
 ### Selection and automatic submission
 
