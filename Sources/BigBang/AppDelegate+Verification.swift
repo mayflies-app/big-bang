@@ -456,6 +456,7 @@ extension AppDelegate {
                 accessibilityElement(in: preview, identifier: "settings.cache.hitRate") != nil &&
                 accessibilityElement(in: preview, identifier: "settings.cache.measuredInput") != nil &&
                 accessibilityElement(in: preview, identifier: "settings.cache.period") != nil &&
+                accessibilityElement(in: preview, identifier: "settings.includeShortText") == nil &&
                 accessibilityElement(in: preview, identifier: "settings.cache.coalescedRequests") != nil &&
                 accessibilityElement(in: preview, identifier: "settings.sharedDocumentPrefix") != nil &&
                 accessibilityElement(in: preview, identifier: "settings.includeStreamUsage") == nil &&
@@ -471,7 +472,11 @@ extension AppDelegate {
             }
             checks["responsesPrefixOptIn"] = !isolatedStore.configuration.sharedDocumentPrefix &&
                 press("settings.sharedDocumentPrefix") && isolatedStore.configuration.sharedDocumentPrefix
-            checks["cacheResetAction"] = press("settings.cache.reset")
+            checks["shortTextInitiallyOff"] = await waitFor {
+                accessibilityElement(in: preview, identifier: "settings.includeShortText") != nil &&
+                    !isolatedStore.configuration.includeShortText
+            }
+            checks["shortTextOptIn"] = press("settings.includeShortText") && isolatedStore.configuration.includeShortText
             checks["englishStreamingLabel"] = label(preview, "settings.streaming") == "Stream Output"
             checks["englishGenerationOptions"] = await waitFor {
                 accessibilityElement(in: preview, identifier: "settings.reasoningEffort") != nil &&
@@ -536,6 +541,9 @@ extension AppDelegate {
                 accessibilityElement(in: preview, identifier: "settings.includeStreamUsage") == nil
             }
             checks["chatPrefixOptOut"] = press("settings.sharedDocumentPrefix") && !isolatedStore.configuration.sharedDocumentPrefix
+            checks["prefixOffHidesShortText"] = await waitFor {
+                accessibilityElement(in: preview, identifier: "settings.includeShortText") == nil
+            }
             editor.draft.apiBaseURL = "https://gateway.example/v1"
             _ = press("settings.api.responses")
             editor.draft.model = ""; editor.flush()

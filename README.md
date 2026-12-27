@@ -111,7 +111,13 @@ A **Cached** label means Big Bang reused a local result without contacting the m
 
 Big Bang requests [streaming usage](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/) automatically for OpenAI Chat Completions. For other Chat Completions services with streaming enabled, turn on **Request Streaming Usage** only if the service supports `stream_options.include_usage`. Leave it off if the service already reports usage. If the provider rejects that option, turn it off and retry.
 
-**Optimize Long Text Caching (Experimental)** works with both Responses and Chat Completions, including custom endpoints. It is off by default. Enable it if you often translate, explain and summarize the same long document. At 4,096 UTF-8 bytes or more, these built-in tasks can share a common instruction block and original text, with the task selector at the end. This adds instructions and may change results. Short inputs, modified prompts, custom presets and Assistant keep the usual request format. For matching requests to the official OpenAI API, Big Bang also sets `prompt_cache_key` using only the shared instruction version and app language. Server-side savings depend on the provider and model. See [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching/) and [DeepSeek context caching](https://api-docs.deepseek.com/guides/kv_cache/).
+**Optimize Prompt Caching** is off by default. When you switch between the original Translate, Explain and Summarize instructions on the same text, Big Bang can put the shared rules and text first and change only the last line. It works with both APIs, including compatible endpoints. The default threshold is 4,096 UTF-8 bytes. Assistant, modified instructions, custom presets and material containing the reserved task marker keep the ordinary format.
+
+- **Include short text** is a separate opt-in. Extra instructions can cost more even on a cache hit. Compare token use on your usual tasks before keeping it on.
+- Follow-ups always put your chosen material before the question. Editing only the question preserves that prefix without copying additional context.
+- With optimization enabled, eligible long requests to the official OpenAI endpoint use a fixed routing label. On supported models Big Bang also marks the end of the material as a cache breakpoint. Other providers receive ordinary text. No warm-up requests are sent.
+
+Reuse, pricing and response quality depend on the service and model. See [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching/) and [DeepSeek context caching](https://api-docs.deepseek.com/guides/kv_cache/).
 
 ### Settings and appearance
 

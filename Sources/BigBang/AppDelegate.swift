@@ -41,6 +41,7 @@ import UniformTypeIdentifiers
             let original = selected.id == invoked.id ? invoked : configuration.presets.first { $0.id == selected.id }
             guard let original, let saved = latest.presets.first(where: { $0.id == selected.id }),
                   configuration.language == latest.language, configuration.sharedDocumentPrefix == latest.sharedDocumentPrefix,
+                  configuration.includeShortText == latest.includeShortText,
                   [selected, saved].allSatisfy({ candidate in
                       original.prompt.utf8.elementsEqual(candidate.prompt.utf8) && original.builtIn == candidate.builtIn &&
                       original.directInput == candidate.directInput &&
@@ -288,12 +289,7 @@ import UniformTypeIdentifiers
                     try self.store.save(config)
                     if self.searchPanel.isVisible { self.searchPanel.dismiss() }
                 } catch { try? self.hotKeys.register(old.presets, search: old.searchShortcut); throw error }
-                // The exact prompt, language and effective generation options are part of the key.
-                // Renaming, reordering or editing one preset should not evict other presets.
-                if old.resultCache != config.resultCache || old.apiBaseURL != config.apiBaseURL ||
-                    old.apiMode != config.apiMode || old.model != config.model {
-                    ModelCache.shared.invalidate()
-                }
+                ModelCache.shared.configurationDidChange(from: old, to: config)
                 if old.language != config.language || old.presets != config.presets || old.searchShortcut != config.searchShortcut {
                     self.refreshLocalization()
                 } else if old.resultCache != config.resultCache || NoteDestination(old) != NoteDestination(config) {

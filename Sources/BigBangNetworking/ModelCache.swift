@@ -211,12 +211,8 @@ public struct CacheStatistics: Codable {
         guard config.resultCache != .off else {
             return Lookup(result: nil, key: nil, generation: generation, statisticsSession: statisticsSession, start: start)
         }
-        // An ordered array preserves field boundaries, whitespace and distinct Unicode encodings.
-        let fields = [config.apiBaseURL, config.apiMode.rawValue, config.model, String(config.streaming),
-                      config.effectiveThinking.rawValue, config.reasoningEffort.rawValue, config.language.rawValue,
-                      request.sharedDocumentTask ?? "", request.instructions, request.text, request.apiKey]
         let key = Key(note: config.resultCache == .note ? note : nil,
-                      digest: SHA256.hash(data: try JSONEncoder().encode(fields)))
+                      digest: SHA256.hash(data: try request.resultCacheKeyData()))
         var result: String?
         // A refresh hides the prior entry without extending its expiry, promoting
         // it in the LRU or pinning it outside the byte budget. Prefer a live join.
@@ -256,6 +252,15 @@ public struct CacheStatistics: Codable {
     public func close(note: UUID) {
         cancel(note: note)
         entries.removeAll { $0.key.note == note }
+    }
+
+    /// Preserve results from presets pinned to their own model and allow switching back
+    /// to a previous model within its TTL. Never retain entries across trust boundaries.
+    public func configurationDidChange(from old: Configuration, to new: Configuration) {
+        if old.resultCache != new.resultCache || old.apiMode != new.apiMode ||
+            (try? APIEndpoint(old.apiBaseURL).normalizedURL) != (try? APIEndpoint(new.apiBaseURL).normalizedURL) {
+            invalidate()
+        }
     }
 
     public func invalidate() {

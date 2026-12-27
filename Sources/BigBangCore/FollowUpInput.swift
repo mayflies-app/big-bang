@@ -17,6 +17,7 @@ public struct FollowUpInput {
     public let attachments: [Attachment]
     public let text: String
     public let preset: Preset
+    let materialPrefixBytes: Int
 
     public init(context: Context, question: String, source: String, result: String,
                 selection: String? = nil, language: AppLanguage) throws {
@@ -43,12 +44,20 @@ public struct FollowUpInput {
     private init(question: String, attachments: [Attachment], preset: Preset) throws {
         guard question.utf8.count <= NoteInput.maximumInputBytes else { throw AppError(.inputTooLarge) }
         guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.followUpEmpty) }
-        var fields = ["question": question]
-        for attachment in attachments { fields[attachment.field.rawValue] = attachment.text }
-        // Stable ordering allows matching requests to share an existing cached response.
+        // Keep the chosen material first, in attachment order, so changing the
+        // question preserves the input prefix. Only the field names are fixed.
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(fields)
+        encoder.outputFormatting = .withoutEscapingSlashes
+        var data = Data("{".utf8)
+        for attachment in attachments {
+            data.append(contentsOf: "\"\(attachment.field.rawValue)\":".utf8)
+            data.append(try encoder.encode(attachment.text))
+            data.append(contentsOf: ",".utf8)
+        }
+        materialPrefixBytes = data.count - 1 // Keep the comma with the changing question.
+        data.append(contentsOf: "\"question\":".utf8)
+        data.append(try encoder.encode(question))
+        data.append(contentsOf: "}".utf8)
         guard data.count <= NoteInput.maximumInputBytes else { throw AppError(.inputTooLarge) }
         text = String(decoding: data, as: UTF8.self)
         self.question = question

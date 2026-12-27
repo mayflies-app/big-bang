@@ -150,7 +150,8 @@ import BigBangSelection
         contentOverflows = false
         output = ""; error = nil; state = .statusConnecting; running = true
         do {
-            let request = ModelRequest(text: source, preset: preset, configuration: configuration, apiKey: key)
+            let request = ModelRequest(text: source, preset: preset, configuration: configuration, apiKey: key,
+                                       followUp: reading.followUp)
             let cached = try ModelCache.shared.start(request, note: cacheScope, refresh: retrying) { [weak self] event in
                 guard let self, self.running else { return }
                 switch event {

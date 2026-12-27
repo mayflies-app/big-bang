@@ -686,15 +686,26 @@ private final class RecorderTitleLabel: NSTextField {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("settings.cache.scopeDetail")
             HStack {
-                Text(tr(.cacheLongText)).accessibilityHidden(true)
+                Text(tr(.cacheSharedPrefix)).accessibilityHidden(true)
                 Spacer()
-                Toggle(tr(.cacheLongText), isOn: $editor.draft.sharedDocumentPrefix)
+                Toggle(tr(.cacheSharedPrefix), isOn: $editor.draft.sharedDocumentPrefix)
                     .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     .accessibilityIdentifier("settings.sharedDocumentPrefix")
             }
-            Text(tr(.cacheLongTextDetail))
+            Text(tr(.cacheSharedPrefixDetail))
                 .font(.system(size: 11)).foregroundStyle(palette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if editor.draft.sharedDocumentPrefix {
+                VStack(alignment: .leading, spacing: 5) {
+                    Toggle(tr(.cacheShortText), isOn: $editor.draft.includeShortText)
+                        .toggleStyle(.checkbox)
+                        .accessibilityIdentifier("settings.includeShortText")
+                    Text(tr(.cacheShortTextDetail))
+                        .font(.system(size: 11)).foregroundStyle(palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 20)
+                }
+            }
         }
     }
 

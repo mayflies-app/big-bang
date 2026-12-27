@@ -27,14 +27,16 @@ extension L10n {
         case builtinSummarize = "builtin.summarize"
         case builtinTranslate = "builtin.translate"
 
-        case cacheLongText = "cache.longText"
-        case cacheLongTextDetail = "cache.longTextDetail"
         case cacheNote = "cache.note"
         case cacheNoteDetail = "cache.noteDetail"
         case cacheOffDetail = "cache.offDetail"
         case cacheScope = "cache.scope"
         case cacheShared = "cache.shared"
         case cacheSharedDetail = "cache.sharedDetail"
+        case cacheSharedPrefix = "cache.sharedPrefix"
+        case cacheSharedPrefixDetail = "cache.sharedPrefixDetail"
+        case cacheShortText = "cache.shortText"
+        case cacheShortTextDetail = "cache.shortTextDetail"
         case cacheTitle = "cache.title"
 
         case commonCancel = "common.cancel"
@@ -196,6 +198,7 @@ extension L10n {
         case presetUndoDelete = "preset.undoDelete"
 
         case promptAssistant = "prompt.assistant"
+        case promptDocumentTask = "prompt.documentTask"
         case promptExplain = "prompt.explain"
         case promptSingleTurn = "prompt.singleTurn"
         case promptSummarize = "prompt.summarize"

@@ -10,6 +10,7 @@ import CryptoKit
             let immediate = oldValue.searchShortcut != draft.searchShortcut ||
                 oldValue.copyFallback != draft.copyFallback || oldValue.apiMode != draft.apiMode || oldValue.language != draft.language ||
                 oldValue.resultCache != draft.resultCache || oldValue.sharedDocumentPrefix != draft.sharedDocumentPrefix ||
+                oldValue.includeShortText != draft.includeShortText ||
                 oldValue.streaming != draft.streaming || oldValue.reasoningEffort != draft.reasoningEffort ||
                 oldValue.includeStreamUsage != draft.includeStreamUsage || oldValue.thinking != draft.thinking ||
                 !oldValue.presets.elementsEqual(draft.presets) {

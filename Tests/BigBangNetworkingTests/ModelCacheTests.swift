@@ -130,6 +130,76 @@ import BigBangTestSupport
         XCTAssertEqual(try cache.begin(request("é"), note: id).result, "ok")
     }
 
+    func testSharedPrefixesDoNotMixTasksQuestionsOrEffectiveModels() async throws {
+        let cache = ModelCache()
+        var config = Configuration(language: .english)
+        config.resultCache = .shared
+        config.sharedDocumentPrefix = true
+        config.model = "gpt-5.6"
+        let source = String(repeating: "材料 🌐 ", count: 512)
+        func lookup(_ preset: Preset, _ input: FollowUpInput? = nil) throws -> ModelCache.Lookup {
+            let request = ModelRequest(text: input?.text ?? source, preset: preset, configuration: config,
+                                       apiKey: "fixture", followUp: input)
+            return try cache.begin(request, note: UUID())
+        }
+        var tasks = Array(config.presets.prefix(3))
+        tasks[0].modelOverride = config.model
+        for preset in tasks {
+            let lookup = try lookup(preset)
+            XCTAssertNil(lookup.result)
+            cache.complete(lookup, output: preset.name)
+        }
+        for preset in tasks.reversed() { XCTAssertEqual(try lookup(preset).result, preset.name) }
+        let follow = try FollowUpInput(context: .source, question: "Why?", source: source,
+                                       result: "", language: config.language)
+        let first = try lookup(follow.preset, follow)
+        XCTAssertNil(first.result)
+        cache.complete(first, output: "because")
+        XCTAssertNil(try lookup(follow.preset, follow.replacingQuestion(with: "When?")).result)
+        XCTAssertEqual(try lookup(follow.preset, follow).result, "because")
+        let original = config
+        config.model = "other"
+        cache.configurationDidChange(from: original, to: config)
+        XCTAssertEqual(try lookup(tasks[0]).result, tasks[0].name)
+        XCTAssertNil(try lookup(tasks[1]).result)
+        let other = config
+        config = original
+        cache.configurationDidChange(from: other, to: config)
+        XCTAssertEqual(try lookup(tasks[1]).result, tasks[1].name)
+        config.apiBaseURL += "/"
+        cache.configurationDidChange(from: original, to: config)
+        XCTAssertEqual(try lookup(tasks[0]).result, tasks[0].name)
+        config.apiBaseURL = "https://gateway.example/v1"
+        cache.configurationDidChange(from: original, to: config)
+        config = original
+        XCTAssertNil(try lookup(tasks[0]).result)
+    }
+
+    func testUnchangedGenerationReusesResultsAcrossPresentationAndUnusedOptions() async throws {
+        let cache = ModelCache(), note = UUID()
+        var config = Configuration(language: .english)
+        config.apiMode = .chatCompletions
+        config.apiBaseURL = "https://example.org/v1"
+        config.thinking = .disabled
+        func lookup() throws -> ModelCache.Lookup {
+            let request = ModelRequest(text: "text", instructions: "Fixed task", configuration: config, apiKey: "fixture")
+            return try cache.begin(request, note: note)
+        }
+        cache.complete(try lookup(), output: "answer")
+        config.language = .simplifiedChinese
+        XCTAssertEqual(try lookup().result, "answer")
+        config.apiBaseURL += "/"
+        config.model = " " + config.model + "\n"
+        config.includeStreamUsage = true
+        config.reasoningEffort = .high
+        XCTAssertEqual(try lookup().result, "answer")
+        config.thinking = .enabled
+        XCTAssertNil(try lookup().result)
+        config.thinking = .disabled
+        config.apiBaseURL = "https://example.org/V1"
+        XCTAssertNil(try lookup().result)
+    }
+
     func testFailedRefreshJoinsReadersAndPreservesOnlyTheOriginalLifetime() async throws {
         let server = try SSEFixture(paceForInteraction: false); defer { server.stop() }
         var now = ContinuousClock.now
