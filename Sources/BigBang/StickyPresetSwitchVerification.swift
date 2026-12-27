@@ -46,6 +46,20 @@ import BigBangSelection
         }
         note.model.autoScroll = false
         _ = await settledOutputLayout(note, source: first)
+        // Simulate WebKit's first frame before the restored host has settled.
+        view.hostLayoutDidChange(height: 0)
+        let position = StickyReadingPosition(selection: NSRange(location: 0, length: 3), selectedText: "第 1",
+                                             allowsRemoteImages: false, offset: nil)
+        note.model.restorePosition(position)
+        view.restoreReadingPosition(position)
+        note.model.beginQuestion?()
+        let attempted = await waitFor { note.model.reading.asking || note.model.reading.problem != nil }
+        checks["pendingSelectionNeverExpands"] = attempted && !note.model.reading.asking &&
+            note.model.reading.problem?.key == .readingNotReady
+        note.model.reading.cancelQuestion()
+        note.model.clearReadingRestoration()
+        view.restoreReadingPosition(nil)
+        view.hostLayoutDidChange(height: scroll.documentView?.bounds.height ?? 0)
         scroll.contentView.scroll(to: NSPoint(x: 0, y: 190))
         scroll.reflectScrolledClipView(scroll.contentView)
         view.setSelectedRange(NSRange(location: 0, length: 3))

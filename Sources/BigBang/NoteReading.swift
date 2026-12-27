@@ -322,7 +322,7 @@ extension StickyWindow {
         model.reading.dismissProblem()
         // A toolbar button may own focus while the document still has a range.
         // Never widen a selection to the entire answer if the snapshot failed.
-        guard let view = outputView, view.isShowing(documentID: revision),
+        guard let view = outputView, view.isShowing(documentID: revision), !view.hasPendingSelection,
               view.renderedSource.utf8.elementsEqual(model.output.utf8) else {
             model.reading.problem = AppError(.readingNotReady)
             return

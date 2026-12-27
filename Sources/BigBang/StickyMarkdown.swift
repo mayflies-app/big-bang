@@ -288,15 +288,18 @@ struct StickyMarkdownView: NSViewRepresentable {
     /// An unmapped range (e.g. only an image) also yields an empty string.
     /// Check the DOM range in the same evaluation before defaulting to all text.
     func documentSelection() async throws -> (text: String, collapsed: Bool) {
-        guard ready, !disposed else { throw AppError(.readingNotReady) }
+        // A newly rendered tab can report a collapsed DOM range while its
+        // saved selection is still waiting for the native host to settle.
+        guard ready, !disposed, !hasPendingSelection else { throw AppError(.readingNotReady) }
         let snapshot = "({...window.sticky.selection(), collapsed: window.getSelection().isCollapsed})"
         guard let selection = try await evaluate(snapshot) as? [String: Any],
-              !disposed, ready, let incoming = selection["revision"] as? Int,
+              !disposed, ready, !hasPendingSelection, let incoming = selection["revision"] as? Int,
               incoming >= firstSelectionRevision, incoming == renderedRevision || incoming == revision,
               let text = selection["text"] as? String,
               let collapsed = selection["collapsed"] as? Bool else { throw AppError(.readingNotReady) }
         return (text, collapsed)
     }
+    var hasPendingSelection: Bool { (pendingReadingPosition?.selection.length ?? 0) > 0 }
     fileprivate func receive(_ message: WKScriptMessage) {
         guard !disposed, message.frameInfo.isMainFrame,
               let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
