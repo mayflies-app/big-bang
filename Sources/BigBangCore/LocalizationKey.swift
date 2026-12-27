@@ -13,6 +13,7 @@ extension L10n {
         case apiNotFound = "api.notFound"
         case apiOutputLimit = "api.outputLimit"
         case apiRateLimit = "api.rateLimit"
+        case apiRedirect = "api.redirect"
         case apiRejected = "api.rejected"
         case apiStatus = "api.status"
 
@@ -246,6 +247,7 @@ extension L10n {
         case usageReset = "usage.reset"
         case usageTitle = "usage.title"
 
+        case validationAPIKey = "validation.apiKey"
         case validationBaseRoute = "validation.baseRoute"
         case validationBaseURL = "validation.baseURL"
         case validationDuplicatePreset = "validation.duplicatePreset"

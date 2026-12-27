@@ -11,6 +11,7 @@
 "api.notFound" = "API or model not found. Check the API base URL, API type and model name.";
 "api.outputLimit" = "The model failed or reached its output limit. Copy anything you want to keep before retrying.";
 "api.rateLimit" = "The quota is exhausted or requests are too frequent. Try again later.";
+"api.redirect" = "The service redirected the request. Check the final API base URL before retrying.";
 "api.rejected" = "The service rejected the request. Check the model name, API type, reasoning and streaming settings.";
 "api.status" = "The API request failed (HTTP %@). Check the service status.";
 
@@ -267,6 +268,7 @@
 "usage.title" = "Usage Statistics";
 
 /* validation */
+"validation.apiKey" = "Enter an API key without spaces or line breaks, or clear the field to keep the saved key.";
 "validation.baseRoute" = "Enter the API base URL (usually ending in /v1), without the /responses or /chat/completions route.";
 "validation.baseURL" = "Enter a complete HTTP(S) API base URL, such as https://api.openai.com/v1, without credentials, query parameters, or fragments.";
 "validation.duplicatePreset" = "Preset IDs must be unique.";

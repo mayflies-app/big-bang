@@ -5,12 +5,21 @@ public struct RecordedRequest {
     public let path: String
     public let headers: [String: String]
     public let body: [String: Any]
+
+    private var messages: [[String: Any]]? { body["messages"] as? [[String: Any]] }
+    public var input: String? {
+        path.hasSuffix("/chat/completions") ? messages?.last?["content"] as? String : body["input"] as? String
+    }
+    public var instructions: String? {
+        path.hasSuffix("/chat/completions") ? messages?.first?["content"] as? String : body["instructions"] as? String
+    }
 }
 
 /// Real, numerically bound loopback HTTP/SSE server for protocol and packaged UI tests.
 public final class SSEFixture: @unchecked Sendable {
     private let queue = DispatchQueue(label: "BigBang.fixture")
     private let listener: NWListener
+    private let needsInteraction: @Sendable (String) -> Bool
     private var connections: [UUID: NWConnection] = [:]
     private var requests: [RecordedRequest] = []
     private var peerDisconnections: [RecordedRequest] = []
@@ -23,7 +32,13 @@ public final class SSEFixture: @unchecked Sendable {
     /// Requests for which the client closed its side while the fixture kept the response open.
     public var recordedPeerDisconnections: [RecordedRequest] { queue.sync { peerDisconnections } }
 
-    public init() throws {
+    /// Default pacing leaves time to interact with a partial result. Protocol-only
+    /// tests can finish sooner while retaining separate writes around the UTF-8 split.
+    public convenience init(paceForInteraction: Bool = true) throws {
+        try self.init(needsInteraction: { _ in paceForInteraction })
+    }
+    public init(needsInteraction: @escaping @Sendable (String) -> Bool) throws {
+        self.needsInteraction = needsInteraction
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -92,8 +107,16 @@ public final class SSEFixture: @unchecked Sendable {
     }
     private func respond(_ connection: NWConnection, request: RecordedRequest) {
         let isChat = request.path.hasSuffix("/chat/completions")
-        let messages = request.body["messages"] as? [[String: Any]]
-        let scenario = request.body["input"] as? String ?? messages?.last?["content"] as? String ?? "success"
+        let scenario = request.input ?? "success"
+        if scenario.hasPrefix("redirect-fixture-"), !request.path.hasPrefix("/redirected/") {
+            // Both listeners bind to numeric loopback, but a different port is a different service.
+            let target = scenario.dropFirst("redirect-fixture-".count)
+            guard let port = UInt16(target), port > 0 else { connection.cancel(); return }
+            let route = isChat ? "chat/completions" : "responses"
+            let headers = "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:\(port)/redirected/\(route)\r\n"
+            send(connection, data: Data((headers + "Content-Length: 0\r\nConnection: close\r\n\r\n").utf8), final: true)
+            return
+        }
         if scenario.hasPrefix("transport-") {
             monitorPeer(connection, request: request)
             respondTransport(connection, scenario: scenario, chat: isChat)
@@ -112,11 +135,16 @@ public final class SSEFixture: @unchecked Sendable {
             respondCompatibleResponses(connection, scenario: scenario)
             return
         }
-        let instructions = request.body["instructions"] as? String ?? messages?.first?["content"] as? String ?? ""
+        let instructions = request.instructions ?? ""
         if scenario == "preset-switch-input", ["fixture-preset-A", "fixture-preset-B", "fixture-preset-C"].contains(instructions) {
             let name = String(instructions.suffix(1))
             send(connection, data: delta(name + " first", chat: isChat, sequence: 1))
-            let delay = name == "A" ? 0.9 : name == "C" ? 0.45 : 0.2
+            // Shared subscribers join on the first delta. There is no popup or
+            // edit to drive before this response can finish. Keep slow A for
+            // the separate late-frame, stop and close races.
+            let delay: TimeInterval
+            if request.body["model"] as? String == "shared-cache-test-model" { delay = 0.4 }
+            else { delay = name == "A" ? 0.9 : name == "C" ? 0.45 : 0.2 }
             queue.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self else { return }
                 self.send(connection, data: self.delta("\n" + name + " complete", chat: isChat, sequence: 2))
@@ -141,7 +169,8 @@ public final class SSEFixture: @unchecked Sendable {
             self?.send(connection, data: first.suffix(from: split), final: scenario == "truncated")
         }
         guard scenario != "truncated" else { return }
-        queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+        let terminalDelay = needsInteraction(scenario) ? 0.5 : 0.04
+        queue.asyncAfter(deadline: .now() + terminalDelay) { [weak self] in
             guard let self else { return }
             if scenario != "refusal" && scenario != "incomplete" { self.send(connection, data: self.delta("\n流式完成", chat: isChat, sequence: 2)) }
             self.send(connection, data: self.terminal(chat: isChat, incomplete: scenario == "incomplete"), final: true)

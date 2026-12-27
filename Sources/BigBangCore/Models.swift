@@ -253,6 +253,13 @@ public struct APIEndpoint: Equatable, Sendable {
 }
 
 public struct ModelRequest {
+    /// An empty key is optional for some services. A supplied token must fit in a single Bearer header.
+    public static func validateAPIKey(_ key: String) throws {
+        guard key.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.union(.controlCharacters)) == nil else {
+            throw AppError(.validationAPIKey)
+        }
+    }
+
     public let text: String
     public let instructions: String
     public let configuration: Configuration

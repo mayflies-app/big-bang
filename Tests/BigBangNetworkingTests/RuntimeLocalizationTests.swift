@@ -15,7 +15,7 @@ final class RuntimeLocalizationTests: XCTestCase {
     }
 
     @MainActor func testStreamFailuresFollowDisplayLanguageAfterDelivery() async throws {
-        let fixture = try SSEFixture()
+        let fixture = try SSEFixture(paceForInteraction: false)
         defer { fixture.stop() }
         for mode in APIMode.allCases {
             for language in AppLanguage.allCases {

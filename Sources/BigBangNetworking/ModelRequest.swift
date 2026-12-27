@@ -31,6 +31,7 @@ extension ModelRequest {
 
     /// The preset is privileged instruction text. Never substitute the selection into it.
     public func urlRequest() throws -> URLRequest {
+        try Self.validateAPIKey(apiKey)
         let endpoint = try APIEndpoint(configuration.apiBaseURL)
         guard let url = URL(string: endpoint.normalizedURL + configuration.apiMode.route) else {
             throw URLError(.badURL)

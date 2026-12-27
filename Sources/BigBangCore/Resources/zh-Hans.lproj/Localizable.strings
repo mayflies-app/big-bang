@@ -11,6 +11,7 @@
 "api.notFound" = "接口或模型不存在，请检查 API 基础地址、API 类型和模型名称。";
 "api.outputLimit" = "模型响应失败或已达到输出上限。请复制需要保留的内容后重试。";
 "api.rateLimit" = "额度不足或请求过于频繁，请稍后重试。";
+"api.redirect" = "服务返回了重定向。请核对最终的 API 基础地址，再重试。";
 "api.rejected" = "服务拒绝了请求，请检查模型名称、API 类型、推理和流式输出设置。";
 "api.status" = "API 请求失败（HTTP %@），请检查服务状态。";
 
@@ -267,6 +268,7 @@
 "usage.title" = "用量统计";
 
 /* validation */
+"validation.apiKey" = "密钥中不能包含空格或换行。如需保留已保存的密钥，请清空输入框。";
 "validation.baseRoute" = "请填写 API 基础地址（通常以 /v1 结尾），不要填写 /responses 或 /chat/completions 的完整地址。";
 "validation.baseURL" = "请输入完整的 HTTP 或 HTTPS 基础地址，例如 https://api.openai.com/v1。请移除账号、查询参数和片段。";
 "validation.duplicatePreset" = "预设 ID 重复。";

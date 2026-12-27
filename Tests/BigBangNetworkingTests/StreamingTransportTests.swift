@@ -204,14 +204,12 @@ final class StreamingTransportTests: XCTestCase {
     @MainActor private func assertBoundedFailure(_ scenario: String) async throws {
         let fixture = try SSEFixture(); defer { fixture.stop() }
         for mode in APIMode.allCases {
-            let priorClosed = fixture.recordedPeerDisconnections.count
             let events = try await collect(scenario, mode: mode, fixture: fixture, expectingPeerClose: true)
             XCTAssertEqual(events.count, 1, mode.rawValue)
             guard case .failed(let failure) = events.last else { XCTFail("Oversize SSE must fail before EOF: \(mode.rawValue)"); continue }
             let message = failure.message(language: .simplifiedChinese)
             XCTAssertFalse(message.contains("provider-private-payload"))
             XCTAssertFalse(message.contains("local-test-key"))
-            await eventually("Oversize rejection must close the socket") { fixture.recordedPeerDisconnections.count > priorClosed }
         }
     }
 
@@ -227,7 +225,6 @@ final class StreamingTransportTests: XCTestCase {
         let fixture = try SSEFixture(); defer { fixture.stop() }
         for mode in APIMode.allCases {
             for (status, expected) in [(401, "API 密钥无效"), (404, "不存在"), (429, "频繁"), (503, "503")] {
-                let priorClosed = fixture.recordedPeerDisconnections.count
                 let events = try await collect("transport-error-large-\(status)", mode: mode, fixture: fixture, expectingPeerClose: true)
                 XCTAssertEqual(events.count, 1)
                 guard case .failed(let failure) = events.last else { XCTFail("Oversized HTTP error body must terminate before EOF"); continue }
@@ -235,9 +232,22 @@ final class StreamingTransportTests: XCTestCase {
                 XCTAssertTrue(message.contains(expected), "\(mode.rawValue) HTTP \(status): \(message)")
                 XCTAssertFalse(message.contains("provider-private-payload"))
                 XCTAssertFalse(message.contains("local-test-key"))
-                await eventually("Bounded HTTP error must close socket") { fixture.recordedPeerDisconnections.count > priorClosed }
             }
         }
+    }
+
+    @MainActor func testRedirectCannotForwardNoteInputToAnotherService() async throws {
+        let source = try SSEFixture(paceForInteraction: false)
+        let other = try SSEFixture(paceForInteraction: false)
+        defer { source.stop(); other.stop() }
+        let blocked = try await collect("redirect-fixture-\(other.port)", mode: .responses, fixture: source)
+        XCTAssertEqual(source.recordedRequests.count, 1)
+        XCTAssertTrue(other.recordedRequests.isEmpty, "A different port must not receive the request body")
+        guard case .failed(let problem) = blocked.first else { return XCTFail("The note needs a visible failure") }
+        XCTAssertEqual(problem.key, .apiRedirect)
+        let allowed = try await collect("redirect-fixture-\(source.port)", mode: .chatCompletions, fixture: source)
+        XCTAssertEqual(source.recordedRequests.last?.path, "/redirected/chat/completions")
+        guard case .completed = allowed.last else { return XCTFail("A same-origin POST must still work") }
     }
 
     @MainActor func testSessionDoesNotPersistOrSendProviderCookiesAcrossRequests() async throws {
@@ -284,8 +294,7 @@ final class StreamingTransportTests: XCTestCase {
         }
     }
 
-    // Sort last: the unfixed Responses implementation aborts the test process at this boundary.
-    @MainActor func testZImmediateCancellationAndReleaseInSameActorTurnAreSilent() async throws {
+    @MainActor func testImmediateCancellationAndReleaseInSameActorTurnAreSilent() async throws {
         let fixture = try SSEFixture(); defer { fixture.stop() }
         for mode in APIMode.allCases {
             var events: [StreamEvent] = []

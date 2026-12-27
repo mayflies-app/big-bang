@@ -92,6 +92,7 @@ private final class ChatUsageTail: @unchecked Sendable {
             switch failure {
             case .invalidEvent: key = .apiDecoding
             case .interrupted: key = .apiInterrupted
+            case .redirect: key = .apiRedirect
             case .http(let status, let provider):
                 guard let known = provider?.key ?? httpErrorKey(status) else {
                     return AppError(.apiStatus, String(status))
@@ -120,6 +121,7 @@ private final class ChatUsageTail: @unchecked Sendable {
 extension ModelRequest {
     public func validateForSending() throws {
         try configuration.validate()
+        try ModelRequest.validateAPIKey(apiKey)
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.selectionEmpty) }
         guard !configuration.requiresAPIKey || !apiKey.isEmpty else { throw AppError(.apiKeyRequired) }
     }

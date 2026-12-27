@@ -18,7 +18,7 @@ final class ModelStreamTests: XCTestCase {
         return events
     }
     @MainActor func testBothProtocolsStreamFragmentedUnicodeAndCustomPath() async throws {
-        let fixture = try SSEFixture(); defer { fixture.stop() }
+        let fixture = try SSEFixture(paceForInteraction: false); defer { fixture.stop() }
         for mode in APIMode.allCases {
             let events = try await collect("success", mode: mode, fixture: fixture)
             XCTAssertEqual(events, [.delta("你好 🌍"), .delta("\n流式完成"), .completed])
@@ -39,7 +39,7 @@ final class ModelStreamTests: XCTestCase {
         }
     }
     @MainActor func testTruncationAndOutputLimitPreservePartialResult() async throws {
-        let fixture = try SSEFixture(); defer { fixture.stop() }
+        let fixture = try SSEFixture(paceForInteraction: false); defer { fixture.stop() }
         for mode in APIMode.allCases {
             for scenario in ["truncated", "incomplete"] {
                 let events = try await collect(scenario, mode: mode, fixture: fixture)
@@ -49,7 +49,7 @@ final class ModelStreamTests: XCTestCase {
         }
     }
     @MainActor func testRefusalIsRendered() async throws {
-        let fixture = try SSEFixture(); defer { fixture.stop() }
+        let fixture = try SSEFixture(paceForInteraction: false); defer { fixture.stop() }
         for mode in APIMode.allCases {
             let events = try await collect("refusal", mode: mode, fixture: fixture)
             XCTAssertEqual(events, [.delta("无法协助"), .completed])
@@ -58,17 +58,18 @@ final class ModelStreamTests: XCTestCase {
     @MainActor func testAPIErrorsAndMalformedEventsNeverExposeProviderPayload() async throws {
         let fixture = try SSEFixture(); defer { fixture.stop() }
         for mode in APIMode.allCases {
-            for scenario in ["unauthorized", "plain401", "missing", "rate", "invalid-json"] {
+            for (scenario, expected) in [("unauthorized", L10n.Key.apiKeyInvalid), ("plain401", .apiKeyInvalid),
+                                         ("missing", .apiModelUnavailable), ("rate", .apiRateLimit), ("invalid-json", .apiDecoding)] {
                 let events = try await collect(scenario, mode: mode, fixture: fixture)
                 guard case .failed(let failure) = events.last else { XCTFail("Missing error"); continue }
                 let message = failure.message(language: .english)
                 XCTAssertFalse(message.contains("local-test-key"))
-                if scenario == "unauthorized" || scenario == "plain401" { XCTAssertEqual(message, L10n.string(.apiKeyInvalid, language: .english)) }
+                XCTAssertEqual(failure, AppError(expected), scenario)
             }
         }
     }
     @MainActor func testUnauthenticatedLocalServiceOmitsAuthorizationHeader() async throws {
-        let fixture = try SSEFixture(); defer { fixture.stop() }
+        let fixture = try SSEFixture(paceForInteraction: false); defer { fixture.stop() }
         let events = try await collect("success", mode: .chatCompletions, fixture: fixture, key: "")
         XCTAssertEqual(events.last, .completed)
         XCTAssertNil(fixture.recordedRequests.last?.headers["authorization"])

@@ -6,7 +6,7 @@ struct SSEEvent: Sendable {
 }
 
 enum SSETransportFailure: Error {
-    case invalidEvent, interrupted
+    case invalidEvent, interrupted, redirect
     case http(status: Int, provider: ProviderFailure?)
 }
 
@@ -57,6 +57,23 @@ private final class SSETransportDelegate: NSObject, URLSessionDataDelegate, @unc
         self.onJSON = onJSON
         self.onEvent = onEvent
         self.onFailure = onFailure
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        // A 307/308 can replay the entire note even when Authorization is stripped.
+        // Allow a service to canonicalize its route, but keep the original origin and method.
+        func port(_ url: URL) -> Int { url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80) }
+        guard !terminal, let original = task.originalRequest?.url, let target = request.url,
+              let host = original.host, host.lowercased() == target.host?.lowercased(),
+              original.scheme?.lowercased() == target.scheme?.lowercased(), port(original) == port(target),
+              target.user == nil, target.password == nil, request.httpMethod == "POST" else {
+            completionHandler(nil)
+            fail(SSETransportFailure.redirect, cancelling: task)
+            return
+        }
+        completionHandler(request)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
