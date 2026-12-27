@@ -10,7 +10,7 @@ import BigBangCore
         let preview = CommandLine.arguments.contains("--sticky-markdown-preview")
         var checks: [String: Bool] = [:]
         var observations: [String: Any] = [:]
-        let note = StickyWindow(preset: Preset.defaults[0], source: "Local Markdown contract fixture", offset: 0)
+        let note = StickyWindow(preset: Preset.defaults[0], source: "Local Markdown contract fixture")
         registerPreview?(note)
         if preview { previewNote = note }
         note.model.output = matrix

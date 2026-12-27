@@ -59,7 +59,7 @@ import BigBangCore
 
     func reveal(_ id: UUID) {
         guard let note = members.compactMap(\.window).first(where: { $0.model.reading.answerID == id }) else { return }
-        note.window?.makeKeyAndOrderFront(nil)
+        note.revealForReading()
     }
 
     /// Prefer the path currently being read. For a different limb, use the

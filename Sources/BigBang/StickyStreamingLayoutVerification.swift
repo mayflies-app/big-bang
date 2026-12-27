@@ -15,7 +15,7 @@ import BigBangCore
             cases = supported.filter { $0.0 == requested }
         }
         for (name, style) in cases {
-            let note = StickyWindow(preset: Preset.defaults[0], source: "Local streaming geometry fixture", offset: 0)
+            let note = StickyWindow(preset: Preset.defaults[0], source: "Local streaming geometry fixture")
             var configuration = Configuration(language: .simplifiedChinese)
             configuration.apiBaseURL = "http://127.0.0.1:1/local-streaming-layout"
             note.configureProcessing(configuration: { configuration }, readKey: { "" }, start: { sticky, _, _ in
@@ -334,7 +334,7 @@ import BigBangCore
             let prefix = style + ".editReading." + scenario + "."
             let hasDiagram = scenario == "diagram" || focusRaces.contains(scenario)
             let originalOutput = (hasDiagram ? diagram : "") + longOutput
-            let note = StickyWindow(preset: Preset.defaults[0], source: "Original reading input", offset: 0)
+            let note = StickyWindow(preset: Preset.defaults[0], source: "Original reading input")
             defer { note.window?.close() }
             var focusOwner: NSPanel?
             var focusEditor: NSTextView?

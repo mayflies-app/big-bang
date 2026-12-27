@@ -262,7 +262,7 @@ extension StickyWindow {
             // Compare with the service which received this path, even when the
             // user changed services before opening the composer.
             note.model.reading.questionDestination = note.model.reading.sentTo ?? destination
-            note.window?.makeKeyAndOrderFront(nil)
+            note.revealForReading()
         }
         model.beginQuestion = { [weak self] in
             self?.withResultSelection { note, selection in

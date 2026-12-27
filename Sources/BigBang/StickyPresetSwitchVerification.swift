@@ -14,7 +14,7 @@ import BigBangSelection
         config.apiBaseURL = "http://127.0.0.1:1"
         config.presets[0].modelOverride = "custom-translation-fast-model-12345"
         let a = config.presets[0], b = config.presets[1]
-        let note = StickyWindow(preset: a, source: "The deque stores candidates in decreasing order.", offset: 0)
+        let note = StickyWindow(preset: a, source: "The deque stores candidates in decreasing order.")
         func escape() {
             guard let window = note.window, window.isKeyWindow,
                   let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
@@ -161,7 +161,7 @@ import BigBangSelection
         var config = Configuration(language: .english)
         config.apiBaseURL = "http://127.0.0.1:1"
         let a = config.presets[0], b = config.presets[1]
-        let note = StickyWindow(preset: a, source: "fixture", offset: 0)
+        let note = StickyWindow(preset: a, source: "fixture")
         defer { note.window?.close() }
         let model = note.model
         var starts = 0, reads = 0
@@ -264,8 +264,8 @@ import BigBangSelection
             var rejectKey = false
             var starts: [String] = []
             var sources: [String] = []
-            let note = StickyWindow(preset: a, source: "preset-switch-input", offset: 0)
-            let independent = StickyWindow(preset: a, source: "independent-note", offset: 1)
+            let note = StickyWindow(preset: a, source: "preset-switch-input")
+            let independent = StickyWindow(preset: a, source: "independent-note")
             independent.model.output = "Independent output"
             note.configureProcessing(configuration: { configuration }, readKey: {
                 if rejectKey { throw AppError(.apiKeyRequired) }
@@ -547,7 +547,7 @@ import BigBangSelection
                 url: reportURL.deletingLastPathComponent().appendingPathComponent("preset-switch-\(appearance).png"))
             local["otherNoteIsIndependent"] = independent.model.output == "Independent output" && independent.model.preset.id == a.id && !independent.model.running
             if mode == .responses {
-                let localized = StickyWindow(preset: Preset.defaults[0], source: "localization-only", offset: 2)
+                let localized = StickyWindow(preset: Preset.defaults[0], source: "localization-only")
                 var localizedConfiguration = Configuration(language: .simplifiedChinese)
                 localized.showWindow(nil)
                 localized.updateConfiguration(localizedConfiguration)
@@ -654,7 +654,7 @@ import BigBangSelection
                 Preset(name: "Fixture " + name, prompt: "fixture-preset-" + name,
                        shortcut: Shortcut(keyCode: UInt32(18 + index), modifiers: 6144, label: "⌃⌥" + String(index + 1)))
             }
-            let note = StickyWindow(preset: configuration.presets[1], source: "preset-switch-input", offset: 0)
+            let note = StickyWindow(preset: configuration.presets[1], source: "preset-switch-input")
             registerPreview?(note)
             note.configureProcessing(configuration: { configuration }, readKey: { "local-test-key" })
             note.updateConfiguration(configuration)
@@ -676,8 +676,8 @@ import BigBangSelection
         configuration.presets = [preset]
         configuration.resultCache = .shared
         configuration.model = "shared-cache-test-model"
-        let first = StickyWindow(preset: preset, source: "preset-switch-input", offset: 0)
-        let second = StickyWindow(preset: preset, source: "preset-switch-input", offset: 1)
+        let first = StickyWindow(preset: preset, source: "preset-switch-input")
+        let second = StickyWindow(preset: preset, source: "preset-switch-input")
         for note in [first, second] {
             note.configureProcessing(configuration: { configuration }, readKey: { "local-test-key" })
             note.showWindow(nil)
@@ -1612,7 +1612,7 @@ extension StickyPresetSwitchVerification {
             checks["closingDraftMakesNoRequest"] = requests.count == beforeBlank && !blank.model.running
             // Edit a completed result through its native action, preserving the submitted
             // text until a replacement passes the same submission checks as manual input.
-            let editing = StickyWindow(preset: b, source: expected, offset: 0)
+            let editing = StickyWindow(preset: b, source: expected)
             notes.append(editing)
             var editedRequests: [(String, UUID, String)] = []
             var editKeyReads = 0
@@ -1684,7 +1684,7 @@ extension StickyPresetSwitchVerification {
                 var localConfiguration = configuration
                 localConfiguration.apiBaseURL = loopback
                 localConfiguration.apiMode = mode
-                let streamed = StickyWindow(preset: a, source: "", offset: 0)
+                let streamed = StickyWindow(preset: a, source: "")
                 notes.append(streamed)
                 streamed.configureProcessing(configuration: { localConfiguration }, readKey: { "fixture-key" })
                 streamed.showWindow(nil)
@@ -2024,7 +2024,7 @@ extension StickyPresetSwitchVerification {
             let source = "  Original question🙂\n原始问题  "
             let output = "Original result\n原始结果"
             let originalError = AppError.literal("Fixture retained error")
-            let note = StickyWindow(preset: original, source: source, offset: 0)
+            let note = StickyWindow(preset: original, source: source)
             defer { note.window?.close() }
             var requests = 0, reads = 0
             var rejectKey = true
@@ -2127,7 +2127,7 @@ extension StickyPresetSwitchVerification {
             diagnostics[prefix + "requests"] = requests
             diagnostics[prefix + "credentialReads"] = reads
         }
-        let empty = StickyWindow(preset: Preset.defaults[0], source: "", offset: 0)
+        let empty = StickyWindow(preset: Preset.defaults[0], source: "")
         empty.showWindow(nil)
         _ = await waitFor { input(in: empty.hostingView) != nil }
         checks["editReturn.initialEmptyInputHasNoReturnAction"] = empty.model.awaitingInput &&
@@ -2142,7 +2142,7 @@ extension StickyPresetSwitchVerification {
             configuration.apiMode = mode
             configuration.model = "test-model"
             configuration.presets = [original, alternative]
-            let note = StickyWindow(preset: original, source: "preset-switch-input", offset: 0)
+            let note = StickyWindow(preset: original, source: "preset-switch-input")
             defer { note.window?.close() }
             var reads = 0, starts = 0
             note.configureProcessing(configuration: { configuration }, readKey: { reads += 1; return "fixture-key" },
@@ -2218,7 +2218,7 @@ extension StickyPresetSwitchVerification {
         let generalVersion = NSPasteboard.general.changeCount
         for language in AppLanguage.allCases {
             let prefix = "copyFeedback." + language.rawValue + "."
-            let note = StickyWindow(preset: Preset.defaults[0], source: "Copy fixture", offset: 0)
+            let note = StickyWindow(preset: Preset.defaults[0], source: "Copy fixture")
             defer { note.window?.close() }
             note.setLanguage(to: language)
             note.model.running = true

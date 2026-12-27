@@ -651,9 +651,15 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
     var cancelCapture: (() -> Void)?
     var endSourceObservation: (() -> Void)?
     private(set) var captureCancelled = false
-    init(preset: Preset, source: String, offset: Int, capturingSelection: Bool = false) {
+    private var automaticFrame: NSRect?
+    private var revealingUnpinnedNote = false
+    init(preset: Preset, source: String, capturingSelection: Bool = false,
+         beside parent: NSWindow? = nil, anchor: NSPoint? = nil) {
         model = StickyModel(preset: preset, source: source, capturingSelection: capturingSelection)
         hostingView = NSHostingView(rootView: StickyView(model: model))
+        // The measured reading bar and document set the panel size together.
+        // SwiftUI's intermediate minimum height would move it before placement runs.
+        hostingView.sizingOptions = []
         let initialHeight: CGFloat = model.awaitingInput ? 320 : Self.minimumHeight
         let panel = StickyPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: initialHeight),
                             styleMask: [.borderless, .nonactivatingPanel],
@@ -681,7 +687,10 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         model.close = { [weak self] in self?.window?.close() }
         model.escape = { [weak self] in self?.handleEscape() }
         panel.onEscape = model.escape
-        model.pin = { [weak panel] value in panel?.level = value ? .floating : .normal }
+        model.pin = { [weak self] value in
+            self?.revealingUnpinnedNote = false
+            self?.window?.level = value ? .floating : .normal
+        }
         model.outputAttached = { [weak self] view in self?.restoreOutputFocus(in: view) }
         model.contentHeightChanged = { [weak self] height in
             self?.documentHeight = height
@@ -691,13 +700,23 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
             self?.readingHeight = height
             self?.scheduleResize()
         }
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        let mouse = anchor ?? NSEvent.mouseLocation
+        let screen = parent?.screen ?? NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1000, height: 800)
-        let delta = CGFloat(offset % 5) * 24
-        let origin = NSPoint(x: max(visible.minX, min(mouse.x + 18 + delta, visible.maxX - Self.width)),
-                             y: max(visible.minY, min(mouse.y - initialHeight - delta, visible.maxY - initialHeight)))
-        panel.setFrameOrigin(origin)
+        let placement = Self.placement(in: visible, excluding: panel)
+        let frame = placement.initial(size: panel.frame.size, pointer: mouse, parent: parent?.frame)
+        panel.setFrameOrigin(frame.origin)
+        automaticFrame = panel.frame
+    }
+
+    private static func placement(in visible: NSRect, excluding panel: NSWindow) -> NotePlacement {
+        let order = NSWindow.windowNumbers(options: []) ?? []
+        let frames = order.reversed().compactMap { number -> NSRect? in
+            guard let other = NSApp.window(withWindowNumber: number.intValue) as? StickyPanel,
+                  other !== panel, other.isVisible, !other.isMiniaturized else { return nil }
+            return other.frame
+        }
+        return NotePlacement(visible: visible, occupied: frames, headerHeight: StickyView.headerHeight)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
     func setLanguage(to language: AppLanguage) {
@@ -854,6 +873,29 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         guard let view = outputView, view.isShowing(documentID: model.reading.revision) else { return nil }
         return view.readingPosition(following: model.autoScroll)
     }
+    /// An explicit branch switch can target an unpinned note underneath a pinned one.
+    /// Bring it to the same level only while it has keyboard focus. Keep the user's
+    /// pin choice and the position of both notes intact.
+    func revealForReading() {
+        guard let window else { return }
+        window.makeKeyAndOrderFront(nil)
+        revealingUnpinnedNote = window.isKeyWindow && !model.pinned
+        updateReadingLevel(window)
+    }
+
+    private func updateReadingLevel(_ window: NSWindow) {
+        guard revealingUnpinnedNote, window.isKeyWindow else { return }
+        let covered = NSApp.windows.contains {
+            $0 !== window && $0 is StickyPanel && $0.isVisible && $0.level == .floating &&
+                $0.frame.intersects(window.frame)
+        }
+        let level: NSWindow.Level = covered ? .floating : .normal
+        if window.level != level {
+            window.level = level
+            window.orderFront(nil)
+        }
+    }
+
     private func handleEscape() {
         if model.reading.asking {
             prepareOutputFocus()
@@ -912,10 +954,14 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         let limit = min(Self.maximumHeight, max(Self.minimumHeight, visible.height - 40))
         let height = min(limit, max(Self.minimumHeight, ceil(contentHeight + readingHeight + StickyView.headerHeight + 1)))
         if abs(window.frame.height - height) > 0.5 {
-            var frame = window.frame
-            frame.origin.y = max(visible.minY, min(frame.maxY - height, visible.maxY - height))
-            frame.size = NSSize(width: Self.width, height: height)
+            // Once the user moves a note, subsequent token updates must respect that choice.
+            let automatic = automaticFrame == window.frame
+            let placement = Self.placement(in: visible, excluding: window)
+            let frame = placement.resized(window.frame, height: height, limit: limit, automatic: automatic)
             window.setFrame(frame, display: true)
+            automaticFrame = automatic ? window.frame : nil
+            // A composer can first intersect a pinned neighbor after layout.
+            updateReadingLevel(window)
         }
         // Publish scrolling only after the panel has its final size. Scrolling is
         // needed for genuine overflow at the screen/window limit, never for growth.
@@ -980,5 +1026,11 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         model.closeSession(); onClose?()
     }
     func windowDidResize(_ notification: Notification) { (window as? StickyPanel)?.roundWindowFrame() }
-    func windowDidResignKey(_ notification: Notification) { cancelOutputFocus() }
+    func windowDidResignKey(_ notification: Notification) {
+        cancelOutputFocus()
+        if revealingUnpinnedNote {
+            revealingUnpinnedNote = false
+            window?.level = .normal
+        }
+    }
 }

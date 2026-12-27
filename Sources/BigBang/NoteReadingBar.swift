@@ -237,7 +237,12 @@ private struct BranchOutline: View {
 
     private func row(_ item: NoteConversation.Row) -> some View {
         let current = item.id == model.reading.answerID
+        let canFork = item.fork != nil || item.canForkElsewhere
         let title = item.question?.trimmingCharacters(in: .whitespacesAndNewlines) ?? tr(.followUpInitial)
+        let hint = if current { tr(.followUpCollapse) }
+            else if item.open { tr(.followUpReveal) }
+            else if canFork { tr(.followUpForkOnly) }
+            else { tr(.followUpForkUnavailable) }
         return HStack(spacing: 6) {
             Button {
                 if current { model.reading.showBranches = false }
@@ -251,28 +256,35 @@ private struct BranchOutline: View {
                         .lineLimit(1).truncationMode(.tail)
                         .fontWeight(current ? .semibold : .regular)
                     Spacer(minLength: 2)
-                    if current { Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)) }
+                    if current {
+                        Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold))
+                    } else if item.open {
+                        Image(systemName: "rectangle.on.rectangle").font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
                 }
                 .padding(.leading, CGFloat(min(7, item.depth)) * 12)
                 .frame(height: 26).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!item.open && item.fork == nil && !item.canForkElsewhere)
+            .disabled(!item.open && !canFork)
+            .help(Text(verbatim: hint + "\n" + title))
+            .accessibilityLabel(Text(verbatim: title))
+            .accessibilityHint(hint)
             .accessibilityIdentifier("reading.branch." + item.id.uuidString)
             .accessibilityAddTraits(current ? .isSelected : [])
-            if item.fork != nil || item.canForkElsewhere {
+            if canFork {
                 Button { conversation.ask(from: item.id, in: model) } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "plus.bubble")
-                        if current { Text(tr(.followUpFork)) }
+                        if current || !item.open { Text(tr(.followUpFork)) }
                     }
                     .font(.system(size: 11, weight: .medium))
                     .frame(minWidth: 22, minHeight: 24).contentShape(Rectangle())
                 }
                 .fixedSize().buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                .help(Text(verbatim: tr(.followUpFork) + "\n" + title))
                 .accessibilityLabel(tr(.followUpFork))
                 .accessibilityValue(Text(verbatim: title))
-                .help(tr(.followUpFork))
                 .accessibilityIdentifier("reading.fork." + (item.fork.map(String.init) ?? item.id.uuidString))
             }
         }

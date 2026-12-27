@@ -391,10 +391,10 @@ import UniformTypeIdentifiers
             } catch { failure(error.localizedDescription) }
         }
     }
-    private func createTriggeredSticky(_ preset: Preset, capturingSelection: Bool,
+    private func createTriggeredSticky(_ preset: Preset, capturingSelection: Bool, beside parent: NSWindow? = nil,
                                        readKey: @escaping () throws -> String,
                                        start: @escaping (StickyWindow, Configuration, String) -> Void) -> StickyWindow {
-        let sticky = createSticky(preset: preset, source: "", capturingSelection: capturingSelection)
+        let sticky = createSticky(preset: preset, source: "", capturingSelection: capturingSelection, beside: parent)
         sticky.configureProcessing(configuration: { [weak self] in self?.store.configuration ?? Configuration() },
                                    credentialRevision: { [weak self] in self?.credentialRevision },
                                    readKey: readKey, start: start)
@@ -402,7 +402,8 @@ import UniformTypeIdentifiers
             guard let self, let sticky, sticky.window?.isVisible == true,
                   !self.reading, !self.quitAfterCopy else { throw AppError(.statusReading) }
             guard self.canCreateNote else { throw AppError(.noteLimit) }
-            let child = self.createTriggeredSticky(action.preset, capturingSelection: false, readKey: readKey, start: start)
+            let child = self.createTriggeredSticky(action.preset, capturingSelection: false, beside: sticky.window,
+                                                   readKey: readKey, start: start)
             if case .question(let input) = action {
                 let conversation = sticky.model.conversation ?? NoteConversation()
                 conversation.attach(child, to: sticky, input: input)
@@ -507,8 +508,10 @@ import UniformTypeIdentifiers
         }
         return sticky
     }
-    @discardableResult func createSticky(preset: Preset, source: String, capturingSelection: Bool = false) -> StickyWindow {
-        let sticky = StickyWindow(preset: preset, source: source, offset: stickies.count, capturingSelection: capturingSelection)
+    @discardableResult func createSticky(preset: Preset, source: String, capturingSelection: Bool = false,
+                                         beside parent: NSWindow? = nil, anchor: NSPoint? = nil) -> StickyWindow {
+        let sticky = StickyWindow(preset: preset, source: source, capturingSelection: capturingSelection,
+                                  beside: parent, anchor: anchor)
         sticky.updateConfiguration(store.configuration)
         track(sticky)
         return sticky

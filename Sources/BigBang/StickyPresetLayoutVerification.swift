@@ -14,7 +14,7 @@ import BigBangCore
                           shortcut: Shortcut(keyCode: 20, modifiers: 6144, label: "⌃⌥3"))
         var configuration = Configuration(language: .simplifiedChinese)
         configuration.presets = [short, medium, huge]
-        let note = StickyWindow(preset: short, source: "Local layout fixture", offset: 0)
+        let note = StickyWindow(preset: short, source: "Local layout fixture")
         note.configureProcessing(configuration: { configuration }, readKey: { "" }, start: { sticky, _, _ in
             sticky.model.output = "仅用于标题布局验证的本地模拟正文。\nLocal layout preview."
             sticky.model.state = .demoCompleted
@@ -140,7 +140,7 @@ import BigBangCore
         // Each excluded state gets its own note so no state transition is invented for layout testing.
         for scenario in ["running", "empty", "error", "input", "capture", "completed"] {
             let excluded = StickyWindow(preset: short, source: scenario == "input" ? "" : "Local layout fixture",
-                                        offset: 0, capturingSelection: scenario == "capture")
+                                        capturingSelection: scenario == "capture")
             excluded.model.output = scenario == "empty" ? "" : "Partial fixture output"
             excluded.model.state = scenario == "completed" ? .statusCompleted : .statusStopped
             excluded.model.running = scenario == "running"

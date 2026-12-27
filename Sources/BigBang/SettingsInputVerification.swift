@@ -398,7 +398,7 @@ import BigBangCore
             window.makeFirstResponder(window)
             await sendKey("\u{1b}", code: 53, modifiers: [])
             checks["escapeClosesIdleSettings"] = !window.isVisible
-            let note = StickyWindow(preset: persisted.presets[0], source: "isolated shortcut fixture", offset: 0)
+            let note = StickyWindow(preset: persisted.presets[0], source: "isolated shortcut fixture")
             note.model.output = "No model call"
             note.showWindow(nil)
             note.window?.makeKeyAndOrderFront(nil)

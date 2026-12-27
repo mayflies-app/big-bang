@@ -1297,6 +1297,102 @@ extension AppDelegate {
         return ["connection.ready": ready, "connection.button": true,
                 "connection.succeedsWithoutCountingUsage": confirmed, "connection.editClearsStatus": cleared]
     }
+
+    private func titleReachable(_ back: NSRect, behind front: NSRect) -> Bool {
+        let title = back.divided(atDistance: StickyView.headerHeight, from: .maxYEdge).slice
+        let covered = title.intersection(front)
+        return covered.isNull || covered.width <= title.width - 24 || covered.height <= title.height / 2
+    }
+
+    private func checkNotePlacement(frames: inout [String: String]) -> [String: Bool] {
+        guard stickies.isEmpty, let visible = NSScreen.main?.visibleFrame else { return ["placement.ready": false] }
+        defer { closeAll() }
+        // Clamping a fixed cascade at this corner used to put every title at the same point.
+        let anchor = NSPoint(x: visible.maxX - 1, y: visible.minY + 1)
+        func open() -> NSWindow? {
+            let note = createSticky(preset: .defaults[0], source: "placement", anchor: anchor)
+            note.window?.orderFrontRegardless()
+            return note.window
+        }
+        func fits(_ back: NSRect, _ front: NSRect) -> Bool {
+            let bounds = visible.insetBy(dx: -1, dy: -1)
+            return bounds.contains(back) && bounds.contains(front) && titleReachable(back, behind: front) &&
+                (visible.width < 2 * StickyWindow.width + 40 || !back.intersects(front))
+        }
+        guard let first = open(), let survivor = open() else { return ["placement.open": false] }
+        frames["visible"] = NSStringFromRect(visible)
+        frames["first"] = NSStringFromRect(first.frame)
+        frames["survivor"] = NSStringFromRect(survivor.frame)
+        let consecutive = fits(first.frame, survivor.frame)
+        first.close()
+        guard let replacement = open() else { return ["placement.reopen": false] }
+        frames["survivorAfterClose"] = NSStringFromRect(survivor.frame)
+        frames["replacement"] = NSStringFromRect(replacement.frame)
+        return ["placement.sameAnchor": consecutive, "placement.afterClose": fits(survivor.frame, replacement.frame)]
+    }
+
+    private func isAbove(_ target: NSWindow, _ other: NSWindow) -> Bool? {
+        let order = NSWindow.windowNumbers(options: [])?.map(\.intValue) ?? []
+        guard let first = order.firstIndex(of: target.windowNumber),
+              let second = order.firstIndex(of: other.windowNumber) else { return nil }
+        return first < second
+    }
+
+    private func checkComposerPlacement(frames: inout [String: String]) async -> [String: Bool] {
+        guard stickies.isEmpty, let visible = NSScreen.main?.visibleFrame else { return ["placement.ready": false] }
+        defer { closeAll() }
+        // Reproduce two results 191 pt apart, as seen after a close and a fork.
+        // Expanding the upper editor must move neither the lower note nor a user-placed one.
+        let anchor = NSPoint(x: visible.midX - 200, y: visible.maxY - min(320, visible.height / 3))
+        let upper = createSticky(preset: .defaults[0], source: "", anchor: anchor)
+        upper.model.submit = {}
+        upper.model.acceptInput("Note layout")
+        upper.model.output = "Short answer"
+        upper.model.state = .statusCompleted
+        guard let window = upper.window else { return ["placement.upper": false] }
+        window.orderFrontRegardless()
+        let ready = await StickyPresetSwitchVerification.settledOutputLayout(upper, source: upper.model.output)
+        let below = NSPoint(x: anchor.x, y: window.frame.maxY - 191)
+        let lower = createSticky(preset: .defaults[0], source: "Lower note", anchor: below)
+        guard let peer = lower.window else { return ["placement.lower": false] }
+        peer.orderFrontRegardless()
+        let resting = peer.frame
+        frames["upperBefore"] = NSStringFromRect(window.frame)
+        frames["lowerBefore"] = NSStringFromRect(resting)
+        let stacked = ready && window.frame.minX == resting.minX && !window.frame.intersects(resting)
+        upper.model.reading.questionDestination = NoteDestination(store.configuration)
+        window.makeKeyAndOrderFront(nil)
+        let expanded = await StickyPresetSwitchVerification.settledOutputLayout(upper, source: upper.model.output)
+        frames["upperAsking"] = NSStringFromRect(window.frame)
+        frames["lowerAfter"] = NSStringFromRect(peer.frame)
+        let clears = expanded && window.frame.height > 191 && !window.frame.intersects(peer.frame)
+
+        upper.model.reading.cancelQuestion()
+        let collapsed = await StickyPresetSwitchVerification.settledOutputLayout(upper, source: upper.model.output)
+        window.setFrameOrigin(NSPoint(x: resting.minX + 35, y: resting.maxY + 12))
+        let placed = window.frame
+        let unpinned = accessibilityElement(in: window, identifier: "sticky.pin")?.accessibilityPerformPress() == true
+        peer.makeKeyAndOrderFront(nil)
+        let separate = unpinned && window.level == .normal && !placed.intersects(resting)
+        upper.model.reading.questionDestination = NoteDestination(store.configuration)
+        upper.revealForReading()
+        let reopened = await StickyPresetSwitchVerification.settledOutputLayout(upper, source: upper.model.output)
+        let revealed = await waitFor(attempts: 50) {
+            window.isKeyWindow && window.frame.intersects(peer.frame) && self.isAbove(window, peer) == true
+        }
+        frames["manualBefore"] = NSStringFromRect(placed)
+        frames["manualAsking"] = NSStringFromRect(window.frame)
+        let temporarilyRaised = separate && revealed && !upper.model.pinned
+        let pinned = accessibilityElement(in: window, identifier: "sticky.pin")?.accessibilityPerformPress() == true
+        peer.makeKeyAndOrderFront(nil)
+        return ["placement.stacked": stacked, "placement.composerClearsLowerTitle": clears,
+                "placement.composerPreservesNeighbor": peer.frame == resting,
+                "placement.unpinnedComposerVisibleAfterGrowth": temporarilyRaised,
+                "placement.manualPinSurvivesFocusChange": pinned && upper.model.pinned && window.level == .floating,
+                "placement.respectsManualMove": collapsed && reopened && window.frame.height > placed.height &&
+                    window.frame.minX == placed.minX && window.frame.maxY == placed.maxY]
+    }
+
     private func runIntegrationTest() {
         Task { @MainActor in
             var checks = checkPresetMenu()
@@ -1306,6 +1402,9 @@ extension AppDelegate {
             configuration.apiBaseURL = fixtureBaseURL
             store.configuration = configuration
             checks.merge(await checkConnectionButton(configuration)) { $0 && $1 }
+            var placementFrames: [String: String] = [:]
+            checks.merge(checkNotePlacement(frames: &placementFrames)) { $0 && $1 }
+            checks.merge(await checkComposerPlacement(frames: &placementFrames)) { $0 && $1 }
             // Exercise late completions in the production coordinator with an
             // isolated credential provider and a request counter.
             for scenario in ["close", "manual", "manualSubmit", "reselect", "rotateKey", "clipboard",
@@ -1533,6 +1632,7 @@ extension AppDelegate {
             clipboardPhase(.ended)
             checks["capture.quitReleasesClipboard"] = !ClipboardAccessGate.shared.isBusy
             var report: [String: Any] = checks
+            report["placement.frames"] = placementFrames
             report["passed"] = checks.values.allSatisfy { $0 }
             report["scope"] = "Synthetic selection and credential lookup, production note coordinator and loopback SSE for Responses and Chat Completions. No system selection, live API or Keychain."
             if let reportURL, let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
@@ -1547,7 +1647,8 @@ extension AppDelegate {
     /// repeat should return the sibling's answer from local cache with no new POST.
     private func verifyConversation(_ child: StickyWindow, sibling: StickyWindow, mode: APIMode) async -> [String: Bool] {
         var checks: [String: Bool] = [:]
-        guard let window = child.window, let tree = child.model.conversation else { return ["branchTree": false] }
+        guard let window = child.window, let otherWindow = sibling.window,
+              let tree = child.model.conversation else { return ["branchTree": false] }
         func press(_ id: String) -> Bool {
             self.accessibilityElement(in: window, identifier: id)?.accessibilityPerformPress() == true
         }
@@ -1564,13 +1665,27 @@ extension AppDelegate {
         checks["branchOutlineVisible"] = child.model.reading.showBranches
         let suffix = mode == .responses ? "" : "-en"
         _ = await StickyPresetSwitchVerification.settledOutputLayout(child, source: child.model.output)
+        checks["branchTreeKeepsSiblingTitle"] = titleReachable(otherWindow.frame, behind: window.frame)
         snapshot(window, name: "conversation-tree\(suffix).png")
         let siblingID = sibling.model.reading.answerID
+        // Moving an unpinned answer under the outline used to leave it hidden
+        // even though AppKit reported keyboard focus on the requested answer.
+        let original = otherWindow.frame
+        let unpinned = accessibilityElement(in: otherWindow, identifier: "sticky.pin")?.accessibilityPerformPress() == true
+        otherWindow.setFrameOrigin(window.frame.origin)
+        window.makeKeyAndOrderFront(nil)
+        checks["branchUnpinnedInitiallyCovered"] = await waitFor(attempts: 50) {
+            unpinned && otherWindow.level == .normal && window.frame.intersects(otherWindow.frame) &&
+                self.isAbove(otherWindow, window) == false
+        }
         if press("reading.branch." + siblingID.uuidString) {
             checks["branchOpensSibling"] = await waitFor { sibling.window?.isKeyWindow == true }
+            checks["branchRevealsUnpinnedSibling"] = await waitFor(attempts: 50) { self.isAbove(otherWindow, window) == true && !sibling.model.pinned }
         } else { checks["branchOpensSibling"] = false }
         window.makeKeyAndOrderFront(nil)
+        checks["branchRespectsUnpinAfterFocus"] = otherWindow.level == .normal && !sibling.model.pinned
         if press("reading.fork." + siblingID.uuidString), sibling.model.reading.asking {
+            checks["branchRevealsUnpinnedComposer"] = await waitFor(attempts: 50) { self.isAbove(otherWindow, window) == true && !sibling.model.pinned }
             sibling.model.reading.question = "Only the right branch"
             let other = try? sibling.model.nextQuestion()
             checks["forkFromSibling"] = other?.history.map(\.question) == ["fixture-question", "fixture-B"] &&
@@ -1585,6 +1700,9 @@ extension AppDelegate {
             }
         } else { checks["forkFromSibling"] = false }
         window.makeKeyAndOrderFront(nil)
+        otherWindow.setFrameOrigin(original.origin)
+        checks["branchRepinAfterNavigation"] = accessibilityElement(in: otherWindow, identifier: "sticky.pin")?
+            .accessibilityPerformPress() == true && otherWindow.level == .floating && sibling.model.pinned
         guard press("reading.fork.1"), await waitFor({ child.model.reading.asking }) else {
             checks["forkFromClosedAncestor"] = false
             return checks
@@ -1613,6 +1731,8 @@ extension AppDelegate {
         let settled = await StickyPresetSwitchVerification.settledOutputLayout(child, source: child.model.output)
         checks["branchPreviewFitsPanel"] = settled && window.frame.height <= StickyWindow.maximumHeight &&
             window.contentView.map { $0.bounds.height <= StickyWindow.maximumHeight } == true
+        checks["branchPreviewKeepsSiblingTitle"] = titleReachable(otherWindow.frame, behind: window.frame)
+        let previewHeight = window.frame.height
         snapshot(window, name: "conversation-fork\(suffix).png")
 
         let hits = ModelCache.shared.statistics.localHits
@@ -1626,6 +1746,9 @@ extension AppDelegate {
             ModelCache.shared.statistics.localHits == hits + 1 &&
             ModelCache.shared.statistics.completedRequests == completed
         repeated?.window?.close()
+        let collapsed = await StickyPresetSwitchVerification.settledOutputLayout(child, source: previous)
+        checks["branchCollapseKeepsSiblingTitle"] = collapsed && window.frame.height < previewHeight &&
+            titleReachable(otherWindow.frame, behind: window.frame)
 
         // A selection in the third answer is a new scope. Neither the original
         // material nor the siblings may be attached or appear in the new outline.
@@ -1707,8 +1830,8 @@ extension AppDelegate {
         return checks
     }
 
-    private func waitFor(_ condition: () -> Bool) async -> Bool {
-        for _ in 0..<500 {
+    private func waitFor(attempts: Int = 500, _ condition: () -> Bool) async -> Bool {
+        for _ in 0..<attempts {
             if condition() { return true }
             try? await Task.sleep(for: .milliseconds(20))
         }
