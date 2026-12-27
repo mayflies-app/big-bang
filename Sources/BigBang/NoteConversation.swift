@@ -21,13 +21,13 @@ import BigBangCore
 
     func attach(_ child: StickyWindow, to parent: StickyWindow, input: FollowUpInput) {
         let origin = parent.model.reading
-        let path: [UUID]
+        let path: [NoteReading.Answer]
         if case .branch(let count) = origin.context {
-            path = Array((origin.ancestors + [origin.answerID]).prefix(count + 1))
+            path = Array((origin.ancestors + [origin.answer]).prefix(count + 1))
         } else {
             // Deliberately narrowing to an answer or a selection starts a new root.
             // No prior question may reappear as an apparent ancestor of that material.
-            path = [origin.isFollowUp ? UUID() : origin.answerID]
+            path = [origin.isFollowUp ? NoteReading.Answer() : origin.answer]
         }
         child.model.reading.ancestors = path
         child.model.reading.followUp = input
@@ -53,7 +53,7 @@ import BigBangCore
         if model.activeQuestion != nil && !model.reading.ancestors.isEmpty { return true }
         return members.contains { member in
             guard let other = member.window?.model, other.activeQuestion != nil else { return false }
-            return other.reading.ancestors.first == model.reading.answerID
+            return other.reading.ancestors.first == model.reading.answer
         }
     }
 
@@ -74,7 +74,7 @@ import BigBangCore
                 return
             }
             // A root note can have several material scopes. Never infer one from a sibling.
-            if let index = path.firstIndex(of: id), index > 0 || candidate === model {
+            if let index = path.firstIndex(where: { $0.id == id }), index > 0 || candidate === model {
                 candidate.forkQuestion?(index)
                 return
             }
@@ -84,7 +84,7 @@ import BigBangCore
     /// Rebuild the connected outline on demand from at most eight windows.
     /// Local answer IDs never enter a prompt, a cache key, or a persisted setting.
     func rows(for model: StickyModel) -> [Row] {
-        var children: [UUID: [UUID]] = [:]
+        var children: [UUID: [NoteReading.Answer]] = [:]
         var parent: [UUID: UUID] = [:]
         var titles: [UUID: String] = [:]
         var open = Set<UUID>()
@@ -94,14 +94,16 @@ import BigBangCore
             let reading = note.reading
             open.insert(reading.answerID)
             guard let input = note.activeQuestion, reading.ancestors.count == input.history.count + 1 else { continue }
-            let path = reading.ancestors + [reading.answerID]
-            if note !== model, note.hasCompleteResult, !reading.asking { available.formUnion(path.dropFirst()) }
+            let path = reading.ancestors + [reading.answer]
+            if note !== model, note.hasCompleteResult, !reading.asking {
+                available.formUnion(path.dropFirst().map(\.id))
+            }
             for index in reading.ancestors.indices {
-                let source = path[index], target = path[index + 1]
-                guard parent[target] == nil else { continue }
-                parent[target] = source
+                let source = path[index].id, target = path[index + 1]
+                guard parent[target.id] == nil else { continue }
+                parent[target.id] = source
                 children[source, default: []].append(target)
-                titles[target] = index < input.history.count ? input.history[index].question : input.question
+                titles[target.id] = index < input.history.count ? input.history[index].question : input.question
             }
         }
 
@@ -111,8 +113,8 @@ import BigBangCore
         guard children[root] != nil else { return [] }
         var forks: [UUID: Int] = [:]
         if model.activeQuestion != nil, model.hasCompleteResult {
-            for (index, id) in (reading.ancestors + [reading.answerID]).enumerated() {
-                forks[id] = index
+            for (index, answer) in (reading.ancestors + [reading.answer]).enumerated() {
+                forks[answer.id] = index
             }
         }
         var rows: [Row] = []
@@ -120,7 +122,11 @@ import BigBangCore
         while let (id, depth) = stack.popLast() {
             rows.append(Row(id: id, question: titles[id], depth: depth, open: open.contains(id),
                             fork: forks[id], canForkElsewhere: available.contains(id)))
-            for child in (children[id] ?? []).reversed() { stack.append((child, depth + 1)) }
+            // Push newest first so the oldest sibling is visited first,
+            // regardless of which surviving window contributed its path.
+            for child in (children[id] ?? []).sorted(by: { $0.created > $1.created }) {
+                stack.append((child.id, depth + 1))
+            }
         }
         return rows
     }

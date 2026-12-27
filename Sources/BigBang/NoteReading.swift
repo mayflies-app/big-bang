@@ -47,6 +47,13 @@ struct NoteDestination: Equatable {
 /// Only the current result owns a renderer and a live request. A retry can
 /// temporarily keep the prior answer within the same budget as inactive tabs.
 struct NoteReading {
+    /// Carry the original sibling order with each local answer, even when
+    /// only a descendant still references it or a saved result is restored.
+    struct Answer: Identifiable, Equatable {
+        let id = UUID()
+        let created = ContinuousClock.now
+    }
+
     struct Result: Identifiable {
         let preset: Preset
         let model: String
@@ -54,7 +61,7 @@ struct NoteReading {
         let state: L10n.Key
         let following: Bool
         let position: StickyReadingPosition?
-        var answerID = UUID()
+        var answer = Answer()
         var sentTo: NoteDestination?
         var id: UUID { preset.id }
     }
@@ -82,8 +89,9 @@ struct NoteReading {
     var showBranches = false
     // These identifiers are strictly local. A retry has a new answer identity,
     // while a saved tab returns to the answer its children actually saw.
-    var answerID = UUID()
-    var ancestors: [UUID] = []
+    var answer = Answer()
+    var answerID: UUID { answer.id }
+    var ancestors: [Answer] = []
     var allowsRemoteImages = false
     var question = ""
     var selection: String?
@@ -164,7 +172,7 @@ struct NoteReading {
         if enabled && !order.contains(id) { order.append(id) }
         cancelQuestion()
         revision = UUID()
-        answerID = UUID()
+        answer = Answer()
         showBranches = false
         return true
     }
@@ -211,7 +219,7 @@ extension StickyModel {
         guard !awaitingInput else { return nil }
         guard hasCompleteResult else { return reading.previous }
         return .init(preset: reading.generatedBy ?? preset, model: reading.modelName, output: output, state: state,
-                     following: autoScroll, position: position ?? restoredReadingPosition, answerID: reading.answerID,
+                     following: autoScroll, position: position ?? restoredReadingPosition, answer: reading.answer,
                      sentTo: reading.sentTo)
     }
 
@@ -221,7 +229,7 @@ extension StickyModel {
         guard reading.transition(from: current, to: result.id, discard: discard) else { return }
         stop()
         usePreset(result.preset)
-        reading.answerID = result.answerID
+        reading.answer = result.answer
         reading.sentTo = result.sentTo
         reading.generatedBy = result.preset
         reading.modelName = result.model

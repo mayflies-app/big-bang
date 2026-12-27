@@ -1499,7 +1499,9 @@ extension AppDelegate {
                     if let child, let right {
                         modeChecks.merge(await verifyConversation(child, sibling: right, mode: mode)) { $0 && $1 }
                     } else { modeChecks["branchTree"] = false }
-                    for note in [left, right, child] { note?.window?.close() }
+                    for note in [left, right, child].compactMap({ $0 }) where stickies.values.contains(where: { $0 === note }) {
+                        note.window?.close()
+                    }
                 } else { answer?.window?.close() }
                 store.configuration.presets[1].modelOverride = "fixture-override"
                 let startsBeforeProcessing = starts
@@ -1687,6 +1689,21 @@ extension AppDelegate {
         child.model.escape?()
         checks["branchEscapeCancelsEdit"] = !child.model.awaitingInput && child.model.output == previous &&
             child.model.reading.answerID == id && child.model.reading.showBranches
+
+        // A is now represented only by A1's history. It must not move behind B.
+        let path = child.model.reading.ancestors.map(\.id)
+        guard let parentID = path.last,
+              let parent = stickies.values.first(where: { $0.model.reading.answerID == parentID }) else {
+            checks["branchParentFound"] = false
+            return checks
+        }
+        parent.window?.close()
+        let remaining = tree.rows(for: child.model)
+        checks["branchSiblingOrderAfterClose"] = remaining.map(\.id) == rows.map(\.id) &&
+            remaining.filter { $0.depth == 2 }.compactMap(\.question) == ["fixture-A", "fixture-B"]
+        checks["branchPathAfterClose"] = remaining.first(where: { $0.id == parentID })?.open == false &&
+            remaining.filter { $0.fork != nil }.map(\.id) == path + [id] &&
+            child.model.activeQuestion?.history.map(\.question) == ["fixture-question", "fixture-A"]
         return checks
     }
 
