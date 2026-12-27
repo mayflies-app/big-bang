@@ -123,6 +123,7 @@ import BigBangSelection
         note.model.reading.context = .result
         _ = await waitFor { note.model.reading.question == "为什么？" }
         checks["questionScreenshot"] = snapshot(note.window, url: reportURL.deletingLastPathComponent().appendingPathComponent("question.png"))
+        let originalModel = config.model
         config.model = "new-model"
         note.updateConfiguration(config)
         note.model.ask?()
@@ -134,6 +135,15 @@ import BigBangSelection
         child = nil
         note.model.continueResult?(config.presets[3].id, false)
         checks["directInputIsDraft"] = child?.1 == first && child?.2 == true
+        child = nil
+        note.model.continueResult?(b.id, false)
+        checks["changedDestinationDraftsFullResult"] = child?.1 == first && child?.2 == true
+        config.model = originalModel
+        note.updateConfiguration(config)
+        child = nil
+        note.model.continueResult?(b.id, false)
+        checks["unchangedDestinationProcessesResult"] = child?.1 == first && child?.2 == false
+        child = nil
         note.model.editInput?()
         _ = await waitFor { input(in: note.hostingView, identifier: "sticky.input") != nil }
         escape()
@@ -166,6 +176,42 @@ import BigBangSelection
         checks["explicitDiscardIsOneTime"] = full.transition(from: oversize, to: b.id, discard: true) && full.saved.isEmpty &&
             full.blocked == nil && !full.transition(from: oversize, to: b.id)
         note.window?.close()
+        return checks
+    }
+
+    private static func verifyDestinationChanges() -> [String: Bool] {
+        var config = Configuration(language: .english)
+        config.apiBaseURL = "http://127.0.0.1:1"
+        let note = StickyWindow(preset: config.presets[0], source: "fixture")
+        defer { note.window?.close() }
+        var starts = 0, reads = 0
+        var checks = [String: Bool]()
+        let model = note.model
+        note.configureProcessing(configuration: { config }, readKey: {
+            reads += 1
+            if reads == 3 { config.presets[0].modelOverride = "last-minute-change" }
+            return ""
+        }) { sticky, latest, _ in
+            starts += 1
+            let model = sticky.model
+            model.reading.generatedBy = model.preset
+            model.reading.modelName = model.preset.effectiveModel(in: latest)
+            model.output = "finished"
+            model.state = .statusCompleted
+        }
+        model.retry?()
+        config.presets[0].modelOverride = "replacement"
+        note.updateConfiguration(config)
+        model.retry?()
+        checks["overrideNeedsReview"] = starts == 1 && reads == 1 && model.reading.problem?.key == .inputServiceChanged
+        config.presets[0].modelOverride = "different-replacement"
+        note.updateConfiguration(config)
+        model.retry?()
+        checks["reviewMatchesEffectiveModel"] = starts == 1 && reads == 1
+        model.retry?()
+        checks["acceptedOverrideStartsOnce"] = starts == 2 && reads == 2 && model.reading.modelName == "different-replacement"
+        model.retry?()
+        checks["recheckAfterCredentialRead"] = starts == 2 && reads == 3 && model.error?.key == .inputServiceChanged
         return checks
     }
 
@@ -229,6 +275,20 @@ import BigBangSelection
         model.confirmReplacement?()
         model.stop()
         checks["confirmedOnceOnly"] = starts == 6 && reads == 6 && model.reading.blocked == nil && !model.canRecoverResult
+
+        // The user may need to review the service and discard an oversized
+        // result on the same retry. Each decision should be requested once.
+        model.output = String(repeating: "x", count: 4 * 1024 * 1024 + 1)
+        model.state = .statusCompleted
+        config.apiBaseURL = "http://127.0.0.1:2"
+        note.updateConfiguration(config)
+        model.retry?()
+        let reviewed = model.reading.problem?.key == .inputServiceChanged && starts == 6 && reads == 6
+        model.retry?()
+        let blocked = model.reading.blocked == .retry && model.reading.problem?.key == .readingLimit && reads == 6
+        model.confirmReplacement?()
+        checks["oneReviewPerDecision"] = reviewed && blocked && starts == 7 && reads == 7 && model.reading.blocked == nil
+        model.stop()
         // Running the second preset first must not swap the numbers in the removal menu.
         let one = Preset(name: "Same", prompt: "First", shortcut: a.shortcut)
         let two = Preset(name: "Same", prompt: "Second", shortcut: .unbound)
@@ -245,6 +305,7 @@ import BigBangSelection
 
     private static func readingChecks(_ url: URL) async -> [String: Bool] {
         var checks = [String: Bool]()
+        for (name, passed) in verifyDestinationChanges() { checks["destination." + name] = passed }
         for (name, passed) in verifyReplacement() { checks["replacement." + name] = passed }
         for (name, passed) in await verifyReading(url) { checks["reading." + name] = passed }
         return checks

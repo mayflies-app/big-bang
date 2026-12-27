@@ -80,7 +80,16 @@ struct NoteReading {
     struct Review: Equatable {
         let destination: NoteDestination
         let presetID: UUID
+        let model: String
         let editing: Bool
+    }
+
+    /// Selecting another preset can intentionally select its own model. Retrying
+    /// the same preset must not silently pick up a newly edited override.
+    func needsReview(for destination: NoteDestination, preset: Preset) -> Bool {
+        guard let sentTo else { return false }
+        return sentTo != destination || (generatedBy?.id == preset.id && !modelName.isEmpty &&
+            modelName != preset.effectiveModel(defaultModel: destination.model))
     }
 
     var sentTo: NoteDestination?
@@ -305,7 +314,8 @@ extension StickyWindow {
                 do {
                     guard configuration().presets.contains(preset) else { throw AppError(.inputPresetChanged) }
                     let input = try FollowUpInput.validatedMaterial(text)
-                    let review = selected || preset.directInput || preset.builtIn == .assistant
+                    let review = selected || preset.directInput || preset.builtIn == .assistant ||
+                        note.model.reading.needsReview(for: currentDestination(), preset: preset)
                     try note.model.openChild?(review ? .draft(preset, input) : .process(preset, input))
                 } catch { note.model.reading.problem = AppError(catching: error) }
             }

@@ -498,6 +498,7 @@ import UniformTypeIdentifiers
                 let key = try credential.get()
                 guard !store.configuration.requiresAPIKey || !key.isEmpty else { throw AppError(.apiKeyRequired) }
                 sticky.model.acceptInput(text)
+                sticky.model.reading.sentTo = NoteDestination(store.configuration, credentialRevision: credentialRevision)
                 sticky.model.finishCapture()
                 start(sticky, store.configuration, key)
             } catch {

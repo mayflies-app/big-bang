@@ -386,7 +386,8 @@ private struct StickyInputView: View {
                     .font(.system(size: 12)).foregroundStyle(palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let destination = model.destination {
-                    NoteDestinationLabel(destination: destination, preset: model.preset)
+                    NoteDestinationLabel(destination: destination,
+                                         effectiveModel: model.preset.effectiveModel(defaultModel: destination.model))
                 }
             }
             if let followUp = model.reading.followUp {
@@ -736,25 +737,26 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
                              start: @escaping @MainActor (StickyWindow, Configuration, String) -> Void = {
                                  $0.model.start(configuration: $1, key: $2)
                              }) {
-        func currentDestination() -> NoteDestination {
-            NoteDestination(configuration(), credentialRevision: credentialRevision())
-        }
-        func restart(_ sticky: StickyWindow, preset: Preset, configuration: Configuration, input: String? = nil,
+        func restart(_ sticky: StickyWindow, preset: Preset, configuration snapshot: Configuration, input: String? = nil,
                      discard: Bool = false) {
             let model = sticky.model
             do {
-                let destination = NoteDestination(configuration, credentialRevision: credentialRevision())
-                if let original = model.reading.sentTo, original != destination {
-                    let review = NoteReading.Review(destination: destination, presetID: preset.id, editing: input != nil)
+                let destination = NoteDestination(snapshot, credentialRevision: credentialRevision())
+                let targetModel = preset.effectiveModel(in: snapshot)
+                if model.reading.needsReview(for: destination, preset: preset) {
+                    let review = NoteReading.Review(destination: destination, presetID: preset.id, model: targetModel,
+                                                    editing: input != nil)
                     guard model.reading.review == review else {
+                        model.reading.dismissProblem()
                         model.reading.review = review
                         model.destination = destination
                         if input != nil { model.error = AppError(.inputServiceChanged) }
                         else { model.reading.problem = AppError(.inputServiceChanged) }
                         return
                     }
+                } else if model.reading.review != nil {
+                    model.reading.dismissProblem()
                 }
-                model.reading.dismissProblem()
                 let current = input == nil ? model.resultSnapshot(position: sticky.readingPosition()) : nil
                 let editedQuestion: FollowUpInput?
                 if let input {
@@ -764,27 +766,35 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
                     }
                     editedQuestion = try model.reading.followUp?.replacingQuestion(with: input)
                 } else {
+                    // A separate discard confirmation must not consume the destination review.
                     guard discard || model.reading.canReplace(current, with: preset.id) else { return }
                     editedQuestion = nil
                 }
-                try configuration.validate()
+                model.reading.dismissProblem()
+                try snapshot.validate()
                 let key = try readKey()
-                guard !model.reading.isFollowUp || currentDestination() == destination else {
-                    model.destination = currentDestination()
+                let latest = configuration()
+                let latestDestination = NoteDestination(latest, credentialRevision: credentialRevision())
+                let latestPreset = latest.presets.first { $0.id == preset.id }
+                guard latestDestination == destination, (latestPreset ?? preset).effectiveModel(in: latest) == targetModel else {
+                    model.destination = latestDestination
                     throw AppError(.inputServiceChanged)
                 }
+                guard latestPreset == snapshot.presets.first(where: { $0.id == preset.id }) else {
+                    throw AppError(.inputPresetChanged)
+                }
                 try ModelRequest.validateAPIKey(key)
-                guard !configuration.requiresAPIKey || !key.isEmpty else {
+                guard !snapshot.requiresAPIKey || !key.isEmpty else {
                     throw AppError(.apiKeyRequired)
                 }
                 guard input != nil || model.reading.transition(from: current, to: preset.id, discard: discard) else { return }
                 model.stop()
                 model.clearReadingRestoration()
                 if let input { model.acceptInput(editedQuestion?.text ?? input, followUp: editedQuestion) }
-                if model.reading.isFollowUp { model.reading.sentTo = destination }
+                model.reading.sentTo = destination
                 model.usePreset(preset)
-                sticky.setLanguage(to: configuration.language)
-                start(sticky, configuration, key)
+                sticky.setLanguage(to: snapshot.language)
+                start(sticky, snapshot, key)
             } catch {
                 let problem = AppError(catching: error)
                 model.error = problem.key == .inputTooLarge && model.reading.isFollowUp ? AppError(.followUpTooLarge) : problem

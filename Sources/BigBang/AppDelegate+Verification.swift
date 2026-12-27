@@ -1485,6 +1485,8 @@ extension AppDelegate {
                         note.model.start(configuration: config, key: key)
                     }) else { checks[mode.rawValue + ".captureStarted"] = false; continue }
                 modeChecks["captureStarted"] = starts == 1 && first.model.source.utf8.elementsEqual(captured.utf8)
+                modeChecks["captureTracksDestination"] = first.model.reading.sentTo ==
+                    NoteDestination(configuration, credentialRevision: credentialRevision)
                 let failure = createSticky(preset: .defaults[1], source: "unauthorized")
                 let cancelled = createSticky(preset: .defaults[2], source: "cancel")
                 let truncated = createSticky(preset: .defaults[2], source: "truncated")
@@ -1516,17 +1518,16 @@ extension AppDelegate {
                 modeChecks["answerReadyForQuestion"] = await waitFor {
                     first.outputView?.isShowing(documentID: first.model.reading.revision) == true
                 }
+                if mode == .chatCompletions { credentialDidChange() }
                 first.model.beginQuestion?()
                 let asking = await waitFor { first.model.reading.asking }
                 first.model.reading.context = .result
                 first.model.reading.question = "fixture-question"
-                if mode == .responses {
-                    credentialDidChange()
-                    first.model.ask?()
-                    modeChecks["changedCredentialNeedsReview"] = starts == 2 && first.model.reading.asking &&
-                        first.model.reading.question == "fixture-question" && first.model.reading.problem?.key == .inputServiceChanged &&
-                        !stickies.values.contains { $0.model.reading.isFollowUp }
-                }
+                if mode == .responses { credentialDidChange() }
+                first.model.ask?()
+                modeChecks["changedCredentialNeedsReview"] = starts == 2 && first.model.reading.asking &&
+                    first.model.reading.question == "fixture-question" && first.model.reading.problem?.key == .inputServiceChanged &&
+                    !stickies.values.contains { $0.model.reading.isFollowUp }
                 first.model.ask?()
                 let answer = stickies.values.first { $0.model.reading.isFollowUp }
                 let answered = await waitFor { answer?.model.state == .statusCompleted }
@@ -1606,7 +1607,9 @@ extension AppDelegate {
                 store.configuration.presets[1].modelOverride = "fixture-override"
                 let startsBeforeProcessing = starts
                 first.model.continueResult?(configuration.presets[1].id, false)
-                let next = stickies.values.first { $0.model.source == parentOutput }
+                let next = stickies.values.first { $0.model.awaitingInput && $0.model.draft == parentOutput }
+                modeChecks["changedCredentialDraftsFullResult"] = next != nil && starts == startsBeforeProcessing
+                next?.model.submit?()
                 let processed = await waitFor { next?.model.state == .statusCompleted }
                 modeChecks["processUsesPresetModel"] = processed && next?.model.reading.modelName == "fixture-override" &&
                     starts == startsBeforeProcessing + 1 && first.model.output == parentOutput

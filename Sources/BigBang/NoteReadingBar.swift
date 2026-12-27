@@ -27,9 +27,9 @@ struct JumpToLatest: View {
 /// the global model, even if the displayed answer came from an override.
 struct NoteDestinationLabel: View {
     let destination: NoteDestination
-    var preset: Preset? = nil
+    var effectiveModel: String? = nil
     var body: some View {
-        let model = preset?.effectiveModel(defaultModel: destination.model) ?? destination.model
+        let model = effectiveModel ?? destination.model
         let detail = [destination.endpoint, destination.mode.title, model].joined(separator: " · ")
         Text(verbatim: destination.service + " · " + model)
             .font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
@@ -100,8 +100,7 @@ struct NoteReadingBar: View {
                 }
                 .foregroundStyle(Color(nsColor: .systemRed))
                 if let review = model.reading.review {
-                    NoteDestinationLabel(destination: review.destination,
-                                         preset: model.availablePresets.first { $0.id == review.presetID })
+                    NoteDestinationLabel(destination: review.destination, effectiveModel: review.model)
                 }
                 if let blocked = model.reading.blocked {
                     Button(tr(blocked == .retry ? .readingReplace : .readingDiscard), role: .destructive) {
