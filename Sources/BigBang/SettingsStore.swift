@@ -7,6 +7,15 @@ enum Keychain {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "app.mayfiles.BigBang.openai", kSecAttrAccount as String: "api-key"]
     }
+    /// Check only metadata. A locked or unavailable keychain cannot establish
+    /// that a profile without preferences is safe to start from defaults.
+    static func mayHaveCredential() -> Bool {
+        var q = query
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        q[kSecReturnAttributes as String] = true
+        var attributes: CFTypeRef?
+        return SecItemCopyMatching(q as CFDictionary, &attributes) != errSecItemNotFound
+    }
     static func read() throws -> String {
         var q = query
         q[kSecReturnData as String] = true
@@ -51,13 +60,22 @@ enum Keychain {
         }
     }
 
+    private enum Recovery {
+        case missingProfile
+        case unreadable(NSObject)
+    }
+
     var configuration: Configuration
-    private var rejectedSettings: NSObject?
-    var needsRecovery: Bool { rejectedSettings != nil }
+    private var recovery: Recovery?
+    var needsRecovery: Bool { recovery != nil }
+    var needsBackup: Bool {
+        if case .unreadable = recovery { return true }
+        return false
+    }
     private let defaults: UserDefaults?
 
     // A nil store keeps fixtures in memory and never consults user preferences.
-    init(defaults: UserDefaults?) {
+    init(defaults: UserDefaults?, credentialMayExist: () -> Bool = { false }) {
         self.defaults = defaults
         configuration = Configuration()
         if let raw = defaults?.object(forKey: "configuration") as? NSObject {
@@ -66,7 +84,9 @@ enum Keychain {
                 let saved = try JSONDecoder().decode(SavedConfiguration.self, from: data).value
                 try saved.validate()
                 configuration = saved
-            } catch { rejectedSettings = raw }
+            } catch { recovery = .unreadable(raw) }
+        } else if defaults != nil, credentialMayExist() {
+            recovery = .missingProfile
         }
         L10n.currentLanguage = configuration.language
     }
@@ -77,19 +97,25 @@ enum Keychain {
 
     /// Preserve the exact defaults value, even if it was not JSON data. A
     /// cancelled export or a concurrent repair must leave the original in place.
-    func recover(endpoint: String, backup: URL) throws {
-        guard let defaults, let original = rejectedSettings else { throw AppError(.errorSettings) }
+    func recover(endpoint: String, backup: URL? = nil) throws {
+        guard let defaults, let recovery else { throw AppError(.errorSettings) }
         var replacement = Configuration()
         replacement.apiBaseURL = try APIEndpoint(endpoint).normalizedURL
-        do {
-            let archive = try PropertyListSerialization.data(fromPropertyList: ["configuration": original],
-                                                              format: .binary, options: 0)
-            try archive.write(to: backup, options: .withoutOverwriting)
-            guard try Data(contentsOf: backup) == archive else { throw AppError(.recoveryFailed) }
-        } catch { throw AppError(.recoveryFailed) }
-        guard original.isEqual(defaults.object(forKey: "configuration")) else { throw AppError(.recoveryChanged) }
+        switch recovery {
+        case .missingProfile:
+            guard defaults.object(forKey: "configuration") == nil else { throw AppError(.recoveryChanged) }
+        case .unreadable(let original):
+            guard let backup else { throw AppError(.recoveryFailed) }
+            do {
+                let archive = try PropertyListSerialization.data(fromPropertyList: ["configuration": original],
+                                                                  format: .binary, options: 0)
+                try archive.write(to: backup, options: .withoutOverwriting)
+                guard try Data(contentsOf: backup) == archive else { throw AppError(.recoveryFailed) }
+            } catch { throw AppError(.recoveryFailed) }
+            guard original.isEqual(defaults.object(forKey: "configuration")) else { throw AppError(.recoveryChanged) }
+        }
         try persist(replacement)
-        rejectedSettings = nil
+        self.recovery = nil
     }
 
     private func persist(_ configuration: Configuration) throws {

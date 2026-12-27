@@ -269,9 +269,12 @@
 /* recovery */
 "recovery.backup" = "备份并重置…";
 "recovery.changed" = "原设置已经更改，请重新启动大爆炸以载入新设置。";
+"recovery.confirm" = "使用此地址";
 "recovery.detail" = "请求和快捷键已暂停。取消可保留原设置。若要恢复默认预设和选项，请填写 API 基础地址并保存备份。钥匙串中已有的 API 密钥会用于该地址。";
 "recovery.failed" = "无法保存备份，原设置未更改。请在可写入的文件夹中选择新的文件名。";
 "recovery.menu" = "恢复设置…";
+"recovery.missingDetail" = "找不到已保存的服务地址，钥匙串中可能仍有 API 密钥。请求和快捷键已暂停。请填写你信任且可以接收此密钥的 API 基础地址。";
+"recovery.missingTitle" = "确认服务地址";
 
 /* selection */
 "selection.clipboardChanged" = "剪贴板已更改，请重新选择后重试。";

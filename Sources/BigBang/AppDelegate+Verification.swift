@@ -136,6 +136,25 @@ extension AppDelegate {
         let isolatedStore = SettingsStore(defaults: defaults)
         let firstLaunchLanguage = isolatedStore.configuration.language
         var recoveryChecks = ["firstLaunchNeedsNoRecovery": !isolatedStore.needsRecovery]
+        var inspected = false
+        let orphaned = SettingsStore(defaults: defaults, credentialMayExist: { inspected = true; return true })
+        recoveryChecks["orphanKeyPausesRequests"] = inspected && orphaned.needsRecovery && !orphaned.needsBackup &&
+            (try? orphaned.save(Configuration())) == nil && defaults.object(forKey: "configuration") == nil
+        let target = "https://fixture.example/v1"
+        recoveryChecks["orphanKeyRequiresValidEndpoint"] = (try? orphaned.recover(endpoint: "")) == nil &&
+            orphaned.needsRecovery && defaults.object(forKey: "configuration") == nil
+        let concurrent = SettingsStore(defaults: defaults, credentialMayExist: { true })
+        do {
+            try orphaned.recover(endpoint: target)
+            inspected = false
+            let restored = SettingsStore(defaults: defaults, credentialMayExist: { inspected = true; return true })
+            recoveryChecks["orphanKeyUsesConfirmedEndpoint"] = !orphaned.needsRecovery && !restored.needsRecovery &&
+                restored.configuration.apiBaseURL == target && !inspected
+            recoveryChecks["orphanKeyPreservesConcurrentRepair"] =
+                (try? concurrent.recover(endpoint: "https://other.example/v1")) == nil &&
+                SettingsStore(defaults: defaults).configuration.apiBaseURL == target
+        } catch { recoveryChecks["orphanKeyUsesConfirmedEndpoint"] = false }
+        defaults.removeObject(forKey: "configuration")
         recoveryChecks["missingSavedEndpointRequiresRecovery"] = ["{}", #"{"apiBaseURL":null}"#].allSatisfy { json in
             let data = Data(json.utf8)
             defaults.set(data, forKey: "configuration")
@@ -146,7 +165,8 @@ extension AppDelegate {
         let unreadable = Data("{invalid".utf8)
         defaults.set(unreadable, forKey: "configuration")
         let damagedStore = SettingsStore(defaults: defaults)
-        recoveryChecks["invalidSettingsCannotBeOverwritten"] = damagedStore.needsRecovery &&
+        recoveryChecks["invalidSettingsCannotBeOverwritten"] = damagedStore.needsRecovery && damagedStore.needsBackup &&
+            (try? damagedStore.recover(endpoint: target)) == nil &&
             (try? damagedStore.save(Configuration())) == nil && defaults.data(forKey: "configuration") == unreadable
         let archive = outputURL.appendingPathComponent("settings-recovery.plist")
         let recoveredEndpoint = "https://gateway.example/v1"

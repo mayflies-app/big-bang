@@ -59,7 +59,10 @@ import UniformTypeIdentifiers
 
     init(mode: LaunchMode) {
         self.mode = mode
-        store = SettingsStore(defaults: mode.isFixture ? nil : .standard)
+        store = SettingsStore(defaults: mode.isFixture ? nil : .standard) {
+            // Diagnostics must have a saved destination before consulting Keychain.
+            mode == .diagnostic || Keychain.mayHaveCredential()
+        }
         super.init()
     }
 
@@ -556,9 +559,9 @@ import UniformTypeIdentifiers
         // Never infer the destination of a saved credential from a broken archive.
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = L10n.string(.errorSettings)
-        alert.informativeText = L10n.string(.recoveryDetail)
-        alert.addButton(withTitle: L10n.string(.recoveryBackup))
+        alert.messageText = L10n.string(store.needsBackup ? .errorSettings : .recoveryMissingTitle)
+        alert.informativeText = L10n.string(store.needsBackup ? .recoveryDetail : .recoveryMissingDetail)
+        alert.addButton(withTitle: L10n.string(store.needsBackup ? .recoveryBackup : .recoveryConfirm))
         alert.addButton(withTitle: L10n.string(.commonCancel))
         let endpoint = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
         endpoint.placeholderString = L10n.string(.connectionBaseURL)
@@ -570,10 +573,14 @@ import UniformTypeIdentifiers
             let url: String
             do { url = try APIEndpoint(endpoint.stringValue).normalizedURL }
             catch { notify(error.localizedDescription); continue }
-            let panel = NSSavePanel()
-            panel.nameFieldStringValue = "BigBang-Settings-Backup.plist"
-            panel.allowedContentTypes = [.propertyList]
-            guard panel.runModal() == .OK, let backup = panel.url else { return false }
+            var backup: URL?
+            if store.needsBackup {
+                let panel = NSSavePanel()
+                panel.nameFieldStringValue = "BigBang-Settings-Backup.plist"
+                panel.allowedContentTypes = [.propertyList]
+                guard panel.runModal() == .OK, let url = panel.url else { return false }
+                backup = url
+            }
             do {
                 try store.recover(endpoint: url, backup: backup)
                 return true

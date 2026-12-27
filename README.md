@@ -130,6 +130,8 @@ Reuse, pricing and response quality depend on the service and model. See [OpenAI
 
 Settings groups General, Model Service, Presets and Text Reading. Choose **简体中文** or **English** to update the interface immediately. Launch at Login reflects the system's actual state and offers a link to Login Items when approval is needed. Login launches stay in the menu bar.
 
+If your settings are missing but an API key may still be in Keychain, Big Bang pauses requests and shortcuts. Enter the API base URL you trust with that key, then choose **Use This Address**. There is no settings file to back up in this case.
+
 If Big Bang cannot read your settings, requests and shortcuts pause. If the settings came from a newer version, try opening them with that version first. To start over, choose **Recover Settings…** from the menu bar, enter the API base URL you trust, then choose **Back Up and Reset…** and save to a new file. Big Bang checks the backup before restoring default presets and options. The existing Keychain key will be used with the address you enter. Cancel to leave your settings untouched.
 
 Scroll through **Presets** with the pointer over any unfocused prompt. To scroll inside a long prompt, click it and start scrolling there. At the top or bottom, keep scrolling to move the page. Short prompts always scroll the page.

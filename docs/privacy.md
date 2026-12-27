@@ -12,6 +12,8 @@ Quitting clears the in-memory result cache and the **This Session** counters. Bi
 
 Keys are not written to settings, command lines or logs. Changing another setting does not rewrite the key. Closing Settings clears a successfully saved key from its input field. A failed replacement stays in memory so you can correct it. The editor uses an in-memory digest to recognize the key it saved. The app does not display raw error response bodies.
 
+When there are no saved settings, Big Bang checks whether a Keychain entry may remain. In that case it pauses requests and shortcuts until you confirm a service address. This check requests item metadata only.
+
 If the settings cannot be read, Big Bang pauses requests and shortcuts. **Recover Settings…** saves the original settings value in a property list at a location you choose before resetting it. The backup can contain private prompts, model names and service addresses. Keep it private. The recovery process does not export or replace the Keychain item. Enter only a service address you trust with that key.
 
 ### Removing Data

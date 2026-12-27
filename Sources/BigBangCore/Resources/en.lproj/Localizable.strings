@@ -269,9 +269,12 @@
 /* recovery */
 "recovery.backup" = "Back Up and Reset…";
 "recovery.changed" = "The original settings changed. Restart Big Bang to load them.";
+"recovery.confirm" = "Use This Address";
 "recovery.detail" = "Requests and shortcuts are paused. Cancel to keep your settings unchanged, or enter the API base URL and save a backup to restore the default presets and options. Any API key already in Keychain will be used with this address.";
 "recovery.failed" = "Couldn’t save the backup. Your settings are unchanged. Choose a new file in a writable folder.";
 "recovery.menu" = "Recover Settings…";
+"recovery.missingDetail" = "There’s no saved service address, but an API key may still be in Keychain. Requests and shortcuts are paused. Enter the API base URL you trust with that key to continue.";
+"recovery.missingTitle" = "Confirm the service address";
 
 /* selection */
 "selection.clipboardChanged" = "The clipboard changed. Select the text and try again.";

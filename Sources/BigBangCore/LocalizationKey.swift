@@ -251,9 +251,12 @@ extension L10n {
         case readingTitle = "reading.title"
         case recoveryBackup = "recovery.backup"
         case recoveryChanged = "recovery.changed"
+        case recoveryConfirm = "recovery.confirm"
         case recoveryDetail = "recovery.detail"
         case recoveryFailed = "recovery.failed"
         case recoveryMenu = "recovery.menu"
+        case recoveryMissingDetail = "recovery.missingDetail"
+        case recoveryMissingTitle = "recovery.missingTitle"
 
         case selectionClipboardChanged = "selection.clipboardChanged"
         case selectionComposing = "selection.composing"
