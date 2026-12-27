@@ -112,9 +112,14 @@ def run(args, out):
             summary["seconds"][name] = round(time.monotonic() - start, 2)
         if proc.returncode:
             summary["exitCode"] = proc.returncode
-        if report and (report.exists() or proc.returncode == 0):
+        if report and report.exists():
             verify(name, report)
-        proc.check_returncode()
+        if proc.returncode:
+            reason = (f"Exited with status {proc.returncode}" if proc.returncode > 0
+                      else f"Terminated by signal {-proc.returncode}")
+            raise ValueError(f"{reason}. See {log.name}")
+        if report and not report.is_file():
+            raise ValueError(f"Missing {report.name}. See {log.name}")
         if interrupted:
             raise ValueError("Interrupted after fixture cleanup")
         print(f" passed ({summary['seconds'][name]:.2f}s)", flush=True)

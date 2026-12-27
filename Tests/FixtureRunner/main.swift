@@ -36,10 +36,27 @@ do {
         }
         child.arguments = arguments + routes + ["--test-base-url", fixture.baseURL, "--report", reportPath]
         let timer = DispatchSource.makeTimerSource(queue: .global())
-        timer.schedule(deadline: .now() + 45)
+        let timeout = 45
+        let deadline = DispatchTime.now() + .seconds(timeout)
+        timer.schedule(deadline: deadline)
         timer.setEventHandler { if child.isRunning { child.terminate() } }
         try child.run(); timer.resume()
         child.waitUntilExit(); timer.cancel()
+        let failure: String?
+        if DispatchTime.now() >= deadline {
+            failure = "Native fixture timed out after \(timeout) seconds."
+        } else if child.terminationReason == .uncaughtSignal {
+            failure = "Native fixture terminated by signal \(child.terminationStatus)."
+        } else if child.terminationStatus != 0 {
+            failure = "Native fixture exited with status \(child.terminationStatus)."
+        } else if !FileManager.default.fileExists(atPath: reportPath) {
+            failure = "Native fixture exited without writing its report."
+        } else {
+            failure = nil
+        }
+        if let failure {
+            throw NSError(domain: "Fixture", code: 3, userInfo: [NSLocalizedDescriptionKey: failure])
+        }
         guard var report = try JSONSerialization.jsonObject(with: Data(contentsOf: reportURL)) as? [String: Any] else {
             throw NSError(domain: "Fixture", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid native report"])
         }
@@ -121,7 +138,7 @@ do {
         }
         let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: reportURL, options: .atomic)
-        guard child.terminationStatus == 0, report["passed"] as? Bool == true else {
+        guard report["passed"] as? Bool == true else {
             throw NSError(domain: "Fixture", code: 3, userInfo: [NSLocalizedDescriptionKey: "Native integration failed; inspect report"])
         }
         print("Verified \(reportPath)")

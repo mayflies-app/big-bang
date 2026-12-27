@@ -383,7 +383,6 @@ with tempfile.TemporaryDirectory(prefix="big bang native consumer ") as temporar
     check("compile failure prevents evidence consumption", assertion=failed_compile,
           overrides={"NATIVE_TEST_COMPILE_EXIT": "24"})
     assert passed, f"No test matched NATIVE_TEST_ONLY={selected_case!r}"
-    print(f"All {passed} isolated native-consumer checks passed.")
 
     if not selected_case:
         # Reuse this fake bundle and forbidden CLI to check the public quick path.
@@ -405,6 +404,9 @@ exit "$FAKE_EXIT"
             summary = json.loads((out / "summary.json").read_text())
             assert (result.returncode == 0) == expected == summary["passed"], (summary, result.stderr)
             assert summary["group"] == "quick" and list(summary["seconds"]) == ["reading"], summary
+            if code:
+                assert summary["exitCode"] == code and f"status {code}" in summary["error"], summary
+                assert "reading.log" in summary["error"] and "PosixPath" not in summary["error"], summary
             if not expected:
                 retry = result.stderr.splitlines()[-1].partition(": ")[2]
                 assert shlex.split(retry) == ["./Tests/Tools/acceptance.py", "reading", "--app", str(app.resolve())], retry
@@ -435,4 +437,5 @@ exit "$FAKE_EXIT"
                 accepted = False
             assert accepted == expected, (name, fields)
         print("Quick acceptance and native reports checked with isolated successes and failures.")
+    print(f"All {passed} isolated native-consumer checks passed.")
 PY
