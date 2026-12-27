@@ -25,6 +25,7 @@ import CryptoKit
             // Re-entering even the same key is an explicit replacement. The
             // Keychain item may have been changed or removed by another app.
             if oldValue.isEmpty { savedKeyDigest = nil }
+            pendingKeyFailure = nil
             scheduleSave()
         }
     }
@@ -43,6 +44,7 @@ import CryptoKit
     private var saved: Configuration
     // Session-only comparison after the retained settings window clears its secure field.
     private var savedKeyDigest: SHA256.Digest?
+    private var pendingKeyFailure: AppError?
     private var clearingKeyInput = false
     private var savingPresetTransaction = false
     @Published private var clearedPresets: [Preset] = []
@@ -92,22 +94,40 @@ import CryptoKit
         return (saved, key)
     }
     public func flush() {
+        do { try saveChanges() }
+        catch {
+            let problem = AppError(catching: error)
+            pendingKeyFailure = pendingKey ? problem : nil
+            failure = problem
+        }
+    }
+    private func saveChanges() throws {
         pending?.cancel(); pending = nil
-        do {
-            let candidate = try normalizedDraft()
-            try candidate.validate()
-            let keyChanged = !savingPresetTransaction && pendingKey
-            let key = keyChanged ? trimmedKey : ""
-            if keyChanged {
-                guard !key.isEmpty else { throw AppError(.validationAPIKey) }
-                try ModelRequest.validateAPIKey(key)
-            }
-            guard candidate != saved || keyChanged else { failure = nil; return }
+        var candidate = try normalizedDraft()
+        let needsKey = pendingKey
+        let deferService = savingPresetTransaction && needsKey
+        if deferService {
+            // Never send the previous credential to a draft endpoint while its replacement is pending.
+            var transaction = saved
+            transaction.presets = candidate.presets
+            transaction.language = candidate.language
+            candidate = transaction
+        }
+        try candidate.validate()
+        let keyChanged = !deferService && needsKey
+        let key = keyChanged ? trimmedKey : ""
+        if keyChanged {
+            guard !key.isEmpty else { throw AppError(.validationAPIKey) }
+            try ModelRequest.validateAPIKey(key)
+        }
+        if candidate != saved || keyChanged {
             try save(candidate, key)
             saved = candidate
             if keyChanged { savedKeyDigest = keyDigest(key); hasKey = true }
-            failure = nil
-        } catch { failure = AppError(catching: error) }
+        }
+        // A preset retry clears its own failure, even if a separate key save is still pending.
+        if !deferService { pendingKeyFailure = nil }
+        failure = pendingKeyFailure
     }
     public func finishEditing() {
         flush()
@@ -192,8 +212,12 @@ import CryptoKit
             if pendingKey { scheduleSave() }
         }
         draft = candidate
-        flush() // Content-only replacements also require one synchronous, rollback-capable save.
-        guard failure == nil else { draft = previousDraft; return false }
+        do { try saveChanges() }
+        catch {
+            draft = previousDraft
+            failure = AppError(catching: error)
+            return false
+        }
         if !candidate.presets.isEmpty && !clearedPresets.isEmpty { clearedPresets = [] }
         return true
     }

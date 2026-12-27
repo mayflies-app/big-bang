@@ -72,6 +72,51 @@ final class SettingsEditorTests: XCTestCase {
         XCTAssertEqual(sink.key, "existing-key")
     }
 
+    @MainActor func testPresetTransactionsKeepNewEndpointWithPendingCredentialUntilSuccessfulRetry() throws {
+        let originalLanguage = L10n.currentLanguage
+        defer { L10n.currentLanguage = originalLanguage }
+        let sink = SettingsSink()
+        let form = sink.editor()
+        let originalURL = sink.configuration.apiBaseURL
+        let newURL = "https://gateway.example/v1"
+        form.draft.apiBaseURL = newURL
+        form.apiKeyInput = "replacement"
+        let added = try XCTUnwrap(form.addPreset())
+        XCTAssertTrue(sink.configuration.presets.contains { $0.id == added })
+        XCTAssertEqual(sink.configuration.apiBaseURL, originalURL)
+        XCTAssertEqual(sink.keyWrites, 0)
+
+        form.apiKeyInput = "two tokens"
+        form.flush()
+        XCTAssertTrue(form.changeLanguage(to: .english))
+        XCTAssertEqual(sink.configuration.language, .english)
+        XCTAssertEqual(sink.configuration.apiBaseURL, originalURL)
+        XCTAssertEqual(form.failure, AppError(.validationAPIKey))
+        sink.fail = true
+        XCTAssertFalse(form.deletePreset(id: added))
+        XCTAssertEqual(form.failure, AppError.literal("保存失败"))
+        sink.fail = false
+        XCTAssertTrue(form.movePreset(id: added, by: -1))
+        XCTAssertEqual(form.failure, AppError(.validationAPIKey))
+
+        form.apiKeyInput = "replacement"
+        sink.fail = true
+        form.flush()
+        sink.fail = false
+        XCTAssertTrue(form.deletePreset(id: added))
+        XCTAssertEqual(form.failure, AppError.literal("保存失败"))
+        XCTAssertEqual(sink.configuration.apiBaseURL, originalURL)
+        XCTAssertEqual(sink.key, "existing-key")
+        XCTAssertEqual(form.draft.apiBaseURL, newURL)
+        XCTAssertEqual(form.apiKeyInput, "replacement")
+
+        form.flush()
+        XCTAssertNil(form.failure)
+        XCTAssertEqual(sink.configuration, form.draft)
+        XCTAssertEqual(sink.key, "replacement")
+        XCTAssertEqual(sink.keyWrites, 1)
+    }
+
     @MainActor func testModelOverrideFollowsPresetAcrossReorderAndUndoAndClearsToGlobal() throws {
         let sink = SettingsSink()
         let form = sink.editor()
