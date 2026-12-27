@@ -85,6 +85,69 @@ final class FollowUpInputTests: XCTestCase {
         }
     }
 
+    func testBranchingPreservesExactPrefixAndExcludesSiblingsAndUnchosenFields() throws {
+        let first = try FollowUpInput(context: .selection, question: question, source: source, result: "private",
+                                      selection: selection, language: .english)
+        let second = try first.continuing(question: "Why A?", answer: result, language: .english)
+        let third = try second.continuing(question: "More on A", answer: "A only", language: .english)
+        let fork = try third.branching(after: 1, question: "Why B?", language: .english)
+        XCTAssertEqual(fork.messages, try first.continuing(question: "Why B?", answer: result, language: .english).messages)
+        XCTAssertEqual(fork.attachments, first.attachments)
+        XCTAssertEqual(fork.history.map(\.question), [question])
+        XCTAssertEqual(fork.history.map(\.answer), [result])
+        XCTAssertFalse(fork.text.contains("A only"))
+        XCTAssertFalse(fork.text.contains("private"))
+        XCTAssertEqual(fork.messages.map { $0["role"] }, ["user", "assistant", "user"])
+        XCTAssertEqual(Data(try XCTUnwrap(fork.messages.first?["content"]).utf8), Data(first.text.utf8))
+        XCTAssertEqual(fork.messages[1]["content"], result)
+        XCTAssertEqual(fork.messages.last?["content"], #"{"question":"Why B?"}"#)
+        XCTAssertEqual(third.messages.prefix(3), second.messages[...])
+        XCTAssertEqual(fork.messages.dropLast(), second.messages.dropLast())
+        let edit = try third.replacingQuestion(with: "What about A?")
+        XCTAssertEqual(edit.messages.dropLast(), third.messages.dropLast())
+        XCTAssertEqual(edit.preset.id, third.preset.id)
+        XCTAssertEqual(edit.history, third.history)
+        let rootFork = try third.branching(after: 0, question: question, language: .english)
+        XCTAssertEqual(rootFork.messages, first.messages)
+        XCTAssertEqual(rootFork.text, first.text)
+        XCTAssertTrue(rootFork.history.isEmpty)
+        XCTAssertThrowsError(try third.branching(after: -1, question: question, language: .english))
+        XCTAssertThrowsError(try third.branching(after: 3, question: question, language: .english))
+        XCTAssertThrowsError(try first.continuing(question: "why?", answer: "\n", language: .english))
+    }
+
+    func testBranchDepthIsIndependentOfTheOpenNoteLimit() throws {
+        var path = try FollowUpInput(context: .result, question: "Q1", source: "omit", result: result, language: .english)
+        for turn in 1...12 {
+            let old = path.messages
+            path = try path.continuing(question: "Q\(turn + 1)", answer: "A\(turn)\\\n🌍", language: .english)
+            XCTAssertEqual(path.messages.dropLast(2), old[...])
+        }
+        XCTAssertEqual(path.history.count, 12)
+        XCTAssertEqual(path.messages.count, 25)
+        XCTAssertEqual(path.history.last?.answer, "A12\\\n🌍")
+        let fork = try path.branching(after: 2, question: "New", language: .english)
+        XCTAssertEqual(fork.messages.dropLast(), path.messages.prefix(4))
+        XCTAssertEqual(fork.history.map(\.question), ["Q1", "Q2"])
+        XCTAssertFalse(fork.text.contains("Q3"))
+        XCTAssertEqual(fork.attachments.map(\.text), [result])
+    }
+
+    func testBranchLimitIncludesEscapedHistoryAndNeverTruncatesMaterial() throws {
+        let original = try FollowUpInput(context: .both, question: question, source: source, result: result, language: .english)
+        let probe = try original.continuing(question: "?", answer: "a", language: .english)
+        let size = NoteInput.maximumInputBytes - probe.text.utf8.count + 1
+        let full = try original.continuing(question: "?", answer: String(repeating: "x", count: size), language: .english)
+        XCTAssertEqual(full.text.utf8.count, NoteInput.maximumInputBytes)
+        XCTAssertThrowsError(try full.continuing(question: "?", answer: "x", language: .english)) {
+            XCTAssertEqual(($0 as? AppError)?.key, .inputTooLarge)
+        }
+        XCTAssertThrowsError(try original.continuing(question: "?", answer: String(repeating: "\n", count: size / 2 + 1), language: .english))
+        XCTAssertThrowsError(try full.replacingQuestion(with: "??"))
+        let shorter = try full.branching(after: 0, question: question, language: .english)
+        XCTAssertEqual(shorter.text, original.text)
+    }
+
     func testMissingMaterialDoesNotFallBackToOtherFields() throws {
         for value in [nil, "", " \r\n"] as [String?] {
             XCTAssertThrowsError(try FollowUpInput(context: .selection, question: question, source: source,

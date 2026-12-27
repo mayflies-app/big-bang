@@ -175,6 +175,38 @@ import BigBangTestSupport
         XCTAssertNil(try lookup(tasks[0]).result)
     }
 
+    func testFollowUpResultReuseRequiresTheEntireOrderedBranch() async throws {
+        let root = try FollowUpInput(context: .selection, question: "Root?", source: "omit", result: "omit",
+                                     selection: "Only this", language: .english)
+        for mode in APIMode.allCases {
+            let cache = ModelCache()
+            var config = Configuration(language: .english)
+            config.resultCache = .shared
+            config.apiMode = mode
+            func lookup(_ input: FollowUpInput, authenticated: Bool = true) throws -> String? {
+                let request = ModelRequest(text: input.text, preset: input.preset, configuration: config,
+                                           apiKey: "fixture", followUp: authenticated ? input : nil)
+                let found = try cache.begin(request, note: UUID())
+                if found.result == nil { cache.complete(found, output: "answer " + String(cache.statistics.completedRequests)) }
+                return found.result
+            }
+            let left = try root.continuing(question: "Why?", answer: "A", language: .english)
+            let right = try root.continuing(question: "Why?", answer: "B", language: .english)
+            XCTAssertNil(try lookup(left))
+            XCTAssertNil(try lookup(right))
+            XCTAssertNil(try lookup(left, authenticated: false))
+            let otherRoot = try root.replacingQuestion(with: "Other root?")
+            XCTAssertNil(try lookup(otherRoot.continuing(question: "Why?", answer: "A", language: .english)))
+            let child = try left.continuing(question: "More?", answer: "Only left", language: .english)
+            let repeated = try child.branching(after: 1, question: "Why?", language: .english)
+            XCTAssertNotEqual(repeated.preset.id, left.preset.id)
+            XCTAssertEqual(try lookup(repeated), "answer 0")
+            XCTAssertEqual(try lookup(right), "answer 1")
+            XCTAssertEqual(cache.statistics.completedRequests, 4)
+            XCTAssertEqual(cache.statistics.localHits, 2)
+        }
+    }
+
     func testUnchangedGenerationReusesResultsAcrossPresentationAndUnusedOptions() async throws {
         let cache = ModelCache(), note = UUID()
         var config = Configuration(language: .english)

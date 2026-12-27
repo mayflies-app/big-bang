@@ -262,7 +262,7 @@ public struct ModelRequest {
     public let configuration: Configuration
     public let apiKey: String
     public private(set) var defaultTask: Preset.BuiltIn?
-    public private(set) var followUpPrefixBytes: Int?
+    public private(set) var followUp: FollowUpInput?
 
     public init(text: String, preset: Preset, configuration: Configuration, apiKey: String,
                 followUp: FollowUpInput? = nil) {
@@ -270,10 +270,10 @@ public struct ModelRequest {
         requestConfiguration.model = preset.effectiveModel(in: configuration)
         if preset.customReasoning { requestConfiguration.reasoning = preset.reasoning }
         self.init(text: text, instructions: preset.prompt, configuration: requestConfiguration, apiKey: apiKey)
-        // Never infer the boundary by parsing arbitrary selections that resemble a follow-up.
+        // Only a verified snapshot may introduce assistant messages or cache boundaries.
         if let followUp, followUp.preset.id == preset.id,
            followUp.preset.prompt.utf8.elementsEqual(preset.prompt.utf8), followUp.text.utf8.elementsEqual(text.utf8) {
-            followUpPrefixBytes = followUp.materialPrefixBytes
+            self.followUp = followUp
         }
         if let kind = preset.builtIn,
            Preset.defaults(for: configuration.language).contains(where: {

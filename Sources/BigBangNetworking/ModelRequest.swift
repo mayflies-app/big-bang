@@ -74,47 +74,75 @@ extension ModelRequest {
         let rules = task == nil ? instructions : documentInstructions
         let userText = task.map { text + "\n\(Self.documentMarker)=\($0)" } ?? text
         var body: [String: Any] = ["model": model, "stream": configuration.streaming]
-        var content: Any = userText
-
-        if configuration.sharedDocumentPrefix && configuration.usesOfficialOpenAIAPI,
-           let boundary = task == nil ? followUpPrefixBytes : text.utf8.count,
-           boundary >= Self.longTextBytes {
-            if includeMetadata {
-                // Routing hints are fixed labels, never derived from selections or credentials.
-                body["prompt_cache_key"] = task == nil ? "bigbang-followup-v1" :
-                    "bigbang-document-v2-" + configuration.language.rawValue
-            }
-            if Self.supportsExplicitCaching(model) {
-                // Mark only the stable bytes. Both blocks stay inside the same user message.
-                let type = configuration.apiMode == .responses ? "input_text" : "text"
-                let blocks: [[String: Any]] = [
-                    ["type": type, "text": String(decoding: userText.utf8.prefix(boundary), as: UTF8.self),
-                     "prompt_cache_breakpoint": ["mode": "explicit"]],
-                    ["type": type, "text": String(decoding: userText.utf8.dropFirst(boundary), as: UTF8.self)]
-                ]
-                body["prompt_cache_options"] = ["mode": "explicit"]
-                content = blocks
-                if configuration.apiMode == .responses {
-                    content = [["role": "user", "content": blocks] as [String: Any]]
-                }
-            }
+        // Only a verified follow-up can introduce assistant messages. Its flat snapshot
+        // remains ordinary user text if a different preset processes the same note.
+        var messages: [[String: Any]] = followUp?.messages ?? [["role": "user", "content": userText]]
+        if includeMetadata, configuration.sharedDocumentPrefix, configuration.usesOfficialOpenAIAPI,
+           let root = task == nil ? followUp?.materialPrefixBytes : text.utf8.count {
+            addCacheHints(to: &messages, body: &body, root: root, model: model)
         }
 
         switch configuration.apiMode {
         case .responses:
             body["instructions"] = rules
-            body["input"] = content
+            if messages.count == 1, let text = messages.first?["content"] as? String {
+                body["input"] = text
+            } else {
+                body["input"] = messages
+            }
             body["store"] = false
             if effort != .automatic { body["reasoning"] = ["effort": effort.rawValue] }
             if !waitsForReasoning { body["max_output_tokens"] = 4096 }
         case .chatCompletions:
             let role = configuration.isOpenAIEndpoint && Self.usesDeveloperRole(model) ? "developer" : "system"
-            body["messages"] = [["role": role, "content": rules], ["role": "user", "content": content]]
+            body["messages"] = [["role": role, "content": rules]] + messages
             if effort != .automatic && thinking != .disabled { body["reasoning_effort"] = effort.rawValue }
             if thinking != .automatic { body["thinking"] = ["type": thinking.rawValue] }
             if includeMetadata && configuration.requestsStreamUsage { body["stream_options"] = ["include_usage": true] }
         }
         return body
+    }
+
+    /// Add cache metadata only to the wire representation. Routing and block boundaries
+    /// must not fragment local reuse of the same role-separated conversation.
+    private func addCacheHints(to messages: inout [[String: Any]], body: inout [String: Any],
+                               root: Int, model: String) {
+        let explicit = Self.supportsExplicitCaching(model)
+        // A short initial selection may grow into a long shared conversation.
+        // Count only the stable prefix, excluding the question being composed.
+        let turnPrefix = #"{"question":"#
+        var bytes = 0, last = 0
+        var boundaries: [(index: Int, cut: Int)] = []
+        for (index, message) in messages.enumerated() {
+            guard let content = message["content"] as? String else { return }
+            defer { bytes += content.utf8.count }
+            // The next user envelope follows a complete assistant answer. Never split
+            // an assistant message or include the changing question in a cache write.
+            guard message["role"] as? String == "user", index == 0 || content.hasPrefix(turnPrefix) else { continue }
+            let cut = index == 0 ? root : turnPrefix.utf8.count
+            guard bytes + cut - last >= Self.longTextBytes else { continue }
+            boundaries.append((index, cut))
+            if !explicit { break }
+            last = bytes + cut
+        }
+        guard !boundaries.isEmpty else { return }
+        body["prompt_cache_key"] = followUp != nil ? "bigbang-followup-v1" :
+            "bigbang-document-v2-" + configuration.language.rawValue
+        guard explicit else { return }
+        body["prompt_cache_options"] = ["mode": "explicit"]
+        let type = configuration.apiMode == .responses ? "input_text" : "text"
+        // Keep the first reusable prefix and the latest pair for incremental reads
+        // and writes. Older blocks keep their text boundaries as the window advances.
+        for (offset, boundary) in boundaries.enumerated() {
+            guard let content = messages[boundary.index]["content"] as? String else { continue }
+            let prefix = String(decoding: content.utf8.prefix(boundary.cut), as: UTF8.self)
+            let suffix = String(decoding: content.utf8.dropFirst(boundary.cut), as: UTF8.self)
+            var head: [String: Any] = ["type": type, "text": prefix]
+            if offset == 0 || offset >= boundaries.count - 2 {
+                head["prompt_cache_breakpoint"] = ["mode": "explicit"]
+            }
+            messages[boundary.index]["content"] = [head, ["type": type, "text": suffix]]
+        }
     }
 
     // Unknown model aliases keep the ordinary string request until provider support is confirmed.

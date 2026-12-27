@@ -1,7 +1,7 @@
 import Foundation
 
-/// A single question with explicitly chosen evidence. The encoded user message is
-/// also the exact input for a retry, independent of changes to the originating note.
+/// An immutable path, independent of open windows. Only the selected root material,
+/// completed turns on this path and the new question can become model input.
 public struct FollowUpInput {
     public enum Context: String, CaseIterable, Sendable {
         case source, result, both, selection
@@ -13,11 +13,21 @@ public struct FollowUpInput {
         public let text: String
     }
 
+    public struct Turn: Encodable, Equatable, Sendable {
+        public let question: String
+        public let answer: String
+    }
+
     public let question: String
     public let attachments: [Attachment]
+    public let history: [Turn]
+    /// A flat, bounded snapshot for exact retry, editing and other presets.
     public let text: String
     public let preset: Preset
-    let materialPrefixBytes: Int
+    /// The initial user message contains the material once. Later turns append
+    /// role-separated messages, reusing the previous strings byte for byte.
+    public let messages: [[String: String]]
+    public let materialPrefixBytes: Int
 
     public init(context: Context, question: String, source: String, result: String,
                 selection: String? = nil, language: AppLanguage) throws {
@@ -30,38 +40,64 @@ public struct FollowUpInput {
                            .init(field: .result, text: try Self.validatedMaterial(result))]
         case .selection: attachments = [.init(field: .selection, text: try Self.validatedMaterial(selection))]
         }
-        let preset = Preset(name: L10n.string(.followUpTitle, language: language),
-                            prompt: L10n.string(.followUpPrompt, language: language), shortcut: .unbound)
-        try self.init(question: question, attachments: attachments, preset: preset)
+        try self.init(question: question, attachments: attachments, history: [], prefix: [],
+                      preset: Self.preset(language))
     }
 
-    /// An edit cannot pull new material from the parent note or expand the original scope.
+    public func continuing(question: String, answer: String, language: AppLanguage) throws -> Self {
+        let turn = Turn(question: self.question, answer: try Self.validatedMaterial(answer))
+        return try Self(question: question, attachments: attachments, history: history + [turn],
+                        prefix: messages + [["role": "assistant", "content": answer]], preset: Self.preset(language))
+    }
+
+    /// Zero starts again from the originally chosen material. A past answer
+    /// includes exactly the turns up to that answer, never any later siblings.
+    public func branching(after count: Int, question: String, language: AppLanguage) throws -> Self {
+        guard (0...history.count).contains(count) else { throw AppError(.readingNotReady) }
+        return try Self(question: question, attachments: attachments, history: Array(history.prefix(count)),
+                        prefix: Array(messages.prefix(count * 2)), preset: Self.preset(language))
+    }
+
     public func replacingQuestion(with question: String) throws -> Self {
         if question.utf8.elementsEqual(self.question.utf8) { return self }
-        return try Self(question: question, attachments: attachments, preset: preset)
+        return try Self(question: question, attachments: attachments, history: history,
+                        prefix: Array(messages.dropLast()), preset: preset)
     }
 
-    private init(question: String, attachments: [Attachment], preset: Preset) throws {
+    private static func preset(_ language: AppLanguage) -> Preset {
+        Preset(name: L10n.string(.followUpTitle, language: language),
+               prompt: L10n.string(.followUpPrompt, language: language), shortcut: .unbound)
+    }
+
+    private init(question: String, attachments: [Attachment], history: [Turn],
+                 prefix: [[String: String]], preset: Preset) throws {
         guard question.utf8.count <= NoteInput.maximumInputBytes else { throw AppError(.inputTooLarge) }
         guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.followUpEmpty) }
-        // Keep the chosen material first, in attachment order, so changing the
-        // question preserves the input prefix. Only the field names are fixed.
         let encoder = JSONEncoder()
-        encoder.outputFormatting = .withoutEscapingSlashes
+        encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
         var data = Data("{".utf8)
         for attachment in attachments {
             data.append(contentsOf: "\"\(attachment.field.rawValue)\":".utf8)
             data.append(try encoder.encode(attachment.text))
             data.append(contentsOf: ",".utf8)
         }
-        materialPrefixBytes = data.count - 1 // Keep the comma with the changing question.
+        materialPrefixBytes = data.count - 1
+        if !history.isEmpty {
+            data.append(contentsOf: "\"history\":".utf8)
+            data.append(try encoder.encode(history))
+            data.append(contentsOf: ",".utf8)
+        }
+        let questionStart = data.count
         data.append(contentsOf: "\"question\":".utf8)
         data.append(try encoder.encode(question))
         data.append(contentsOf: "}".utf8)
         guard data.count <= NoteInput.maximumInputBytes else { throw AppError(.inputTooLarge) }
         text = String(decoding: data, as: UTF8.self)
+        let user = history.isEmpty ? text : "{" + String(decoding: data[questionStart...], as: UTF8.self)
+        messages = prefix + [["role": "user", "content": user]]
         self.question = question
         self.attachments = attachments
+        self.history = history
         self.preset = preset
     }
 

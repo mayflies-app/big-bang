@@ -106,7 +106,7 @@ The diagnostic requires a Developer ID Release app with the existing app identit
 
 ### Request and response handling
 
-Both protocols use Foundation to encode the request fields in `ModelRequest.urlRequest()`. The app and its Swift tests have no external package dependencies. Responses sends the preset as `instructions` and the original text as `input`, with `store: false`. Chat Completions sends two messages. The first uses `system` for compatible services and `developer` for recognized modern OpenAI models on the official host. Only the second message carries user input.
+Both protocols use Foundation to encode the request fields in `ModelRequest.urlRequest()`. The app and its Swift tests have no external package dependencies. Responses sends the preset as `instructions` and sets `store: false`. It uses string `input` for ordinary requests and a message array for conversations or explicit content blocks. Chat Completions puts the instructions first, using `system` for compatible services and `developer` for recognized modern OpenAI models on the official host. Both APIs keep user input out of those instructions.
 
 For both APIs, optional prefix sharing builds the translation, explanation and summary table from the bundled localized rules. The single-turn instruction appears once. Only the final task selector changes. The default minimum of 4,096 UTF-8 bytes limits overhead. Shorter documents require a second opt-in. Edited prompts, custom presets, Assistant and case- or width-insensitive matches for the reserved marker use ordinary requests.
 
