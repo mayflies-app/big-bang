@@ -93,9 +93,10 @@ Only run this diagnostic with the user's authorization to read the saved Keychai
 
 ```sh
 ./scripts/app.py build --configuration release --sign developer-id
-mkdir -p TestResults/live-api
+mkdir -p TestResults
+report_dir=$(mktemp -d "$PWD/TestResults/live-api.XXXXXX")
 open -n -W "$PWD/dist/dev/BigBang.app" --args --diagnose-live-api \
-  --report "$PWD/TestResults/live-api/report.json"
+  --report "$report_dir/report.json"
 ```
 
 The diagnostic requires a Developer ID Release app with the existing app identity. It reads the configured service and Keychain without changing them, then sends a fixed, non-sensitive probe through each of the two normal request paths. It bypasses the UI and shortcut registration. The version 2 report includes completion state, elapsed time, fragment counts, text length and probe-match checks. It omits credentials, headers, generated text, provider payloads and raw errors. Ordinary tests and native fixtures never invoke it.

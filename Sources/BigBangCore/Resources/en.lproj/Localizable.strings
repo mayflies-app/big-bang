@@ -80,7 +80,7 @@
 
 /* System failures. Shortcut arguments are the key combination and status code. */
 "error.keychain" = "Keychain operation failed (%@). Check your Keychain permissions.";
-"error.settings" = "Saved settings could not be read. Default presets are in use. %@";
+"error.settings" = "Big Bang couldn’t load your saved settings.";
 "error.shortcut" = "Could not register %@ (%@). Another app may be using it. Change the shortcut.";
 
 /* general */
@@ -216,6 +216,13 @@
 "reading.permissionDetail" = "Allow Big Bang to read text you select in other apps.";
 "reading.permissionRequired" = "Permission Required";
 "reading.title" = "Text Reading";
+
+/* recovery */
+"recovery.backup" = "Back Up and Reset…";
+"recovery.changed" = "The original settings changed. Restart Big Bang to load them.";
+"recovery.detail" = "Requests and shortcuts are paused. Cancel to keep your settings unchanged, or enter the API base URL and save a backup to restore the default presets and options. Any API key already in Keychain will be used with this address.";
+"recovery.failed" = "Couldn’t save the backup. Your settings are unchanged. Choose a new file in a writable folder.";
+"recovery.menu" = "Recover Settings…";
 
 /* selection */
 "selection.clipboardChanged" = "The clipboard changed. Select the text and try again.";

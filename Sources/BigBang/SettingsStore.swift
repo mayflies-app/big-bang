@@ -38,26 +38,64 @@ enum Keychain {
     }
 }
 
-@MainActor final class SettingsStore: ObservableObject {
-    @Published var configuration: Configuration
-    @Published var loadError: String?
-    private let defaults: UserDefaults
-    init(defaults: UserDefaults = .standard) {
+@MainActor final class SettingsStore {
+    // A fresh profile can use the default service. An existing profile may
+    // have a Keychain credential that belongs to an entirely different host.
+    private struct SavedConfiguration: Decodable {
+        private enum CodingKeys: CodingKey { case apiBaseURL }
+        let value: Configuration
+
+        init(from decoder: Decoder) throws {
+            _ = try decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .apiBaseURL)
+            value = try Configuration(from: decoder)
+        }
+    }
+
+    var configuration: Configuration
+    private var rejectedSettings: NSObject?
+    var needsRecovery: Bool { rejectedSettings != nil }
+    private let defaults: UserDefaults?
+
+    // A nil store keeps fixtures in memory and never consults user preferences.
+    init(defaults: UserDefaults?) {
         self.defaults = defaults
         configuration = Configuration()
-        if let data = defaults.data(forKey: "configuration") {
+        if let raw = defaults?.object(forKey: "configuration") as? NSObject {
             do {
-                let saved = try JSONDecoder().decode(Configuration.self, from: data)
+                guard let data = raw as? Data else { throw AppError(.errorSettings) }
+                let saved = try JSONDecoder().decode(SavedConfiguration.self, from: data).value
                 try saved.validate()
                 configuration = saved
-            } catch { loadError = L10n.format(.errorSettings, error.localizedDescription, language: configuration.language) }
+            } catch { rejectedSettings = raw }
         }
         L10n.currentLanguage = configuration.language
     }
     func save(_ configuration: Configuration) throws {
+        guard !needsRecovery else { throw AppError(.errorSettings) }
+        try persist(configuration)
+    }
+
+    /// Preserve the exact defaults value, even if it was not JSON data. A
+    /// cancelled export or a concurrent repair must leave the original in place.
+    func recover(endpoint: String, backup: URL) throws {
+        guard let defaults, let original = rejectedSettings else { throw AppError(.errorSettings) }
+        var replacement = Configuration()
+        replacement.apiBaseURL = try APIEndpoint(endpoint).normalizedURL
+        do {
+            let archive = try PropertyListSerialization.data(fromPropertyList: ["configuration": original],
+                                                              format: .binary, options: 0)
+            try archive.write(to: backup, options: .withoutOverwriting)
+            guard try Data(contentsOf: backup) == archive else { throw AppError(.recoveryFailed) }
+        } catch { throw AppError(.recoveryFailed) }
+        guard original.isEqual(defaults.object(forKey: "configuration")) else { throw AppError(.recoveryChanged) }
+        try persist(replacement)
+        rejectedSettings = nil
+    }
+
+    private func persist(_ configuration: Configuration) throws {
         try configuration.validate()
         let data = try JSONEncoder().encode(configuration)
-        defaults.set(data, forKey: "configuration")
+        defaults?.set(data, forKey: "configuration")
         self.configuration = configuration
         L10n.currentLanguage = configuration.language
     }

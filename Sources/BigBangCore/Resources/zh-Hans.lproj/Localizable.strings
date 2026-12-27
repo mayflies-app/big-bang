@@ -80,7 +80,7 @@
 
 /* System failures. Shortcut arguments are the key combination and status code. */
 "error.keychain" = "钥匙串操作失败（%@）。请检查系统钥匙串授权。";
-"error.settings" = "保存的设置无法读取，已使用默认预设。%@";
+"error.settings" = "无法读取已保存的设置。";
 "error.shortcut" = "无法注册 %@（%@），可能被其他应用占用。请修改快捷键。";
 
 /* general */
@@ -216,6 +216,13 @@
 "reading.permissionDetail" = "允许大爆炸读取你在其他应用中选中的文本。";
 "reading.permissionRequired" = "需要授权";
 "reading.title" = "文本读取";
+
+/* recovery */
+"recovery.backup" = "备份并重置…";
+"recovery.changed" = "原设置已经更改，请重新启动大爆炸以载入新设置。";
+"recovery.detail" = "请求和快捷键已暂停。取消可保留原设置。若要恢复默认预设和选项，请填写 API 基础地址并保存备份。钥匙串中已有的 API 密钥会用于该地址。";
+"recovery.failed" = "无法保存备份，原设置未更改。请在可写入的文件夹中选择新的文件名。";
+"recovery.menu" = "恢复设置…";
 
 /* selection */
 "selection.clipboardChanged" = "剪贴板已更改，请重新选择后重试。";

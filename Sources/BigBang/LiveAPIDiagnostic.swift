@@ -9,7 +9,7 @@ import Security
     private static let instructions = "Reply with exactly BIG_BANG_API_PROBE."
     private static let expected = "BIG_BANG_API_PROBE"
 
-    static func run(configuration: Configuration) async {
+    static func run(configuration: Configuration?) async {
         defer { NSApp.terminate(nil) }
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: "--report"), arguments.count > index + 1,
@@ -19,6 +19,7 @@ import Security
         do {
             guard signedRelease() else { throw DiagnosticFailure.unsignedOrDebug }
             report["developerIDRelease"] = true
+            guard let configuration else { throw DiagnosticFailure.unreadableConfiguration }
             try configuration.validate()
             let key = try Keychain.read()
             guard !key.isEmpty else { throw DiagnosticFailure.missingKey }
@@ -36,7 +37,7 @@ import Security
         }
     }
 
-    private enum DiagnosticFailure: String, Error { case unsignedOrDebug, missingKey }
+    private enum DiagnosticFailure: String, Error { case unsignedOrDebug, unreadableConfiguration, missingKey }
     private static func signedRelease() -> Bool {
         #if DEBUG
         return false

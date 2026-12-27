@@ -4,22 +4,23 @@ import Carbon
 import BigBangCore
 import BigBangNetworking
 import BigBangSelection
-import CryptoKit
+import UniformTypeIdentifiers
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
-    var statusItem: NSStatusItem!
-    let store = SettingsStore()
-    let hotKeys = HotKeyManager()
+    private(set) var statusItem: NSStatusItem!
+    private let mode: LaunchMode
+    let store: SettingsStore
     private var canCreateNote: Bool { stickies.count < 8 }
+    let hotKeys = HotKeyManager()
     private let presetMenu = PresetMenu()
     private(set) lazy var searchPanel = PresetSearchPanel()
     private var preparingSearch = false
     private var settingsWindow: NSWindow?
     private var settingsEditor: SettingsEditor?
-    var stickies: [UUID: StickyWindow] = [:]
-    var reading = false
-    var credentialRevision = UUID()
-    var quitAfterCopy = false
+    private(set) var stickies: [UUID: StickyWindow] = [:]
+    private(set) var reading = false
+    private(set) var credentialRevision = UUID()
+    private(set) var quitAfterCopy = false
 
     struct TriggerContext {
         let configuration: Configuration
@@ -54,11 +55,19 @@ import CryptoKit
         TriggerContext(configuration: store.configuration, credentialRevision: credentialRevision)
     }
     private var escapeMonitor: Any?
-    lazy var loginItems = LoginItemService.controller()
+    private lazy var loginItems = LoginItemService.controller()
+
+    init(mode: LaunchMode) {
+        self.mode = mode
+        store = SettingsStore(defaults: mode.isFixture ? nil : .standard)
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if CommandLine.arguments.contains("--diagnose-live-api") {
-            Task { @MainActor [self] in await LiveAPIDiagnostic.run(configuration: store.configuration) }
+        if mode == .diagnostic {
+            Task { @MainActor [self] in
+                await LiveAPIDiagnostic.run(configuration: store.needsRecovery ? nil : store.configuration)
+            }
             return
         }
         NSApp.setActivationPolicy(.accessory)
@@ -82,15 +91,23 @@ import CryptoKit
             }
             return event
         }
-        let args = CommandLine.arguments
-        guard !runVerificationIfRequested(args) else { return }
+        if mode.isFixture {
+            runVerification(mode)
+            return
+        }
+        if !store.needsRecovery {
+            enableCommands()
+            if mode == .demo { showDemo(); return }
+        }
+        if !launchedAtLogin { showSettings() }
+    }
+    private func enableCommands() {
+        guard !mode.isFixture, !store.needsRecovery else { return }
         bindPresetActions { [weak self] in self?.trigger($0) }
         ModelCache.shared.enableStatisticsPersistence(in: .standard)
         hotKeys.onSearch = { [weak self] in self?.searchPresets() }
-        do { try hotKeys.register(store.configuration.presets, search: store.configuration.searchShortcut) } catch { notify(error.localizedDescription) }
-        if args.contains("--demo") { showDemo(); return }
-        if !launchedAtLogin { showSettings() }
-        if let error = store.loadError { notify(error) }
+        do { try hotKeys.register(store.configuration.presets, search: store.configuration.searchShortcut) }
+        catch { notify(error.localizedDescription) }
     }
     private var launchedAtLogin: Bool {
         Self.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
@@ -130,9 +147,9 @@ import CryptoKit
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         settingsEditor?.flush()
         for sticky in stickies.values { sticky.model.stop() }
-        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
     }
     private func setupMainMenu() {
         let main = NSMenu()
@@ -168,6 +185,7 @@ import CryptoKit
         switch menuItem.action {
         case #selector(closeAll): return !stickies.isEmpty
         case #selector(showDemo): return canCreateNote
+        case #selector(showSettings): return !mode.isFixture
         case #selector(searchPresets): return canSearch
         default: break
         }
@@ -188,6 +206,13 @@ import CryptoKit
     func rebuildMenu(configuration: Configuration? = nil) {
         let configuration = configuration ?? store.configuration
         let menu = NSMenu()
+        if store.needsRecovery {
+            menu.addItem(withTitle: L10n.string(.recoveryMenu), action: #selector(showSettings), keyEquivalent: ",").target = self
+            menu.addItem(.separator())
+            menu.addItem(withTitle: L10n.string(.menuQuit), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            statusItem.menu = menu
+            return
+        }
         if !configuration.presets.isEmpty {
             let shortcut = configuration.searchShortcut
             let title = L10n.string(.presetSearch) + (shortcut == .unbound ? "" : "    " + shortcut.label)
@@ -248,6 +273,12 @@ import CryptoKit
     }
 
     @objc func showSettings() {
+        guard !mode.isFixture else { return }
+        if store.needsRecovery {
+            guard recoverSettings() else { return }
+            refreshLocalization()
+            enableCommands()
+        }
         if settingsWindow == nil {
             let window = SettingsWindow()
             window.delegate = self
@@ -322,11 +353,6 @@ import CryptoKit
     }
     // A nonactivating panel can own keyboard focus while another application remains frontmost.
     // Snapshot our focused note first; never ask that other application for a stale selection.
-    func localStickySelection() throws -> String? {
-        guard let focused = NSApp.keyWindow,
-              let sticky = stickies.values.first(where: { $0.window === focused }) else { return nil }
-        return try sticky.selectedOutputText()
-    }
     private var focusedSticky: StickyWindow? {
         guard let window = NSApp.keyWindow else { return nil }
         return stickies.values.first { $0.window === window }
@@ -502,6 +528,35 @@ import CryptoKit
             }
             sticky?.model.running = false; sticky?.model.state = .demoCompleted
         }
+    }
+    private func recoverSettings() -> Bool {
+        // Never infer the destination of a saved credential from a broken archive.
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = L10n.string(.errorSettings)
+        alert.informativeText = L10n.string(.recoveryDetail)
+        alert.addButton(withTitle: L10n.string(.recoveryBackup))
+        alert.addButton(withTitle: L10n.string(.commonCancel))
+        let endpoint = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        endpoint.placeholderString = L10n.string(.connectionBaseURL)
+        endpoint.setAccessibilityLabel(endpoint.placeholderString)
+        endpoint.setAccessibilityIdentifier("recovery.endpoint")
+        alert.accessoryView = endpoint
+        alert.window.initialFirstResponder = endpoint
+        while alert.runModal() == .alertFirstButtonReturn {
+            let url: String
+            do { url = try APIEndpoint(endpoint.stringValue).normalizedURL }
+            catch { notify(error.localizedDescription); continue }
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = "BigBang-Settings-Backup.plist"
+            panel.allowedContentTypes = [.propertyList]
+            guard panel.runModal() == .OK, let backup = panel.url else { return false }
+            do {
+                try store.recover(endpoint: url, backup: backup)
+                return true
+            } catch { notify(error.localizedDescription); return false }
+        }
+        return false
     }
     private func notify(_ message: String) {
         let alert = NSAlert(); alert.messageText = L10n.string(.appName); alert.informativeText = message

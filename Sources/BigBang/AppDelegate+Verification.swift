@@ -6,9 +6,12 @@ import BigBangNetworking
 import BigBangSelection
 import CryptoKit
 
+// Native fixtures run in a separate process, with in-memory preferences.
+// Keep their launch paths separate from normal app and credential setup.
 extension AppDelegate {
-    func runVerificationIfRequested(_ args: [String]) -> Bool {
-        if args.contains("--sticky-input-test") {
+    func runVerification(_ mode: LaunchMode) {
+        switch mode {
+        case .input:
             runFixture { [self] url in
                 store.configuration = Configuration(language: .simplifiedChinese)
                 await StickyPresetSwitchVerification.runManualInput(reportURL: url, changeService: {
@@ -18,25 +21,25 @@ extension AppDelegate {
                                                           readKey: key, readAutomaticKey: { try key() }, start: start)
                 })
             }
-        } else if args.contains("--sticky-markdown-test") || args.contains("--sticky-markdown-preview") {
+        case .markdown, .preview:
             runFixture { [self] in await StickyMarkdownVerification.run(reportURL: $0, registerPreview: track) }
-        } else if args.contains("--settings-input-test") {
+        case .settings:
             runFixture { [self] in await SettingsInputVerification.run(reportURL: $0, verifyHotkeys: checkPresetKeyboardShortcuts) }
-        } else if args.contains("--sticky-streaming-test") {
+        case .streaming:
             runFixture(StickyStreamingLayoutVerification.run)
-        } else if args.contains("--preset-layout-test") {
+        case .layout:
             runFixture { [self] in await StickyPresetLayoutVerification.run(reportURL: $0, registerPreview: track) }
-        } else if args.contains("--preset-switch-test") {
-            guard let fixtureBaseURL else { NSApp.terminate(nil); return true }
+        case .presets:
+            guard let fixtureBaseURL else { NSApp.terminate(nil); return }
             runFixture { [self] in await StickyPresetSwitchVerification.run(baseURL: fixtureBaseURL, reportURL: $0, registerPreview: track) }
-        } else if args.contains("--preferences-test") { runPreferencesTest() }
-        else if args.contains("--sticky-selection-test") { runStickySelectionTest() }
-        else if args.contains("--selection-test") { runSelectionTest() }
-        else if args.contains("--integration-test") { runIntegrationTest() }
-        else if args.contains("--smoke-test") { runSmokeTest() }
-        else { return false }
-        return true
+        case .preferences: runPreferencesTest()
+        case .noteSelection: runStickySelectionTest()
+        case .selection: runSelectionTest()
+        case .integration: runIntegrationTest()
+        case .application, .demo, .diagnostic: return
+        }
     }
+
     private func argument(_ name: String) -> String? {
         let args = CommandLine.arguments
         guard let index = args.firstIndex(of: name), args.count > index + 1 else { return nil }
@@ -45,13 +48,15 @@ extension AppDelegate {
     private var reportURL: URL? { argument("--report").map { URL(fileURLWithPath: $0) } }
     private var fixtureBaseURL: String? {
         guard let base = argument("--test-base-url"), let url = URL(string: base),
-              url.host == "127.0.0.1", url.scheme == "http" else { return nil }
+              url.host == "127.0.0.1", url.scheme == "http", url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil else { return nil }
         return url.absoluteString
     }
     private func runFixture(_ run: @escaping @MainActor (URL) async -> Void) {
         guard let reportURL else { NSApp.terminate(nil); return }
         Task { await run(reportURL) }
     }
+
     @MainActor private final class PreferencesLoginItemManager: LoginItemManaging {
         var status: LoginItemStatus = .disabled
         var fail = false
@@ -107,6 +112,40 @@ extension AppDelegate {
         guard let defaults = UserDefaults(suiteName: suiteName) else { NSApp.terminate(nil); return }
         let isolatedStore = SettingsStore(defaults: defaults)
         let firstLaunchLanguage = isolatedStore.configuration.language
+        var recoveryChecks = ["firstLaunchNeedsNoRecovery": !isolatedStore.needsRecovery]
+        recoveryChecks["missingSavedEndpointRequiresRecovery"] = ["{}", #"{"apiBaseURL":null}"#].allSatisfy { json in
+            let data = Data(json.utf8)
+            defaults.set(data, forKey: "configuration")
+            let incomplete = SettingsStore(defaults: defaults)
+            return incomplete.needsRecovery && (try? incomplete.save(Configuration())) == nil &&
+                defaults.data(forKey: "configuration") == data
+        }
+        let unreadable = Data("{invalid".utf8)
+        defaults.set(unreadable, forKey: "configuration")
+        let damagedStore = SettingsStore(defaults: defaults)
+        recoveryChecks["invalidSettingsCannotBeOverwritten"] = damagedStore.needsRecovery &&
+            (try? damagedStore.save(Configuration())) == nil && defaults.data(forKey: "configuration") == unreadable
+        let archive = outputURL.appendingPathComponent("settings-recovery.plist")
+        let recoveredEndpoint = "https://gateway.example/v1"
+        recoveryChecks["recoveryRequiresConfirmedEndpoint"] = (try? damagedStore.recover(endpoint: "", backup: archive)) == nil &&
+            !FileManager.default.fileExists(atPath: archive.path)
+        recoveryChecks["failedBackupKeepsOriginal"] = (try? damagedStore.recover(endpoint: recoveredEndpoint, backup: outputURL)) == nil &&
+            damagedStore.needsRecovery && defaults.data(forKey: "configuration") == unreadable
+        do {
+            try damagedStore.recover(endpoint: recoveredEndpoint, backup: archive)
+            let restored = SettingsStore(defaults: defaults)
+            let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: archive), format: nil) as? [String: Data]
+            recoveryChecks["recoveryPreservesArchiveAndDestination"] = plist?["configuration"] == unreadable &&
+                !damagedStore.needsRecovery && !restored.needsRecovery && restored.configuration.apiBaseURL == recoveredEndpoint
+        } catch { recoveryChecks["recoveryPreservesArchiveAndDestination"] = false }
+        defaults.set("invalid-type", forKey: "configuration")
+        let outdatedStore = SettingsStore(defaults: defaults)
+        let externallyUpdated = try? JSONEncoder().encode(Configuration(language: .english))
+        defaults.set(externallyUpdated, forKey: "configuration")
+        recoveryChecks["recoveryPreservesConcurrentRepair"] = outdatedStore.needsRecovery &&
+            (try? outdatedStore.recover(endpoint: recoveredEndpoint, backup: outputURL.appendingPathComponent("original-settings.plist"))) == nil &&
+            defaults.data(forKey: "configuration") == externallyUpdated
+        defaults.removeObject(forKey: "configuration")
         try? isolatedStore.save(Configuration(language: .simplifiedChinese))
         let manager = PreferencesLoginItemManager()
         let controller = LoginItemController(manager: manager)
@@ -122,8 +161,9 @@ extension AppDelegate {
         note.model.output = "Existing output stays unchanged."
         note.model.state = .statusCompleted
         note.showWindow(nil)
+        var demoCount = 0
         preview.contentView = GlassSurface.wrap(NSHostingView(rootView: SettingsView(editor: editor,
-            demo: {}, onRecordingChange: { _ in }, initialSection: .general, loginItems: controller)), cornerRadius: 12)
+            demo: { demoCount += 1 }, onRecordingChange: { _ in }, initialSection: .general, loginItems: controller)), cornerRadius: 12)
         preview.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         func label(_ window: NSWindow, _ identifier: String) -> String? {
@@ -183,6 +223,7 @@ extension AppDelegate {
         Task { @MainActor in
             var checks: [String: Bool] = [:]
             checks["firstLaunchMatchesSystemLanguage"] = firstLaunchLanguage == AppLanguage.preferred(in: Locale.preferredLanguages)
+            checks.merge(recoveryChecks) { $0 && $1 }
             checks["chineseApplicationTitleRendered"] = preview.title == "大爆炸设置" && note.window?.title == "大爆炸 · 📝 总结"
             let loginEvent = NSAppleEventDescriptor.appleEvent(withEventClass: AEEventClass(kCoreEventClass),
                 eventID: AEEventID(kAEOpenApplication), targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
@@ -204,6 +245,15 @@ extension AppDelegate {
                 staticText() == "版本 \(versionValue)"
             print("DIAGNOSTIC: settings-version language=zh-Hans expected=版本 \(versionValue) observed=\(staticText() ?? "<missing>")")
             snapshot(preview, name: "settings-general-zh.png", includeFrame: true)
+            checks["settingsTitlebar"] = preview.titleVisibility == .hidden && titlebarHasSurface(preview) &&
+                sidebarDividerIsContinuous(preview) && accessibilityElement(in: preview, identifier: "settings.appIcon")?.accessibilityFrame().height == 44
+            checks["previewButtonResponds"] = press("settings.preview") && demoCount == 1
+            if #available(macOS 26.0, *), !CommandLine.arguments.contains("--standard-appearance"),
+               !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                checks["nativeGlassSurface"] = note.window?.contentView is NSGlassEffectView && preview.contentView is NSGlassEffectView
+            } else {
+                checks["nativeMaterialFallback"] = note.window?.contentView is NSVisualEffectView && preview.contentView is NSVisualEffectView
+            }
             checks["loginToggleRegistersThroughController"] = press("settings.launchAtLogin") && controller.status == .enabled && manager.registrations == 1
             checks["loginToggleUnregistersThroughController"] = press("settings.launchAtLogin") && controller.status == .disabled && manager.removals == 1
             checks["languageButtonSavesEnglishImmediately"] = press("settings.language.en") && isolatedStore.configuration.language == .english
@@ -226,6 +276,19 @@ extension AppDelegate {
             if let window = note.window {
                 checks["noteAccessibilityIsEnglish"] = await waitFor { label(window, "sticky.copy") == "Copy" }
                 snapshot(window, name: "sticky-en.png")
+                checks["noteWindow"] = window.canBecomeKey && !window.isOpaque && window.level == .floating &&
+                    window.collectionBehavior.contains(.canJoinAllSpaces) && note.hostingView.window === window
+                checks["roundedCorners"] = cornersAreTransparent(window) && clipsRectangularHighlight(window)
+                let buttons = ["sticky.copy", "sticky.arrow.clockwise", "sticky.pin", "sticky.xmark"]
+                let frames = buttons.compactMap { accessibilityElement(in: window, identifier: $0)?.accessibilityFrame() }
+                checks["alignedNoteActions"] = frames.count == buttons.count && frames.allSatisfy {
+                    abs($0.height - 34) < 1 && abs($0.width - 34) < 1 && abs($0.midY - frames[0].midY) < 1
+                }
+                let pin = accessibilityElement(in: window, identifier: "sticky.pin")
+                checks["unpinChangesWindowLevel"] = pin?.accessibilityPerformPress() == true && !note.model.pinned && window.level == .normal
+                _ = await waitFor { label(window, "sticky.pin") == L10n.string(.notePin) }
+                checks["repinChangesWindowLevel"] = accessibilityElement(in: window, identifier: "sticky.pin")?.accessibilityPerformPress() == true &&
+                    note.model.pinned && window.level == .floating
             }
             snapshot(preview, name: "settings-general-en.png", includeFrame: true)
             if managedSuite != nil {
@@ -256,6 +319,7 @@ extension AppDelegate {
             preview.appearance = NSAppearance(named: .darkAqua)
             try? await Task.sleep(for: .milliseconds(150))
             snapshot(preview, name: "settings-general-en-dark.png", includeFrame: true)
+            checks["darkTitlebar"] = titlebarHasSurface(preview) && sidebarDividerIsContinuous(preview)
             preview.appearance = NSAppearance(named: .aqua)
             manager.status = .requiresApproval; controller.refresh()
             checks["systemApprovalStateVisible"] = await waitFor {
@@ -300,7 +364,23 @@ extension AppDelegate {
                 isolatedStore.configuration.presets[0].directInput && isolatedStore.configuration.presets[3].directInput
             }
             let translationPrefix = "settings.preset.\(Preset.defaults[0].id)"
+            let originalOrder = isolatedStore.configuration.presets.map(\.id)
+            let rows = ["settings.preset.add", "settings.preset.restore", translationPrefix + ".moveUp", translationPrefix + ".moveDown"]
+            checks["presetActionTargets"] = rows.allSatisfy {
+                (accessibilityElement(in: preview, identifier: $0)?.accessibilityFrame().height ?? 0) >= 34
+            }
+            _ = press(translationPrefix + ".moveUp")
+            checks["presetBoundary"] = isolatedStore.configuration.presets.map(\.id) == originalOrder
+            var reordered = originalOrder
+            reordered.swapAt(0, 1)
+            checks["movePresetDown"] = press(translationPrefix + ".moveDown") &&
+                isolatedStore.configuration.presets.map(\.id) == reordered
+            await Task.yield()
+            checks["movePresetBackByID"] = press(translationPrefix + ".moveUp") &&
+                isolatedStore.configuration.presets.map(\.id) == originalOrder
+            await Task.yield()
             let overrideID = translationPrefix + ".customReasoning"
+            checks["presetModelOverrideAvailable"] = label(preview, translationPrefix + ".model") == "Model for 🌐 Translate"
             let effortID = translationPrefix + ".reasoningEffort"
             checks["presetReasoningDefaultsToGlobal"] = isolatedStore.configuration.presets.allSatisfy { !$0.customReasoning } &&
                 accessibilityElement(in: preview, identifier: effortID) == nil &&
@@ -337,6 +417,8 @@ extension AppDelegate {
                 statusItem.button != nil && statusItem.button?.toolTip == nil
             _ = press("settings.section.connection")
             checks["englishConnectionLabelsRendered"] = await waitFor { label(preview, "settings.endpoint") == "API Base URL" }
+            checks["advancedOptionsCollapsed"] = accessibilityElement(in: preview, identifier: "settings.streaming") == nil
+            checks["advancedOptionsOpened"] = press("settings.advanced")
             checks["cacheControlsAvailable"] = await waitFor {
                 accessibilityElement(in: preview, identifier: "settings.resultCache") != nil &&
                 accessibilityElement(in: preview, identifier: "settings.cache.hitRate") != nil &&
@@ -362,6 +444,15 @@ extension AppDelegate {
                     accessibilityElement(in: preview, identifier: "settings.thinking") == nil
             }
             snapshot(preview, name: "settings-connection-en.png", includeFrame: true)
+            checks["connectionActionTargets"] = ["settings.preview", "settings.api.responses", "settings.api.chatCompletions"].allSatisfy {
+                (accessibilityElement(in: preview, identifier: $0)?.accessibilityFrame().height ?? 0) >= 34
+            }
+            preview.appearance = NSAppearance(named: .darkAqua)
+            checks["darkConnectionFields"] = await waitFor {
+                darkFieldHasSurface(preview, identifier: "settings.endpoint") && darkFieldHasSurface(preview, identifier: "settings.key")
+            }
+            snapshot(preview, name: "settings-connection-en-dark.png", includeFrame: true)
+            preview.appearance = NSAppearance(named: .aqua)
             await snapshotCacheSettings("en")
             checks["streamingToggleSavesImmediately"] = press("settings.streaming") && !isolatedStore.configuration.streaming
             _ = press("settings.streaming")
@@ -470,13 +561,14 @@ extension AppDelegate {
         }
         var preset = Preset.defaults[0]
         preset.shortcut = .init(keyCode: 25, modifiers: 6144, label: "⌃⌥9")
-        let targetPID = argument("--target-pid").map { Int32($0) ?? -1 }
+        guard let targetPID = argument("--target-pid").flatMap(Int32.init), targetPID > 0 else { NSApp.terminate(nil); return }
+        var captured = false
         hotKeys.onInvoke = { [weak self] invocation in
-            guard let self, !self.reading else { return }
+            guard let self, !captured else { return }
+            captured = true
             let release = invocation.keyRelease
             let workspacePID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
             let started = ProcessInfo.processInfo.systemUptime
-            self.reading = true
             let reader = SelectionReader(expectedTargetPID: targetPID)
             reader.prepare(expectedWorkspacePID: workspacePID)
             Task { @MainActor in
@@ -528,8 +620,7 @@ extension AppDelegate {
         store.configuration = Configuration(language: .simplifiedChinese)
         guard let path = argument("--report"), let fixturePath = argument("--fixture-app") else { NSApp.terminate(nil); return }
         let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
-        let ready = folder.appendingPathComponent("external-fixture-ready.json")
-        try? FileManager.default.removeItem(at: ready)
+        let ready = folder.appendingPathComponent("external-fixture-\(UUID().uuidString).json")
         let previouslyFrontmost = NSWorkspace.shared.frontmostApplication
         let previousMouse = NSEvent.mouseLocation
         let fixture = Process()
@@ -591,7 +682,8 @@ extension AppDelegate {
                 // except the exact owned fixture text to the local server.
                 defer { finish() }
                 let shortcut = Shortcut(keyCode: 25, modifiers: UInt32(cmdKey | controlKey | optionKey | shiftKey), label: "Test ⌃⌥⇧⌘9")
-                let preset = Preset(name: "Fixture", prompt: "fixture-selection", shortcut: shortcut)
+                let viaSearch = CommandLine.arguments.contains("--via-search")
+                let preset = Preset(name: "Fixture", prompt: "fixture-selection", shortcut: viaSearch ? .unbound : shortcut)
                 var config = Configuration(language: .simplifiedChinese)
                 config.apiBaseURL = base
                 config.model = "test-model"
@@ -614,14 +706,27 @@ extension AppDelegate {
                 }
                 do {
                     let viaMenu = CommandLine.arguments.contains("--via-menu")
-                    if viaMenu {
+                    if viaSearch {
                         rebuildMenu()
-                        statusItem.menu?.performActionForItem(at: 1)
+                        if let menu = statusItem.menu, let index = menu.items.firstIndex(where: { $0.action == #selector(searchPresets) }) {
+                            menu.performActionForItem(at: index)
+                            checks["externalSearchPreservesForeground"] = await waitFor {
+                                self.searchPanel.isKeyWindow && NSWorkspace.shared.frontmostApplication?.processIdentifier == fixture.processIdentifier
+                            }
+                            if checks["externalSearchPreservesForeground"] == true {
+                                self.searchPanel.submitFixtureSearch("Fixt")
+                            }
+                        }
+                    } else if viaMenu {
+                        rebuildMenu()
+                        if let menu = statusItem.menu, let index = menu.items.firstIndex(where: { $0.representedObject as? UUID == preset.id }) {
+                            menu.performActionForItem(at: index)
+                        } else { checks["externalMenuContainsPreset"] = false }
                     } else {
                         try hotKeys.register([preset])
                         await postShortcut()
                     }
-                    checks[viaMenu ? "externalMenuStreamsResult" : "externalShortcutStreamsResult"] = await waitFor {
+                    checks[viaSearch ? "externalSearchStreamsResult" : viaMenu ? "externalMenuStreamsResult" : "externalShortcutStreamsResult"] = await waitFor {
                         result?.model.state == .statusCompleted && result?.model.output == "你好 🌍\n流式完成"
                     }
                     checks["externalSelectionStartsOnce"] = starts == 1 && result != nil
@@ -632,8 +737,8 @@ extension AppDelegate {
             let sticky = createSticky(preset: .defaults[0], source: "触发旧便签时的原始输入")
             sticky.model.output = "便签中的 **新输入 🌍**，请继续处理这段文字。"
             sticky.showWindow(nil); sticky.window?.orderFrontRegardless()
-            _ = await waitFor { self.stickyTextView(in: sticky.hostingView) != nil }
-            guard let window = sticky.window, let textView = stickyTextView(in: sticky.hostingView) else {
+            _ = await waitFor { sticky.outputView != nil }
+            guard let window = sticky.window, let textView = sticky.outputView else {
                 problem = "Native output missing"; finish(); return
             }
             guard await waitFor({ textView.ready && textView.renderingComplete && textView.renderedSource == sticky.model.output }) else {
@@ -804,433 +909,6 @@ extension AppDelegate {
         }
     }
 
-    private func runSmokeTest() {
-        // UI-only run: no permissions, keychain, clipboard, settings, or API mutations.
-        store.configuration = Configuration(language: .simplifiedChinese)
-        L10n.currentLanguage = store.configuration.language
-        NSApp.appearance = NSAppearance(named: .aqua)
-        let first = createSticky(preset: .defaults[0], source: "Native smoke test")
-        let second = createSticky(preset: .defaults[1], source: "Second independent note")
-        var previewSaved = Configuration(language: .simplifiedChinese)
-        var previewRecording = false
-        var previewDemoCount = 0
-        let previewEditor = SettingsEditor(configuration: Configuration(language: .simplifiedChinese), save: { config, _ in previewSaved = config }, deleteKey: {})
-        let previewSettings = SettingsWindow()
-        previewSettings.contentView = GlassSurface.wrap(NSHostingView(rootView: SettingsView(editor: previewEditor, demo: { previewDemoCount += 1 }, onRecordingChange: { previewRecording = $0 })), cornerRadius: 12)
-        previewSettings.center(); previewSettings.orderFront(nil)
-        first.showWindow(nil); second.showWindow(nil)
-        first.window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        first.model.output = "分片一 🌍"
-        let markdownFixture = """
-        ## 让文字更清楚
-
-        保留 **重点**，让信息更容易阅读。
-
-        - 翻译保留原意
-        - 解释突出概念
-        1. 选中一段文字
-        2. 使用 `⌃⌥1` 快捷键
-
-        > 便签保持轻盈，内容自然展开。
-
-        ```swift
-        let idea = "Hello, world"
-        print(idea)
-        ```
-
-        查看 [使用说明](https://example.com/guide)。
-        """
-        second.model.autoScroll = false
-        second.model.output = markdownFixture
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(350))
-            first.model.output += "\n分片二"
-            var checks: [String: Bool] = [
-                "twoIndependentPanels": stickies.count == 2 && first.window !== second.window,
-                "incrementalUnicodeOutput": first.model.output == "分片一 🌍\n分片二",
-                "floatingAcrossSpaces": first.window?.level == .floating && first.window?.collectionBehavior.contains(.canJoinAllSpaces) == true,
-                "nativeHostingView": first.hostingView.window === first.window,
-                "transparentCompactPanel": first.window?.isOpaque == false && first.window!.frame.height <= 300,
-                "borderlessPanelAcceptsFocus": first.window?.canBecomeKey == true
-            ]
-            if #available(macOS 26.0, *), !CommandLine.arguments.contains("--standard-appearance"),
-               !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-                checks["nativeGlassSurface"] = first.window?.contentView is NSGlassEffectView && previewSettings.contentView is NSGlassEffectView
-            } else {
-                checks["nativeMaterialFallback"] = first.window?.contentView is NSVisualEffectView && previewSettings.contentView is NSVisualEffectView
-            }
-            checks.merge(checkHotKeyRegistration()) { _, new in new }
-            _ = await waitFor {
-                guard let firstWindow = first.window, let secondWindow = second.window else { return false }
-                return accessibilityElement(in: firstWindow, identifier: "sticky.pin") != nil &&
-                    accessibilityElement(in: secondWindow, identifier: "sticky.xmark") != nil
-            }
-            if let window = second.window {
-                let frames = ["sticky.copy", "sticky.arrow.clockwise", "sticky.pin", "sticky.xmark"].compactMap {
-                    accessibilityElement(in: window, identifier: $0)?.accessibilityFrame()
-                }
-                print("header action frames", frames)
-                checks["headerActionsShareSizeAndAlignment"] = frames.count == 4 && frames.allSatisfy {
-                    // The common desktop action target is 34pt; retain the existing alignment check.
-                    abs($0.height - 34) < 1 && abs($0.width - 34) < 1 && abs($0.midY - frames[0].midY) < 1
-                }
-            }
-            if let textView = stickyTextView(in: second.hostingView) {
-                _ = await waitFor { textView.ready && textView.renderedSource == second.model.output }
-                checks["markdownRendersBlocksAndInlineStyles"] = (try? await textView.evaluate("""
-                    (() => { const root = document.querySelector('#markdown-root');
-                    return !!root && !!root.querySelector('h2') && !!root.querySelector('strong') &&
-                    !!root.querySelector('pre code') && !!root.querySelector('ul li') &&
-                    root.querySelector('a[href="https://example.com/guide"]')?.textContent === '使用说明' &&
-                    !root.isContentEditable; })()
-                    """)) as? Bool == true
-                checks["markdownViewUsesMeasuredTextHeight"] = textView.contentHeight > 0 && abs(textView.bounds.height - textView.contentHeight) < 2
-                checks["codeBlocksUseContinuousSurface"] = (try? await textView.evaluate("""
-                    (() => { const pre = document.querySelector('#markdown-root pre');
-                    return !!pre && getComputedStyle(pre).backgroundColor !== 'rgba(0, 0, 0, 0)'; })()
-                    """)) as? Bool == true
-            } else { checks["markdownRendersBlocksAndInlineStyles"] = false }
-            if let window = first.window { _ = accessibilityElement(in: window, identifier: "sticky.pin")?.accessibilityPerformPress() }
-            try? await Task.sleep(for: .milliseconds(50))
-            checks["unpinChangesWindowLevel"] = first.window?.level == .normal && !first.model.pinned
-            snapshot(second.window, name: "sticky-preview.png")
-            previewSettings.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            try? await Task.sleep(for: .milliseconds(100))
-            snapshot(previewSettings, name: "settings-preview.png")
-            snapshot(previewSettings, name: "settings-window-preview.png", includeFrame: true)
-            checks["settingsTitlebarHasSurface"] = titlebarHasSurface(previewSettings)
-            checks["sidebarDividerContinuesThroughTitlebar"] = sidebarDividerIsContinuous(previewSettings)
-            checks["settingsHidesDuplicateWindowTitle"] = previewSettings.titleVisibility == .hidden
-            checks["settingsDisplaysAppIcon"] = accessibilityElement(in: previewSettings, identifier: "settings.appIcon")?.accessibilityFrame().height == 44
-            checks["settingsActionButtonsHaveComfortableHeight"] = ["settings.preview", "settings.api.responses", "settings.api.chatCompletions"].allSatisfy {
-                (accessibilityElement(in: previewSettings, identifier: $0)?.accessibilityFrame().height ?? 0) >= 34
-            }
-            _ = accessibilityElement(in: previewSettings, identifier: "settings.preview")?.accessibilityPerformPress()
-            checks["previewButtonResponds"] = previewDemoCount == 1
-            _ = accessibilityElement(in: previewSettings, identifier: "settings.api.chatCompletions")?.accessibilityPerformPress()
-            checks["apiModeSelectionImmediatelySaves"] = previewEditor.draft.apiMode == .chatCompletions && previewSaved.apiMode == .chatCompletions
-            _ = accessibilityElement(in: previewSettings, identifier: "settings.api.responses")?.accessibilityPerformPress()
-            previewSettings.appearance = NSAppearance(named: .darkAqua)
-            try? await Task.sleep(for: .milliseconds(150))
-            snapshot(previewSettings, name: "settings-dark-window-preview.png", includeFrame: true)
-            checks["darkSettingsTitlebarHasSurface"] = titlebarHasSurface(previewSettings)
-            checks["darkSidebarDividerContinuesThroughTitlebar"] = sidebarDividerIsContinuous(previewSettings)
-            checks["darkEndpointHasDarkSurface"] = darkFieldHasSurface(previewSettings, identifier: "settings.endpoint")
-            checks["darkKeyHasDarkSurface"] = darkFieldHasSurface(previewSettings, identifier: "settings.key")
-            previewSettings.appearance = NSAppearance(named: .aqua)
-            accessibilityElement(in: previewSettings, identifier: "settings.endpoint")?.setAccessibilityFocused(true)
-            try? await Task.sleep(for: .milliseconds(100))
-            if let fieldEditor = previewSettings.firstResponder as? NSTextView,
-               fieldEditor.string == previewEditor.draft.apiBaseURL {
-                fieldEditor.insertText("https://edited.example/v1", replacementRange: NSRange(location: 0, length: fieldEditor.string.utf16.count))
-                checks["restyledFieldAutosavesNativeTextInput"] = await waitFor { previewSaved.apiBaseURL == "https://edited.example/v1" }
-            } else { checks["restyledFieldAutosavesNativeTextInput"] = false }
-            let presetsButton = accessibilityElement(in: previewSettings, identifier: "settings.section.presets")
-            _ = presetsButton?.accessibilityPerformPress()
-            try? await Task.sleep(for: .milliseconds(150))
-            checks["presetNavigationResponds"] = accessibilityElement(in: previewSettings, identifier: "settings.preset.\(previewEditor.draft.presets[0].id).prompt") != nil
-            checks["presetActionsHaveComfortableHeight"] = ["settings.preset.restore", "settings.preset.add"].allSatisfy {
-                (accessibilityElement(in: previewSettings, identifier: $0)?.accessibilityFrame().height ?? 0) >= 34
-            }
-            let originalOrder = previewEditor.draft.presets.map(\.id)
-            let movedID = originalOrder[0]
-            _ = accessibilityElement(in: previewSettings, identifier: "settings.preset.\(movedID).moveUp")?.accessibilityPerformPress()
-            checks["firstPresetCannotMovePastBoundary"] = previewSaved.presets.map(\.id) == originalOrder
-            _ = accessibilityElement(in: previewSettings, identifier: "settings.preset.\(movedID).moveDown")?.accessibilityPerformPress()
-            try? await Task.sleep(for: .milliseconds(120))
-            checks["nativeMoveDownImmediatelySavesOrder"] = previewSaved.presets.map(\.id) == [originalOrder[1], originalOrder[0]] + Array(originalOrder.dropFirst(2))
-            checks["reorderedPresetRetainsNativeFieldIdentity"] = accessibilityElement(in: previewSettings, identifier: "settings.preset.\(movedID).prompt") != nil
-            _ = accessibilityElement(in: previewSettings, identifier: "settings.preset.\(movedID).moveUp")?.accessibilityPerformPress()
-            try? await Task.sleep(for: .milliseconds(120))
-            checks["nativeMoveUpRestoresOrder"] = previewSaved.presets.map(\.id) == originalOrder
-            checks["reorderingButtonsHaveComfortableHeight"] = ["moveUp", "moveDown"].allSatisfy {
-                (accessibilityElement(in: previewSettings, identifier: "settings.preset.\(movedID).\($0)")?.accessibilityFrame().height ?? 0) >= 34
-            }
-            snapshot(previewSettings, name: "settings-presets-preview.png", includeFrame: true)
-            previewSettings.appearance = NSAppearance(named: .darkAqua)
-            try? await Task.sleep(for: .milliseconds(150))
-            snapshot(previewSettings, name: "settings-presets-dark-preview.png", includeFrame: true)
-            checks["darkPromptHasDarkSurface"] = darkFieldHasSurface(previewSettings, identifier: "settings.preset.\(previewEditor.draft.presets[0].id).prompt")
-            let firstPresetID = previewEditor.draft.presets[0].id
-            accessibilityElement(in: previewSettings, identifier: "settings.preset.\(firstPresetID).prompt")?.setAccessibilityFocused(true)
-            try? await Task.sleep(for: .milliseconds(100))
-            if let textView = previewSettings.firstResponder as? NSTextView,
-               textView.string == previewEditor.draft.presets[0].prompt {
-                textView.insertText("请简洁地处理选中文本。", replacementRange: NSRange(location: 0, length: textView.string.utf16.count))
-                checks["promptAutosavesNativeTextInput"] = await waitFor { previewSaved.presets[0].prompt == "请简洁地处理选中文本。" }
-            } else { checks["promptAutosavesNativeTextInput"] = false }
-            if let recorder = recorderButton(in: previewSettings.contentView) {
-                recorder.performClick(nil)
-                checks["recorderFocusAndPauseCallback"] = previewSettings.firstResponder === recorder && previewRecording
-                // Keep the CJK recording prompt onscreen and force real native paint;
-                // prior smoke cancelled before the draw path in the crash reports ran.
-                try? await Task.sleep(for: .milliseconds(100))
-                previewSettings.contentView?.layoutSubtreeIfNeeded()
-                snapshot(previewSettings, name: "recorder-active-preview.png", includeFrame: true)
-                checks["recordingPromptPaintsAsNativeLabel"] = recorder.subviews.contains {
-                    ($0 as? NSTextField)?.stringValue == "按下快捷键…"
-                }
-                for iteration in 0..<24 {
-                    previewSettings.appearance = NSAppearance(named: iteration % 2 == 0 ? .aqua : .darkAqua)
-                    try? await Task.sleep(for: .milliseconds(20))
-                    recorder.needsDisplay = true
-                    _ = renderedBitmap(recorder)
-                }
-                checks["recorderSurvivesRecordingThemeRepaints"] = previewRecording && recorder.title == "按下快捷键…" && previewSettings.isVisible
-                previewSettings.appearance = NSAppearance(named: .darkAqua)
-                if let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                    windowNumber: previewSettings.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
-                    recorder.keyDown(with: escape)
-                    checks["recorderEscapeRestoresCallback"] = !previewRecording && recorder.title == previewEditor.draft.presets[0].shortcut.label
-                }
-                recorder.performClick(nil)
-                if let shortcut = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .option], timestamp: 0,
-                    windowNumber: previewSettings.windowNumber, context: nil, characters: "6", charactersIgnoringModifiers: "6", isARepeat: false, keyCode: 22) {
-                    recorder.keyDown(with: shortcut)
-                    checks["recorderSavesNativeKeyEvent"] = !previewRecording && previewSaved.presets[0].shortcut.keyCode == 22 &&
-                        previewSaved.presets[0].shortcut.modifiers == UInt32(controlKey | optionKey)
-                }
-            } else { checks["recorderFocusAndPauseCallback"] = false }
-            let presetCount = previewEditor.draft.presets.count
-            _ = accessibilityElement(in: previewSettings, identifier: "settings.preset.add")?.accessibilityPerformPress()
-            try? await Task.sleep(for: .milliseconds(200))
-            if previewEditor.draft.presets.count == presetCount + 1, let added = previewEditor.draft.presets.last {
-                let frame = accessibilityElement(in: previewSettings, identifier: "settings.preset.\(added.id).name")?.accessibilityFrame() ?? .zero
-                checks["addingPresetScrollsAndFocusesName"] = frame.height > 0 && previewSettings.frame.contains(frame) &&
-                    (previewSettings.firstResponder as? NSTextView)?.string == added.name
-                if let textView = previewSettings.firstResponder as? NSTextView, textView.string == added.name {
-                    textView.insertText("本地测试预设", replacementRange: NSRange(location: 0, length: textView.string.utf16.count))
-                    checks["presetNameAutosavesNativeTextInput"] = await waitFor { previewSaved.presets.last?.name == "本地测试预设" }
-                } else { checks["presetNameAutosavesNativeTextInput"] = false }
-                _ = accessibilityElement(in: previewSettings, identifier: "settings.preset.\(added.id).delete")?.accessibilityPerformPress()
-                try? await Task.sleep(for: .milliseconds(100))
-                checks["deletePresetUpdatesSavedConfiguration"] = previewEditor.draft.presets.count == presetCount && previewSaved.presets.count == presetCount
-            } else { checks["addingPresetScrollsAndFocusesName"] = false }
-            let editedPreset = previewEditor.draft.presets[0]
-            let removedPreset = previewEditor.draft.presets[2]
-            _ = accessibilityElement(in: previewSettings, identifier: "settings.preset.\(removedPreset.id).delete")?.accessibilityPerformPress()
-            try? await Task.sleep(for: .milliseconds(100))
-            checks["builtinCanBeDeleted"] = previewEditor.draft.presets.count == presetCount - 1 && previewSaved.presets.count == presetCount - 1
-            _ = accessibilityElement(in: previewSettings, identifier: "settings.preset.restore")?.accessibilityPerformPress()
-            try? await Task.sleep(for: .milliseconds(250))
-            checks["restoreButtonRecoversOnlyMissingBuiltin"] = previewEditor.draft.presets.count == presetCount &&
-                previewSaved.presets.contains(where: { $0.builtIn == removedPreset.builtIn }) &&
-                previewSaved.presets.first == editedPreset
-            if let restored = previewEditor.draft.presets.last {
-                let frame = accessibilityElement(in: previewSettings, identifier: "settings.preset.\(restored.id).name")?.accessibilityFrame() ?? .zero
-                checks["restoredPresetIsVisibleAndFocused"] = frame.height > 0 && previewSettings.frame.contains(frame) &&
-                    (previewSettings.firstResponder as? NSTextView)?.string == restored.name
-            }
-            _ = accessibilityElement(in: previewSettings, identifier: "settings.preset.restore")?.accessibilityPerformPress()
-            checks["repeatedRestoreDoesNotDuplicatePresets"] = previewEditor.draft.presets.count == presetCount
-            _ = accessibilityElement(in: previewSettings, identifier: "settings.section.reading")?.accessibilityPerformPress()
-            try? await Task.sleep(for: .milliseconds(150))
-            checks["readingNavigationResponds"] = accessibilityElement(in: previewSettings, identifier: "settings.copyFallback") != nil
-            snapshot(previewSettings, name: "settings-reading-dark-preview.png", includeFrame: true)
-            previewSettings.appearance = NSAppearance(named: .aqua)
-            try? await Task.sleep(for: .milliseconds(150))
-            snapshot(previewSettings, name: "settings-reading-preview.png", includeFrame: true)
-            _ = accessibilityElement(in: previewSettings, identifier: "settings.copyFallback")?.accessibilityPerformPress()
-            checks["fallbackToggleImmediatelySaves"] = !previewEditor.draft.copyFallback && !previewSaved.copyFallback
-            _ = accessibilityElement(in: previewSettings, identifier: "settings.section.connection")?.accessibilityPerformPress()
-            try? await Task.sleep(for: .milliseconds(100))
-            checks["connectionNavigationResponds"] = accessibilityElement(in: previewSettings, identifier: "settings.endpoint") != nil
-            checks["navigationPreservesEditedEndpoint"] = previewEditor.draft.apiBaseURL == "https://edited.example/v1" &&
-                accessibilityElement(in: previewSettings, identifier: "settings.endpoint") != nil
-            // Removing the status footer must retain visible validation errors and recovery.
-            accessibilityElement(in: previewSettings, identifier: "settings.endpoint")?.setAccessibilityFocused(true)
-            try? await Task.sleep(for: .milliseconds(100))
-            if let fieldEditor = previewSettings.firstResponder as? NSTextView {
-                fieldEditor.insertText("invalid-address", replacementRange: NSRange(location: 0, length: fieldEditor.string.utf16.count))
-                previewEditor.flush()
-                try? await Task.sleep(for: .milliseconds(100))
-                let errorFrame = accessibilityElement(in: previewSettings, identifier: "settings.error")?.accessibilityFrame() ?? .zero
-                checks["validationErrorVisibleWithoutFooter"] = previewEditor.error != nil && errorFrame.height > 0 && previewSettings.frame.contains(errorFrame)
-                checks["invalidAddressPreservesSavedConfiguration"] = previewSaved.apiBaseURL == "https://edited.example/v1"
-                snapshot(previewSettings, name: "settings-error-preview.png", includeFrame: true)
-                fieldEditor.insertText("https://edited.example/v1", replacementRange: NSRange(location: 0, length: fieldEditor.string.utf16.count))
-                previewEditor.flush()
-                try? await Task.sleep(for: .milliseconds(100))
-                checks["validAddressClearsVisibleError"] = previewEditor.error == nil && accessibilityElement(in: previewSettings, identifier: "settings.error") == nil
-            } else { checks["validationErrorVisibleWithoutFooter"] = false }
-            second.window?.appearance = NSAppearance(named: .darkAqua)
-            try? await Task.sleep(for: .milliseconds(200))
-            snapshot(second.window, name: "sticky-dark-preview.png")
-            if let textView = stickyTextView(in: second.hostingView) {
-                checks["darkMarkdownHasReadableForeground"] = (try? await textView.evaluate("(() => { const color = getComputedStyle(document.querySelector('#markdown-root')).color; return Number(color.match(/\\d+/)?.[0]) > 200; })()")) as? Bool == true
-                second.model.output = "尚未结束的 **重点"
-                try? await Task.sleep(for: .milliseconds(150))
-                let selection = (textView.renderedText as NSString).range(of: "重点")
-                if selection.location != NSNotFound {
-                    textView.setSelectedRange(selection)
-                    try? await Task.sleep(for: .milliseconds(80))
-                    print("markdown selection before", textView.renderedText, selection, textView.selectedRange())
-                    second.model.output += "**\n\n下一段"
-                    try? await Task.sleep(for: .milliseconds(150))
-                    let newSelection = textView.selectedRange()
-                    print("markdown selection after", textView.renderedText, newSelection)
-                    checks["closingMarkdownPreservesSelectedText"] = newSelection.length == selection.length &&
-                        textView.selectedText == "重点"
-                } else { checks["closingMarkdownPreservesSelectedText"] = false }
-            }
-            first.window?.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            try? await Task.sleep(for: .milliseconds(100))
-            checks["panelGetsKeyboardFocus"] = NSApp.keyWindow === first.window
-            checks["inactiveSettingsTitlebarHasSurface"] = titlebarHasSurface(previewSettings)
-            snapshot(first.window, name: "sticky-active-window.png", includeFrame: true)
-            checks["activePanelCornersStayTransparent"] = cornersAreTransparent(first.window)
-            checks["activeWindowClipsRectangularHighlight"] = clipsRectangularHighlight(first.window)
-            first.model.output = "短结果"
-            try? await Task.sleep(for: .milliseconds(150))
-            checks["shortResultStartsAtMinimumHeight"] = first.window?.frame.height == StickyWindow.minimumHeight
-            if let window = first.window, let visible = window.screen?.visibleFrame {
-                window.setFrameOrigin(NSPoint(x: visible.midX - StickyWindow.width / 2, y: visible.maxY - 40 - window.frame.height))
-            }
-            let top = first.window!.frame.maxY
-            first.model.output = (1...5).map { "段落 \($0)：用于检查流式内容增长。" }.joined(separator: "\n\n")
-            try? await Task.sleep(for: .milliseconds(250))
-            let intermediateHeight = first.window!.frame.height
-            checks["streamingGrowsWindow"] = intermediateHeight > StickyWindow.minimumHeight && intermediateHeight < StickyWindow.maximumHeight
-            if let scroll = scrollView(in: first.hostingView), let document = scroll.documentView {
-                checks["mediumResultFitsWithoutClipping"] = document.bounds.height <= scroll.contentView.bounds.height + 1
-            } else { checks["mediumResultFitsWithoutClipping"] = false }
-            first.model.output += "\n\n" + (6...9).map { "段落 \($0)：继续增加内容。" }.joined(separator: "\n\n")
-            try? await Task.sleep(for: .milliseconds(250))
-            checks["subsequentChunksKeepGrowing"] = first.window!.frame.height > intermediateHeight
-            checks["growthKeepsWidthAndTopEdge"] = first.window!.frame.width == StickyWindow.width && abs(first.window!.frame.maxY - top) < 1
-            first.model.output = (1...80).map { "段落 \($0)：用于检查长文本滚动。" }.joined(separator: "\n\n")
-            try? await Task.sleep(for: .milliseconds(250))
-            let visibleHeight = first.window?.screen?.visibleFrame.height ?? 560
-            let expectedMax = min(StickyWindow.maximumHeight, max(StickyWindow.minimumHeight, visibleHeight - 40))
-            checks["longResultStopsAtMaximumHeight"] = abs(first.window!.frame.height - expectedMax) < 1
-            checks["grownActivePanelCornersStayTransparent"] = cornersAreTransparent(first.window)
-            checks["grownWindowClipsRectangularHighlight"] = clipsRectangularHighlight(first.window)
-            if #available(macOS 15.0, *), let scroll = scrollView(in: first.hostingView), let document = scroll.documentView {
-                checks["longOutputFollowsBottom"] = scroll.documentVisibleRect.maxY >= document.bounds.height - 25
-                let bottomOffset = scroll.documentVisibleRect.minY
-                scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, bottomOffset - 600)))
-                scroll.reflectScrolledClipView(scroll.contentView)
-                try? await Task.sleep(for: .milliseconds(150))
-                checks["readingOlderTextPausesFollowing"] = scroll.documentVisibleRect.minY < bottomOffset - 100 && !first.model.autoScroll
-                let offset = scroll.documentVisibleRect.minY
-                first.model.output += "\n\n新增流式段落"
-                try? await Task.sleep(for: .milliseconds(150))
-                checks["newOutputPreservesReadingPosition"] = abs(scroll.documentVisibleRect.minY - offset) < 2
-                scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, document.bounds.height - scroll.contentView.bounds.height)))
-                scroll.reflectScrolledClipView(scroll.contentView)
-                try? await Task.sleep(for: .milliseconds(150))
-                checks["returnToBottomResumesFollowing"] = first.model.autoScroll
-            } else if #available(macOS 15.0, *) { checks["nativeScrollViewPresent"] = false }
-            if let textView = stickyTextView(in: first.hostingView), let scroll = scrollView(in: first.hostingView) {
-                let before = textView.renderedText as NSString
-                let firstParagraph = before.range(of: "段落 1：用于检查长文本滚动。")
-                let secondParagraph = before.range(of: "段落 2")
-                if firstParagraph.location != NSNotFound && secondParagraph.location != NSNotFound {
-                    let prefix = NSRange(location: firstParagraph.location,
-                                         length: NSMaxRange(secondParagraph) - firstParagraph.location)
-                    textView.setSelectedRange(prefix)
-                    try? await Task.sleep(for: .milliseconds(80))
-                    let selectedBefore = try? await textView.selectionSnapshot()
-                    checks["selectingTextPausesFollowing"] = !first.model.autoScroll
-                    let offset = scroll.documentVisibleRect.minY
-                    first.model.output += "\n\n保留正在选中的段落。"
-                    try? await Task.sleep(for: .milliseconds(150))
-                    checks["streamingPreservesCrossParagraphSelection"] = textView.selectedRange() == prefix &&
-                        textView.selectedText == selectedBefore && selectedBefore?.contains("段落 1") == true &&
-                        selectedBefore?.contains("段落 2") == true
-                    checks["streamingSelectionPreservesReadingPosition"] = abs(scroll.documentVisibleRect.minY - offset) < 2
-                    textView.setSelectedRange(NSRange(location: 0, length: 0))
-                    try? await Task.sleep(for: .milliseconds(80))
-                } else { checks["streamingPreservesCrossParagraphSelection"] = false }
-                first.window?.makeFirstResponder(textView)
-            }
-            first.model.output = "## 标题\n\n便签中的 **新选区 🌍**，不是原始输入。"
-            try? await Task.sleep(for: .milliseconds(150))
-            first.window?.makeKeyAndOrderFront(nil)
-            if let textView = stickyTextView(in: first.hostingView) {
-                first.window?.makeFirstResponder(textView)
-                let selected = "新选区 🌍"
-                textView.setSelectedRange((textView.renderedText as NSString).range(of: selected))
-                try? await Task.sleep(for: .milliseconds(80))
-                var captured: StickyWindow?
-                var triggerFailure: String?
-                var requestSources: [String] = []
-                var probe = Preset.defaults[2]
-                probe.shortcut = .init(keyCode: 79, modifiers: UInt32(cmdKey | optionKey | controlKey | shiftKey), label: "Test F18")
-                hotKeys.onInvoke = { invocation in
-                    self.beginTrigger(invocation, readKey: { "local-fixture-key" }, start: { sticky, _, _ in
-                        captured = sticky
-                        requestSources.append(sticky.model.source)
-                        sticky.model.output = "链式处理结果"
-                    }, failure: { triggerFailure = $0 })
-                }
-                do {
-                    try hotKeys.register([probe])
-                    dispatchHotKeyEvent(index: 1)
-                    let started = await waitFor { captured != nil || triggerFailure != nil }
-                    checks["stickySelectionStartsNewNoteViaCarbon"] = started && captured?.model.source == selected &&
-                        captured?.model.source != first.model.source && captured?.model.preset.id == probe.id && stickies.count == 3
-                    checks["stickySelectionUsesRenderedUnicodeText"] = requestSources == [selected] && !selected.contains("**")
-                    if let chained = captured {
-                        chained.model.retry?()
-                        checks["chainedRetryKeepsSelectedInput"] = requestSources == [selected, selected]
-                        snapshot(chained.window, name: "chained-sticky-preview.png")
-                        chained.window?.close()
-                    }
-                    captured = nil; triggerFailure = nil
-                    first.window?.makeKeyAndOrderFront(nil)
-                    first.window?.makeFirstResponder(textView)
-                    textView.setSelectedRange(NSRange(location: 0, length: 0))
-                    try? await Task.sleep(for: .milliseconds(80))
-                    dispatchHotKeyEvent(index: 1)
-                    _ = await waitFor { triggerFailure != nil || self.stickies.values.contains { $0.model.awaitingInput } }
-                    let draft = stickies.values.first { $0.model.awaitingInput }
-                    checks["emptyStickySelectionOpensDraftWithoutReusingInput"] = triggerFailure == nil && captured == nil &&
-                        draft?.model.source.isEmpty == true && draft?.model.draft.isEmpty == true && stickies.count == 3
-                    draft?.window?.close()
-                    first.window?.makeKeyAndOrderFront(nil)
-                    first.window?.makeFirstResponder(textView)
-                    textView.setSelectedRange((textView.renderedText as NSString).range(of: " "))
-                    try? await Task.sleep(for: .milliseconds(80))
-                    triggerFailure = nil
-                    dispatchHotKeyEvent(index: 1)
-                    _ = await waitFor { triggerFailure != nil || self.stickies.values.contains { $0.model.awaitingInput } }
-                    let whitespaceDraft = stickies.values.first { $0.model.awaitingInput }
-                    checks["whitespaceStickySelectionOpensEmptyDraft"] = triggerFailure == nil && captured == nil &&
-                        whitespaceDraft?.model.source.isEmpty == true && requestSources == [selected, selected]
-                    whitespaceDraft?.window?.close()
-                    previewSettings.makeKeyAndOrderFront(nil)
-                    checks["settingsDoNotRouteAsStickySelection"] = (try? localStickySelection()) == nil
-                } catch { checks["stickySelectionStartsNewNoteViaCarbon"] = false }
-                try? hotKeys.register([]); hotKeys.onInvoke = nil
-                first.window?.makeKeyAndOrderFront(nil)
-                first.window?.makeFirstResponder(textView)
-            } else { checks["stickySelectionStartsNewNoteViaCarbon"] = false }
-            first.model.output = "短结果"
-            try? await Task.sleep(for: .milliseconds(150))
-            checks["shorterResultShrinksWindow"] = first.window?.frame.height == StickyWindow.minimumHeight
-            if let window = first.window,
-               let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                             windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) {
-                NSApp.postEvent(escape, atStart: false)
-                checks["escapeClosesFocusedPanel"] = await waitFor { self.stickies.count == 1 }
-            } else { checks["escapeClosesFocusedPanel"] = false }
-            previewSettings.close()
-            closeAll()
-            var report: [String: Any] = checks
-            report["macOS"] = ProcessInfo.processInfo.operatingSystemVersionString
-            report["closeRemovesPanels"] = stickies.isEmpty
-            report["passed"] = checks.values.allSatisfy { $0 } && stickies.isEmpty
-            if let reportURL, let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
-                try? data.write(to: reportURL)
-            }
-            NSApp.terminate(nil)
-        }
-    }
-
     private func snapshot(_ window: NSWindow?, name: String, includeFrame: Bool = false) {
         guard let view = includeFrame ? window?.contentView?.superview : window?.contentView,
               let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds),
@@ -1256,12 +934,6 @@ extension AppDelegate {
             typealias Action = @convention(c) (AnyObject, Selector) -> ObjCBool
             return unsafeBitCast(object.method(for: selector), to: Action.self)(object, selector).boolValue
         }
-        func setAccessibilityFocused(_ focused: Bool) {
-            let selector = NSSelectorFromString("setAccessibilityFocused:")
-            guard object.responds(to: selector) else { return }
-            typealias Focus = @convention(c) (AnyObject, Selector, ObjCBool) -> Void
-            unsafeBitCast(object.method(for: selector), to: Focus.self)(object, selector, ObjCBool(focused))
-        }
         func accessibilityFrame() -> NSRect {
             let selector = NSSelectorFromString("accessibilityFrame")
             guard object.responds(to: selector) else { return .zero }
@@ -1283,11 +955,6 @@ extension AppDelegate {
             if let found = accessibilityElement(in: child, identifier: identifier) { return found }
         }
         return nil
-    }
-    private func recorderButton(in root: NSView?) -> RecorderButton? {
-        guard let root else { return nil }
-        if let recorder = root as? RecorderButton { return recorder }
-        return root.subviews.lazy.compactMap { self.recorderButton(in: $0) }.first
     }
     private func darkFieldHasSurface(_ window: NSWindow, identifier: String) -> Bool {
         guard let element = accessibilityElement(in: window, identifier: identifier),
@@ -1343,10 +1010,6 @@ extension AppDelegate {
         }
     }
 
-    private func stickyTextView(in view: NSView) -> StickyMarkdownWebView? {
-        if let textView = view as? StickyMarkdownWebView { return textView }
-        return view.subviews.lazy.compactMap { self.stickyTextView(in: $0) }.first
-    }
     private func scrollView(in view: NSView) -> NSScrollView? {
         if let scroll = view as? NSScrollView { return scroll }
         return view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
@@ -1362,7 +1025,6 @@ extension AppDelegate {
               let left = sample(148, 10), let right = sample(153, 10) else { return false }
         let difference = abs(top.redComponent - line.redComponent) + abs(top.greenComponent - line.greenComponent) + abs(top.blueComponent - line.blueComponent)
         let contrast = min(abs(top.redComponent - left.redComponent), abs(top.redComponent - right.redComponent))
-        print("sidebar divider samples", top.redComponent, line.redComponent, left.redComponent, right.redComponent)
         return top.alphaComponent > 0.98 && difference < 0.05 && contrast > 0.02
     }
     private func dispatchHotKeyEvent(index: Int, previousID: UInt32? = nil) {
@@ -1572,7 +1234,7 @@ extension AppDelegate {
                         if ["close", "manual", "manualSubmit"].contains(scenario) {
                             checks[label + ".observationEndedBeforeKeyReturned"] = observationEnds == 1
                         }
-                        if scenario == "rotateKey" { self.credentialRevision = UUID() }
+                        if scenario == "rotateKey" { self.credentialDidChange() }
                         if scenario == "editPreset" { self.store.configuration.presets[0].prompt += " (edited)" }
                         if scenario == "deletePreset" { self.store.configuration.presets.removeFirst() }
                         if scenario == "reasoning" { self.store.configuration.reasoningEffort = .high }

@@ -661,7 +661,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         model.editInput = { [weak self] in
             guard let self, !self.model.awaitingInput, !self.model.capturingSelection else { return }
             self.cancelOutputFocus()
-            let readingPosition = self.outputView(in: self.hostingView)?.readingPosition(following: self.model.autoScroll)
+            let readingPosition = self.outputView?.readingPosition(following: self.model.autoScroll)
             self.model.editResult(readingPosition: readingPosition)
             self.window?.makeKeyAndOrderFront(nil)
         }
@@ -728,18 +728,24 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         // needed for genuine overflow at the screen/window limit, never for growth.
         let overflows = contentHeight > height - StickyView.headerHeight - 1
         if model.contentOverflows != overflows { model.contentOverflows = overflows }
-        outputView(in: hostingView)?.hostLayoutDidChange(height: contentHeight)
+        outputView?.hostLayoutDidChange(height: contentHeight)
     }
     private func focusedOutput() throws -> StickyMarkdownWebView {
         guard let window, window.isKeyWindow,
-              let view = outputView(in: hostingView), view.isOutputFocused else {
+              let view = outputView, view.isOutputFocused else {
             throw AppError(.selectionSelectInNote)
         }
         return view
     }
-    private func outputView(in root: NSView) -> StickyMarkdownWebView? {
-        if let view = root as? StickyMarkdownWebView { return view }
-        return root.subviews.lazy.compactMap { self.outputView(in: $0) }.first
+    var outputView: StickyMarkdownWebView? {
+        func find(in root: NSView) -> StickyMarkdownWebView? {
+            if let view = root as? StickyMarkdownWebView { return view }
+            for child in root.subviews {
+                if let view = find(in: child) { return view }
+            }
+            return nil
+        }
+        return find(in: hostingView)
     }
     /// Reads only the active rendered selection, never the note's original input.
     func selectedOutputText() throws -> String {
@@ -788,7 +794,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         cancelOutputFocus()
         cancelSelectionCapture()
         pendingResize?.cancel(); pendingResize = nil
-        outputView(in: hostingView)?.dispose()
+        outputView?.dispose()
         model.closeSession(); onClose?()
     }
     func windowDidResize(_ notification: Notification) { (window as? StickyPanel)?.roundWindowFrame() }

@@ -201,6 +201,11 @@ extension L10n {
         case readingPermissionDetail = "reading.permissionDetail"
         case readingPermissionRequired = "reading.permissionRequired"
         case readingTitle = "reading.title"
+        case recoveryBackup = "recovery.backup"
+        case recoveryChanged = "recovery.changed"
+        case recoveryDetail = "recovery.detail"
+        case recoveryFailed = "recovery.failed"
+        case recoveryMenu = "recovery.menu"
 
         case selectionClipboardChanged = "selection.clipboardChanged"
         case selectionComposing = "selection.composing"

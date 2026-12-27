@@ -6,10 +6,6 @@ import ServiceManagement
     static func controller() -> LoginItemController {
         LoginItemController(manager: SystemLoginItemManager())
     }
-
-    static func disabledMockController() -> LoginItemController {
-        LoginItemController.preview()
-    }
 }
 
 @MainActor private final class SystemLoginItemManager: LoginItemManaging {
