@@ -28,21 +28,21 @@ import BigBangCore
             note.showWindow(nil)
             note.window?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            await pause(180)
+            _ = await waitFor {
+                note.outputView != nil && findScroll(in: note.hostingView)?.documentView != nil
+            }
             guard let window = note.window, let scroll = findScroll(in: note.hostingView),
-                  let text = findText(in: note.hostingView), let document = scroll.documentView else {
+                  let text = note.outputView, let document = scroll.documentView else {
                 checks[name + ".nativeViewsAvailable"] = false
                 note.window?.close()
                 continue
             }
             checks[name + ".nativeViewsAvailable"] = true
             checks[name + ".preferredScrollerStyleMatchesRequested"] = NSScroller.preferredScrollerStyle == style
-            await pause(100)
-            for _ in 0..<250 {
-                if text.ready && text.renderingComplete && text.renderedSource == note.model.output && text.renderedText.utf16.count >= 4 { break }
-                await pause(20)
+            checks[name + ".initialRendererReady"] = await waitFor(attempts: 264) {
+                text.renderingComplete && text.renderedSource == note.model.output && text.renderedText.utf16.count >= 4 &&
+                    abs(text.bounds.height - text.contentHeight) <= 1
             }
-            checks[name + ".initialRendererReady"] = text.ready && text.renderingComplete && text.renderedSource == note.model.output && text.renderedText.utf16.count >= 4
             guard checks[name + ".initialRendererReady"] == true else { window.close(); continue }
             checks[name + ".shortOutputHidesJumpToLatest"] = element(in: note.hostingView, identifier: "sticky.follow-latest") == nil
             let limit = min(StickyWindow.maximumHeight,
@@ -61,14 +61,16 @@ import BigBangCore
             }
             checks[name + ".pausedShortOutputHidesJumpToLatest"] = element(in: note.hostingView, identifier: "sticky.follow-latest") == nil
             note.model.output += "\n\n选择期间追加的短段落。"
-            await pause(100)
-            checks[name + ".growthPreservesNativeSelection"] = text.selectedRange() == selection &&
-                text.selectedText == selectedText
+            checks[name + ".growthPreservesNativeSelection"] = await waitFor {
+                text.renderingComplete && text.renderedSource == note.model.output &&
+                    abs(text.bounds.height - text.contentHeight) <= 1 &&
+                    text.selectedRange() == selection && text.selectedText == selectedText
+            }
             checks[name + ".selectionGrowthKeepsWidthAndOffset"] = abs(text.bounds.width - selectedWidth) <= 1 &&
                 abs(scroll.documentVisibleRect.minY - selectedOffset) <= 1
             text.setSelectedRange(NSRange(location: 0, length: 0))
             note.model.autoScroll = true
-            await pause(80)
+            checks[name + ".clearedSelectionBeforeGrowth"] = await waitFor { text.selectedRange().length == 0 }
             let recorder = Recorder(window: window, scroll: scroll, text: text)
             await recorder.refreshFirstGlyphInset()
             let baselineDOMInset = recorder.firstGlyphInset
@@ -130,20 +132,22 @@ import BigBangCore
             let bottom = scroll.documentVisibleRect.minY
             scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, bottom - 180)))
             scroll.reflectScrolledClipView(scroll.contentView)
-            await pause(120)
-            let olderOffset = scroll.documentVisibleRect.minY
             if #available(macOS 15.0, *) {
-                checks[name + ".readingOlderTextPausesFollowing"] = olderOffset < bottom - 100 && !note.model.autoScroll
+                checks[name + ".readingOlderTextPausesFollowing"] = await waitFor {
+                    scroll.documentVisibleRect.minY < bottom - 100 && !note.model.autoScroll
+                }
             } else {
                 // macOS 14 has no onScrollGeometryChange; its context-menu toggle
                 // controls following explicitly rather than detecting manual scrolling.
                 note.model.autoScroll = false
             }
+            let olderOffset = scroll.documentVisibleRect.minY
             checks[name + ".readingOlderTextShowsJumpToLatest"] = await waitFor {
                 guard let button = element(in: note.hostingView, identifier: "sticky.follow-latest") else { return false }
                 let buttonFrame = accessibilityFrame(button)
+                let viewport = window.convertToScreen(scroll.contentView.convert(scroll.contentView.bounds, to: nil))
                 return buttonFrame.width > 0 && buttonFrame.height > 0 && window.frame.contains(buttonFrame) &&
-                    accessibilityLabel(button) == "回到最新内容"
+                    !buttonFrame.intersects(viewport) && accessibilityLabel(button) == "回到最新内容"
             }
             checks[name + ".showingJumpToLatestKeepsGeometry"] = sameGeometry(window.frame, readingWindowFrame) &&
                 abs(scroll.contentView.bounds.width - readingViewportSize.width) <= 1 &&
@@ -197,9 +201,8 @@ import BigBangCore
                 "renderComplete": text.renderingComplete, "following": note.model.autoScroll]
             scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, resumedBottom - 180)))
             scroll.reflectScrolledClipView(scroll.contentView)
-            await pause(120)
             if #available(macOS 15.0, *) {
-                checks[name + ".readingOlderTextPausesAgainAfterJump"] = await waitFor {
+                checks[name + ".readingOlderTextPausesAgainAfterJump"] = await waitFor(attempts: 106) {
                     scroll.documentVisibleRect.minY < resumedBottom - 100 && !note.model.autoScroll
                 }
             } else {
@@ -212,15 +215,16 @@ import BigBangCore
                     "renderComplete": text.renderingComplete, "following": note.model.autoScroll]]
             scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, document.bounds.height - scroll.contentView.bounds.height)))
             scroll.reflectScrolledClipView(scroll.contentView)
-            await pause(120)
             if #available(macOS 15.0, *) {
-                checks[name + ".returningToBottomResumesFollowing"] = note.model.autoScroll
+                checks[name + ".returningToBottomResumesFollowing"] = await waitFor { note.model.autoScroll }
             } else {
                 note.model.autoScroll = true
             }
             note.model.output += "\n\n恢复底部跟随后继续输出。"
-            await pause(100)
-            checks[name + ".resumedFollowingReachesNewBottom"] = scroll.documentVisibleRect.maxY >= document.bounds.height - 25
+            checks[name + ".resumedFollowingReachesNewBottom"] = await waitFor {
+                text.renderingComplete && text.renderedSource == note.model.output &&
+                    scroll.documentVisibleRect.maxY >= document.bounds.height - 25
+            }
 
             // A live DOM selection must survive a pointer click on the overlay. Rendering
             // later chunks restores that selection and must not pause following again.
@@ -285,16 +289,19 @@ import BigBangCore
             // transition instead of merely replacing one already-short result.
             recorder.phase = "overflowBeforeShortening"
             note.model.output = longOutput
-            await pause(120)
+            checks[name + ".shorteningStartsFromOverflow"] = await waitFor {
+                text.renderingComplete && text.renderedSource == longOutput && abs(window.frame.height - limit) < 1 &&
+                    document.bounds.height > scroll.contentView.bounds.height + 100
+            }
             recorder.capture("stable")
-            checks[name + ".shorteningStartsFromOverflow"] = abs(window.frame.height - limit) < 1 &&
-                document.bounds.height > scroll.contentView.bounds.height + 100
             recorder.phase = "shortened"
             note.model.output = "短结果"
             note.model.running = false
-            await pause(150)
+            checks[name + ".shorteningRestoresMinimumHeight"] = await waitFor {
+                text.renderingComplete && text.renderedSource == "短结果" && abs(window.frame.height - StickyWindow.minimumHeight) < 1 &&
+                    abs(scroll.documentVisibleRect.minY) < 1
+            }
             recorder.capture("stable")
-            checks[name + ".shorteningRestoresMinimumHeight"] = abs(window.frame.height - StickyWindow.minimumHeight) < 1
             checks[name + ".shorteningRestoresTopAndNoScroller"] = abs(scroll.documentVisibleRect.minY) < 1 && recorder.samples.last?.scrollerVisible == false
             checks[name + ".shorteningHidesJumpToLatest"] = element(in: note.hostingView, identifier: "sticky.follow-latest") == nil
             recorder.stop()
@@ -353,7 +360,7 @@ import BigBangCore
             checks[prefix + "initialRenderReady"] = await stableReading(note)
             for cycle in 1...((["closePending", "diagram"] + focusRaces).contains(scenario) ? 1 : 2) {
                 let key = prefix + "cycle\(cycle)."
-                guard let text = findText(in: note.hostingView), let scroll = findScroll(in: note.hostingView),
+                guard let text = note.outputView, let scroll = findScroll(in: note.hostingView),
                       let document = scroll.documentView else { checks[key + "nativeViewsAvailable"] = false; break }
                 // The chart changes the final DOM text. Locate the target after its labels,
                 // rather than selecting an offset from the temporary pre-diagram DOM.
@@ -375,7 +382,13 @@ import BigBangCore
                     origin: NSPoint(x: 0, y: requestedTarget), size: scroll.contentView.bounds.size)).minY
                 scroll.contentView.scroll(to: NSPoint(x: 0, y: target))
                 scroll.reflectScrolledClipView(scroll.contentView)
-                await pause(160)
+                var positionSamples = 0
+                let positioned = await waitFor {
+                    let matches = bottomScenario ? scroll.documentVisibleRect.maxY >= document.bounds.height - 25 :
+                        abs(scroll.documentVisibleRect.minY - target) <= 2
+                    positionSamples = matches && text.selectedRange() == range ? positionSamples + 1 : 0
+                    return positionSamples >= 3
+                }
                 // A reader can deliberately pause while positioned at the bottom. Preserve
                 // that mode rather than inferring following solely from restored geometry.
                 if scenario == "bottomPaused" { note.model.autoScroll = false; await pause(80) }
@@ -383,7 +396,7 @@ import BigBangCore
                 let beforeClipBounds = NSStringFromRect(scroll.contentView.bounds)
                 let beforeDocumentHeight = document.bounds.height, beforeViewportHeight = scroll.contentView.bounds.height
                 let beforeSelection = (try? await text.selectionSnapshot()) ?? ""
-                checks[key + "startsWithUnicodeSelectionAndRequestedPosition"] = beforeSelection == "阅读🙂" &&
+                checks[key + "startsWithUnicodeSelectionAndRequestedPosition"] = positioned && beforeSelection == "阅读🙂" &&
                     text.selectedRange() == range && note.model.autoScroll == following &&
                     (bottomScenario ? scroll.documentVisibleRect.maxY >= document.bounds.height - 25 : abs(beforeOffset - target) <= 2)
                 let edited = element(in: note.hostingView, identifier: "sticky.arrow.uturn.backward").map(press) == true
@@ -428,7 +441,7 @@ import BigBangCore
                 }
                 let stable = await stableReading(note)
                 // Editing replaces the conditional Markdown subtree. Never inspect the old WK view.
-                guard let restoredText = findText(in: note.hostingView), let restoredScroll = findScroll(in: note.hostingView),
+                guard let restoredText = note.outputView, let restoredScroll = findScroll(in: note.hostingView),
                       let restoredDocument = restoredScroll.documentView else { checks[key + "restoredNativeViewsAvailable"] = false; break }
                 let afterOffset = restoredScroll.documentVisibleRect.minY
                 let afterSelection = (try? await restoredText.selectionSnapshot()) ?? ""
@@ -522,10 +535,10 @@ import BigBangCore
                 checks[prefix + "newSubmissionDoesNotReuseOldReadingPosition"] = submitted && rendered && starts == 2 && reads == 2 &&
                     note.model.source == "Replacement reading input" && note.model.autoScroll &&
                     abs(findScroll(in: note.hostingView)?.documentVisibleRect.minY ?? -100) <= 2 &&
-                    findText(in: note.hostingView)?.selectedRange().length == 0
+                    note.outputView?.selectedRange().length == 0
                 note.model.output = longOutput
                 _ = await stableReading(note)
-                if let text = findText(in: note.hostingView), let scroll = findScroll(in: note.hostingView) {
+                if let text = note.outputView, let scroll = findScroll(in: note.hostingView) {
                     let range = NSRange(location: 0, length: 4)
                     text.setSelectedRange(range)
                     _ = await waitFor { text.selectedRange() == range && !note.model.autoScroll }
@@ -536,14 +549,14 @@ import BigBangCore
                 let retryReady = await stableReading(note)
                 checks[prefix + "retryDoesNotReuseOldReadingPosition"] = retried && retryReady && starts == 3 && reads == 3 &&
                     note.model.autoScroll && abs(findScroll(in: note.hostingView)?.documentVisibleRect.minY ?? -100) <= 2 &&
-                    findText(in: note.hostingView)?.selectedRange().length == 0
+                    note.outputView?.selectedRange().length == 0
             }
         }
         return (checks, observations)
     }
     private static func diagramReady(_ note: StickyWindow) async -> Bool {
         for _ in 0..<250 {
-            if let text = findText(in: note.hostingView), text.ready,
+            if let text = note.outputView, text.ready,
                (try? await text.evaluate("""
                    (() => { const svg = document.querySelector('#markdown-root .diagram-rendered svg');
                    return document.fonts.status === 'loaded' && !!svg &&
@@ -557,7 +570,7 @@ import BigBangCore
     private static func stableReading(_ note: StickyWindow) async -> Bool {
         var previous: [CGFloat] = [], stable = 0
         return await waitFor {
-            guard !note.model.awaitingInput, let text = findText(in: note.hostingView),
+            guard !note.model.awaitingInput, let text = note.outputView,
                   let scroll = findScroll(in: note.hostingView), let document = scroll.documentView,
                   text.ready && text.renderingComplete && text.renderedSource == note.model.output else { return false }
             let geometry = [scroll.documentVisibleRect.minY, scroll.contentView.bounds.height, document.bounds.height,
@@ -567,8 +580,8 @@ import BigBangCore
             return stable >= 5
         }
     }
-    private static func waitFor(_ condition: () -> Bool) async -> Bool {
-        for _ in 0..<100 {
+    private static func waitFor(attempts: Int = 100, _ condition: () -> Bool) async -> Bool {
+        for _ in 0..<attempts {
             if condition() { return true }
             await pause(20)
         }
@@ -654,10 +667,6 @@ import BigBangCore
     private static func findScroll(in root: NSView) -> NSScrollView? {
         if let scroll = root as? NSScrollView { return scroll }
         return root.subviews.lazy.compactMap { findScroll(in: $0) }.first
-    }
-    private static func findText(in root: NSView) -> StickyMarkdownWebView? {
-        if let text = root as? StickyMarkdownWebView { return text }
-        return root.subviews.lazy.compactMap { findText(in: $0) }.first
     }
     private static func snapshot(_ window: NSWindow, reportURL: URL, name: String) -> Bool {
         guard let view = window.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }

@@ -9,11 +9,22 @@ import BigBangSelection
     @Published private(set) var availablePresets: [Preset] = []
     @Published private(set) var source: String
     @Published var draft = ""
+    @Published var reading = NoteReading()
+    @Published var destination: NoteDestination?
+    var openResult: ((UUID) -> Void)?
+    var openChild: ((NoteAction) throws -> Void)?
+    var recoverResult: (() -> Void)?
+    var confirmReplacement: (() -> Void)?
+    var beginQuestion: (() -> Void)?
+    var ask: (() -> Void)?
+    var continueResult: ((UUID, Bool) -> Void)?
+    var readingHeightChanged: ((CGFloat) -> Void)?
     @Published var captureHint: L10n.Key?
     @Published private(set) var awaitingInput: Bool
     @Published private(set) var capturingSelection: Bool
     var canSubmit: Bool { !capturingSelection && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @Published var output = ""
+    lazy var outputPasteboard = NSPasteboard.general
     @Published var state: L10n.Key = .statusPreparing
     @Published var running = false
     @Published var error: AppError?
@@ -37,10 +48,12 @@ import BigBangSelection
     var displayedState: String { L10n.string(capturingSelection ? .statusReading : state, language: language) }
     var displayedError: String? { error?.message(language: language) }
     var windowTitle: String { L10n.format(.noteTitle, displayedPresetName, language: language) }
-    var displayedPresetName: String {
+    var displayedPresetName: String { name(for: preset) }
+    func name(for preset: Preset) -> String {
+        if preset.id == reading.followUp?.preset.id { return L10n.string(.followUpTitle, language: language) }
         guard let builtIn = preset.builtIn else { return preset.name }
         guard AppLanguage.allCases.contains(where: { language in
-            Preset.defaults(for: language).contains { $0.builtIn == builtIn && $0.name == preset.name }
+            Preset.defaults(for: language).contains { $0.builtIn == builtIn && $0.name.utf8.elementsEqual(preset.name.utf8) }
         }) else { return preset.name }
         return Preset.defaults(for: language).first(where: { $0.builtIn == builtIn })?.name ?? preset.name
     }
@@ -52,6 +65,7 @@ import BigBangSelection
     var retry: (() -> Void)?
     var selectPreset: ((UUID) -> Void)?
     var close: (() -> Void)?
+    var escape: (() -> Void)?
     var pin: ((Bool) -> Void)?
     var contentHeightChanged: ((CGFloat) -> Void)?
     var outputAttached: ((StickyMarkdownWebView) -> Void)?
@@ -65,11 +79,16 @@ import BigBangSelection
         capturingSelection = false
     }
     func beginManualInput() { awaitingInput = true }
-    func acceptInput(_ text: String) {
+    func acceptInput(_ text: String, followUp: FollowUpInput? = nil) {
         captureHint = nil
         resultBeforeEditing = nil
         clearReadingRestoration()
+        let enabled = reading.enabled
+        reading = NoteReading()
+        reading.followUp = followUp
+        reading.setEnabled(enabled)
         source = text
+        draft = ""
         awaitingInput = false
     }
     func editResult(readingPosition: StickyReadingPosition? = nil) {
@@ -80,7 +99,8 @@ import BigBangSelection
                                             state: state, error: error, autoScroll: autoScroll,
                                             readingPosition: readingPosition)
         clearReadingRestoration()
-        draft = source
+        reading.dismissProblem()
+        draft = reading.followUp?.question ?? source
         output = ""
         error = nil
         autoScroll = true
@@ -101,6 +121,10 @@ import BigBangSelection
         awaitingInput = false
         resultBeforeEditing = nil
     }
+    func restorePosition(_ position: StickyReadingPosition?) {
+        restoredReadingPosition = position
+        preserveRestoredFollowing = position != nil && !autoScroll
+    }
     func clearReadingRestoration() {
         restoredReadingPosition = nil
         preserveRestoredFollowing = false
@@ -109,9 +133,18 @@ import BigBangSelection
         availablePresets = presets
         if let current = presets.first(where: { $0.id == preset.id }) { preset = current }
     }
+    /// A question belongs to this input even before a response is cached.
+    /// It is never offered as a global command or a target in another note.
+    func inputPresets(_ saved: [Preset]) -> [Preset] {
+        guard var question = reading.followUp?.preset else { return saved }
+        question.name = name(for: question)
+        return saved + [question]
+    }
     func usePreset(_ preset: Preset) { self.preset = preset }
     func start(configuration: Configuration, key: String) {
         clearReadingRestoration()
+        reading.generatedBy = preset
+        reading.modelName = preset.effectiveModel(in: configuration)
         language = configuration.language
         autoScroll = true
         contentOverflows = false
@@ -124,11 +157,15 @@ import BigBangSelection
                 case .delta(let text):
                     if self.output.isEmpty { self.state = .statusGenerating }
                     self.output += text
-                case .completed: self.running = false; self.state = .statusCompleted
+                case .completed:
+                    self.reading.completed()
+                    self.running = false
+                    self.state = .statusCompleted
                 case .failed(let message): self.running = false; self.state = .statusFailed; self.error = message
                 }
             }
             if let cached {
+                reading.completed()
                 output = cached
                 running = false
                 state = .statusCached
@@ -138,6 +175,8 @@ import BigBangSelection
     func closeSession() {
         stop()
         ModelCache.shared.close(note: cacheScope)
+        reading = NoteReading()
+        resultBeforeEditing = nil
     }
     func stop() { ModelCache.shared.cancel(note: cacheScope); running = false; state = .statusStopped }
 }
@@ -150,6 +189,9 @@ struct StickyView: View {
     @State private var copied = false
     @State private var copyFeedback: Task<Void, Never>?
     @State private var errorRevealRequest = UUID()
+    private var showsReadingBar: Bool {
+        !model.awaitingInput && !model.capturingSelection && !model.source.isEmpty && model.submit != nil
+    }
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 3) {
@@ -180,10 +222,14 @@ struct StickyView: View {
                     .accessibilityIdentifier("sticky.error-state")
                 }
                 Spacer(minLength: 4)
+                if !showsReadingBar || model.reading.asking { JumpToLatest(model: model) }
                 icon(copied ? "checkmark" : "doc.on.doc", help: copied ? .noteCopied : .menuCopy) {
                     guard !clipboardAccess.isBusy else { return }
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(model.output, forType: .string)
+                    model.outputPasteboard.clearContents()
+                    guard model.outputPasteboard.setString(model.output, forType: .string) else {
+                        copied = false
+                        return
+                    }
                     copied = true
                     copyFeedback?.cancel()
                     copyFeedback = Task { @MainActor in
@@ -192,11 +238,13 @@ struct StickyView: View {
                     }
                 }.disabled(model.output.isEmpty || clipboardAccess.isBusy)
                 if !model.awaitingInput && !model.capturingSelection {
-                    icon("arrow.uturn.backward", help: .noteEditInput) { model.editInput?() }.disabled(model.editInput == nil)
+                    icon("arrow.uturn.backward", help: model.reading.isFollowUp ? .followUpEdit : .noteEditInput) {
+                        model.editInput?()
+                    }.disabled(model.editInput == nil || model.reading.asking)
                     if model.running {
                         icon("stop.fill", help: .noteStop) { model.stop() }
                     } else {
-                        icon("arrow.clockwise", help: .noteRetry) { model.retry?() }.disabled(model.retry == nil)
+                        icon("arrow.clockwise", help: .noteRetry) { model.retry?() }.disabled(model.retry == nil || model.reading.asking)
                     }
                 }
                 icon(model.pinned ? "pin.fill" : "pin", help: model.pinned ? .noteUnpin : .notePin, selected: model.pinned) {
@@ -207,9 +255,17 @@ struct StickyView: View {
             Rectangle().fill(Color(nsColor: colorScheme == .dark ? .white : .black).opacity(colorScheme == .dark ? 0.16 : 0.13))
                 .frame(height: 1).padding(.horizontal, 18)
                 .accessibilityHidden(true).allowsHitTesting(false)
+            Group {
+                if showsReadingBar {
+                    NoteReadingBar(model: model)
+                } else {
+                    Color.clear.frame(height: 0)
+                }
+            }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { model.readingHeightChanged?($0) }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 0) {
                         if model.awaitingInput {
                             StickyInputView(model: model)
                         } else if model.output.isEmpty && model.error == nil {
@@ -218,10 +274,12 @@ struct StickyView: View {
                         } else if !model.output.isEmpty {
                             StickyMarkdownView(text: model.output, dark: colorScheme == .dark, language: model.language,
                                                onSelection: { model.preserveRestoredFollowing = false; model.autoScroll = false },
-                                               close: { model.close?() }, toggleFollowing: { model.autoScroll.toggle() },
+                                               close: { model.escape?() }, toggleFollowing: { model.autoScroll.toggle() },
                                                following: model.autoScroll, readingPosition: model.restoredReadingPosition,
                                                onUserScroll: { model.preserveRestoredFollowing = false },
-                                               onWindowAttached: { model.outputAttached?($0) })
+                                               onWindowAttached: { model.outputAttached?($0) },
+                                               allowsRemoteImages: model.reading.allowsRemoteImages,
+                                               documentID: model.reading.revision)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         if let error = model.displayedError {
@@ -230,12 +288,13 @@ struct StickyView: View {
                                 .textSelection(.enabled)
                                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                                 .background(.red.opacity(0.06), in: RoundedRectangle(cornerRadius: MacAppDesignTokens.controlRadius))
+                                .padding(.top, 12)
                                 .accessibilityIdentifier("sticky.error-detail")
                                 .id("error")
                         }
-                        // Leave the error readable above the floating follow button.
-                        Color.clear.frame(height: model.error == nil ? 1 : 44).id("end")
-                    }.padding(.horizontal, 18).padding(.bottom, 18).padding(.top, 12)
+                        // Include bottom padding in the scroll target so following lands at the true bottom.
+                        Color.clear.frame(height: showsReadingBar ? 14 : 31).id("end")
+                    }.padding(.horizontal, 18).padding(.top, showsReadingBar ? 9 : 12)
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { model.contentHeightChanged?($0) }
                 }
                 // Until the panel reaches its height limit, a layout pass can briefly
@@ -259,24 +318,7 @@ struct StickyView: View {
                     model.preserveRestoredFollowing = true
                     proxy.scrollTo("error", anchor: .top)
                 }
-                .overlay(alignment: .bottom) {
-                    if model.contentOverflows && !model.autoScroll && !model.awaitingInput && !model.output.isEmpty {
-                        Button {
-                            model.autoScroll = true
-                            proxy.scrollTo("end", anchor: .bottom)
-                        } label: {
-                            Label(L10n.string(.noteJumpToLatest, language: model.language), systemImage: "arrow.down")
-                                .font(.system(size: 12, weight: .medium))
-                                .padding(.horizontal, 4).padding(.vertical, 2)
-                        }
-                        .buttonStyle(.bordered).controlSize(.small)
-                        .background(.regularMaterial, in: Capsule())
-                        .clipShape(Capsule())
-                        .help(L10n.string(.noteFollowOutput, language: model.language))
-                        .accessibilityIdentifier("sticky.follow-latest")
-                        .padding(.bottom, 12)
-                    }
-                }
+
             }
         }.foregroundStyle(.primary)
             .onChange(of: model.running) { _, running in
@@ -307,6 +349,7 @@ private struct StickyInputView: View {
     @ObservedObject private var clipboardAccess = ClipboardAccessGate.shared
     @Environment(\.colorScheme) private var colorScheme
     @State private var inputFocused = true
+    @State private var showAttachments = false
     private var palette: SettingsPalette { .init(dark: colorScheme == .dark) }
     private var editorFocus: Binding<Bool> {
         Binding(get: { inputFocused }, set: { inputFocused = $0 })
@@ -314,10 +357,21 @@ private struct StickyInputView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            let prompt = L10n.string(model.captureHint ?? .inputPlaceholder, language: model.language)
-            Text(prompt)
-                .font(.system(size: 12)).foregroundStyle(palette.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            let prompt = L10n.string(model.captureHint ?? (model.reading.isFollowUp ? .followUpEditHint : .inputPlaceholder),
+                                     language: model.language)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(prompt)
+                    .font(.system(size: 12)).foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let destination = model.destination {
+                    NoteDestinationLabel(destination: destination, preset: model.preset)
+                }
+            }
+            if let followUp = model.reading.followUp {
+                DisclosureGroup(L10n.string(.followUpMaterial, language: model.language), isExpanded: $showAttachments) {
+                    NoteSourceView(model: model, input: followUp, includeQuestion: false)
+                }.font(.system(size: 12))
+            }
             SettingsTextEditor(text: $model.draft, focused: editorFocus, palette: palette,
                                label: prompt,
                                identifier: "sticky.input", onSubmit: { model.submit?() })
@@ -351,10 +405,10 @@ private struct StickyInputView: View {
                 Button { model.submit?() } label: {
                     HStack(spacing: 8) {
                         Text(L10n.string(.inputSubmit, language: model.language))
-                        Text("⌘↩").foregroundStyle(palette.secondary)
+                        Text("⌘↩").opacity(0.8)
                     }.font(.system(size: 12, weight: .medium))
                 }
-                .buttonStyle(.bordered).controlSize(.large).tint(palette.accent)
+                .buttonStyle(.borderedProminent).controlSize(.large).fixedSize()
                 .disabled(!model.canSubmit)
                 .help(L10n.string(.inputSubmitHint, language: model.language))
                 .accessibilityLabel(L10n.string(.inputSubmit, language: model.language))
@@ -386,7 +440,8 @@ private struct StickyPresetPicker: NSViewRepresentable {
     func updateNSView(_ button: NSPopUpButton, context: Context) {
         let coordinator = context.coordinator
         let editing = model.awaitingInput || model.capturingSelection
-        let enabled = model.selectPreset != nil && !model.availablePresets.isEmpty
+        let canReturnToQuestion = model.reading.followUp.map { $0.preset.id != model.preset.id } ?? false
+        let enabled = !model.reading.asking && model.selectPreset != nil && (!model.availablePresets.isEmpty || canReturnToQuestion)
         // Streaming output does not change the popup. Compare Swift values before
         // bridging menu items, titles and UUIDs through AppKit.
         guard coordinator.presets != model.availablePresets || coordinator.current != model.preset ||
@@ -395,13 +450,15 @@ private struct StickyPresetPicker: NSViewRepresentable {
         coordinator.current = model.preset
         coordinator.language = model.language
         coordinator.editing = editing
-        let index = model.availablePresets.firstIndex { $0.id == model.preset.id }
+        var presets = model.inputPresets(model.availablePresets)
+        let index = presets.firstIndex { $0.id == model.preset.id }
         // Keep a deleted current preset visible until the user chooses another one.
-        let presets = index == nil ? [model.preset] + model.availablePresets : model.availablePresets
+        if index == nil { presets.insert(model.preset, at: 0) }
+        presets[index ?? 0].name = model.displayedPresetName
         button.removeAllItems()
-        for preset in presets {
+        for preset in PresetChoice.choices(presets, showShortcuts: false) {
             let current = preset.id == model.preset.id
-            let item = NSMenuItem(title: current ? model.displayedPresetName : preset.name, action: nil, keyEquivalent: "")
+            let item = NSMenuItem(title: preset.title, action: nil, keyEquivalent: "")
             item.representedObject = preset.id
             item.isEnabled = !current || index != nil
             button.menu?.addItem(item)
@@ -500,6 +557,18 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    var onEscape: (() -> Void)?
+    override func sendEvent(_ event: NSEvent) {
+        // Leave composition and its candidate panel to the native input method.
+        if isKeyWindow, event.type == .keyDown, event.keyCode == 53,
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+           (firstResponder as? NSTextInputClient)?.hasMarkedText() != true, let onEscape {
+            if !event.isARepeat { onEscape() }
+            return
+        }
+        super.sendEvent(event)
+    }
+
     override func performClose(_ sender: Any?) { close() }
 
     override func close() {
@@ -551,8 +620,11 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
     let model: StickyModel
     let hostingView: NSHostingView<StickyView>
     var onClose: (() -> Void)?
+    private var readingHeight: CGFloat = 0
+    private var documentHeight: CGFloat = 0
     private var pendingResize: Task<Void, Never>?
     private var outputFocusRequest: UUID?
+    var queryingResultSelection = false
     private weak var outputFocusResponder: NSResponder?
     var cancelCapture: (() -> Void)?
     var endSourceObservation: (() -> Void)?
@@ -585,16 +657,17 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         super.init(window: panel)
         panel.delegate = self
         model.close = { [weak self] in self?.window?.close() }
+        model.escape = { [weak self] in self?.handleEscape() }
+        panel.onEscape = model.escape
         model.pin = { [weak panel] value in panel?.level = value ? .floating : .normal }
         model.outputAttached = { [weak self] view in self?.restoreOutputFocus(in: view) }
         model.contentHeightChanged = { [weak self] height in
-            guard let self else { return }
-            self.pendingResize?.cancel()
-            self.pendingResize = Task { @MainActor [weak self] in
-                await Task.yield()
-                guard !Task.isCancelled else { return }
-                self?.resizeForOutput(height)
-            }
+            self?.documentHeight = height
+            self?.scheduleResize()
+        }
+        model.readingHeightChanged = { [weak self] height in
+            self?.readingHeight = height
+            self?.scheduleResize()
         }
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
@@ -610,35 +683,51 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         window?.title = model.windowTitle
     }
     func updateConfiguration(_ configuration: Configuration) {
+        model.reading.setEnabled(configuration.resultCache != .off)
+        model.destination = NoteDestination(configuration)
         model.updatePresets(configuration.presets)
         setLanguage(to: configuration.language)
     }
     /// Retry, edited submissions and preset selection use the latest saved service settings.
     func configureProcessing(configuration: @escaping () -> Configuration,
+                             credentialRevision: @escaping () -> UUID? = { nil },
                              readKey: @escaping () throws -> String,
                              start: @escaping @MainActor (StickyWindow, Configuration, String) -> Void = {
                                  $0.model.start(configuration: $1, key: $2)
                              }) {
-        func restart(_ sticky: StickyWindow, preset: Preset, configuration: Configuration, input: String? = nil) {
+        func restart(_ sticky: StickyWindow, preset: Preset, configuration: Configuration, input: String? = nil,
+                     discard: Bool = false) {
+            let model = sticky.model
             do {
+                let current = input == nil ? model.resultSnapshot(position: sticky.readingPosition()) : nil
+                let editedQuestion: FollowUpInput?
                 if let input {
                     guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                     guard input.utf8.count <= SelectionCapture.maximumInputBytes else {
                         throw AppError(.inputTooLarge)
                     }
+                    editedQuestion = try model.reading.followUp?.replacingQuestion(with: input)
+                } else {
+                    guard discard || model.reading.canReplace(current, with: preset.id) else { return }
+                    editedQuestion = nil
                 }
-                let key = try readKey()
                 try configuration.validate()
+                let key = try readKey()
+                try ModelRequest.validateAPIKey(key)
                 guard !configuration.requiresAPIKey || !key.isEmpty else {
                     throw AppError(.apiKeyRequired)
                 }
-                sticky.model.stop()
-                sticky.model.clearReadingRestoration()
-                if let input { sticky.model.acceptInput(input) }
-                sticky.model.usePreset(preset)
+                guard input != nil || model.reading.transition(from: current, to: preset.id, discard: discard) else { return }
+                model.stop()
+                model.clearReadingRestoration()
+                if let input { model.acceptInput(editedQuestion?.text ?? input, followUp: editedQuestion) }
+                model.usePreset(preset)
                 sticky.setLanguage(to: configuration.language)
                 start(sticky, configuration, key)
-            } catch { sticky.model.error = AppError(catching: error) }
+            } catch {
+                let problem = AppError(catching: error)
+                model.error = problem.key == .inputTooLarge && model.reading.isFollowUp ? AppError(.followUpTooLarge) : problem
+            }
         }
         model.submit = { [weak self] in
             guard let self, self.model.awaitingInput, !self.model.capturingSelection else { return }
@@ -649,46 +738,100 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
             let preset = latest.presets.first { $0.id == self.model.preset.id } ?? self.model.preset
             restart(self, preset: preset, configuration: latest, input: self.model.draft)
         }
-        model.retry = { [weak self] in
-            guard let self, !self.model.awaitingInput, !self.model.capturingSelection else { return }
-            self.cancelOutputFocus()
+        func replace(_ sticky: StickyWindow, _ action: NoteReading.Replacement, discard: Bool = false) {
+            let model = sticky.model
+            guard !model.reading.asking, !model.awaitingInput, !model.capturingSelection else { return }
+            sticky.cancelOutputFocus()
+            model.reading.dismissProblem()
             let latest = configuration()
-            let preset = latest.presets.first { $0.id == self.model.preset.id } ?? self.model.preset
-            self.model.retrying = true
-            defer { self.model.retrying = false }
-            restart(self, preset: preset, configuration: latest)
+            switch action {
+            case .retry:
+                let preset = latest.presets.first { $0.id == model.preset.id } ?? model.preset
+                model.retrying = true
+                defer { model.retrying = false }
+                restart(sticky, preset: preset, configuration: latest, discard: discard)
+            case .select(let id):
+                guard id != model.preset.id else { return }
+                if let saved = model.reading.saved.first(where: { $0.id == id }) {
+                    model.showSaved(saved, position: sticky.readingPosition(), discard: discard)
+                    sticky.setLanguage(to: model.language)
+                } else if let preset = model.inputPresets(latest.presets).first(where: { $0.id == id }) {
+                    restart(sticky, preset: preset, configuration: latest, discard: discard)
+                }
+            }
+        }
+        model.retry = { [weak self] in if let self { replace(self, .retry) } }
+        model.openResult = { [weak self] id in
+            guard let self, self.model.reading.saved.contains(where: { $0.id == id }) else { return }
+            replace(self, .select(id))
+        }
+        model.confirmReplacement = { [weak self] in
+            guard let self, let action = self.model.reading.blocked else { return }
+            replace(self, action, discard: true)
         }
         model.editInput = { [weak self] in
-            guard let self, !self.model.awaitingInput, !self.model.capturingSelection else { return }
+            guard let self, !self.model.reading.asking, !self.model.awaitingInput, !self.model.capturingSelection else { return }
             self.cancelOutputFocus()
-            let readingPosition = self.outputView?.readingPosition(following: self.model.autoScroll)
-            self.model.editResult(readingPosition: readingPosition)
+            self.model.editResult(readingPosition: self.readingPosition() ?? self.model.restoredReadingPosition)
             self.window?.makeKeyAndOrderFront(nil)
         }
         model.cancelEdit = { [weak self] in
             guard let self, self.model.canReturnToResult else { return }
-            self.cancelOutputFocus()
-            if let window = self.window, window.isKeyWindow {
-                self.outputFocusRequest = UUID()
-                self.outputFocusResponder = window.firstResponder
-            }
+            self.prepareOutputFocus()
             self.model.restoreResult()
             if self.model.output.isEmpty { self.cancelOutputFocus() }
             self.setLanguage(to: self.model.language)
         }
         model.selectPreset = { [weak self] id in
-            guard let self, id != self.model.preset.id else { return }
+            guard let self, !self.model.reading.asking, id != self.model.preset.id else { return }
             self.cancelOutputFocus()
             let latest = configuration()
-            guard let preset = latest.presets.first(where: { $0.id == id }) else { return }
+            guard let preset = self.model.inputPresets(latest.presets).first(where: { $0.id == id }) else { return }
             if self.model.awaitingInput || self.model.capturingSelection {
                 self.model.usePreset(preset)
                 self.setLanguage(to: latest.language)
             } else {
-                restart(self, preset: preset, configuration: latest)
+                replace(self, .select(id))
             }
         }
+        configureReading(configuration: configuration, credentialRevision: credentialRevision)
         updateConfiguration(configuration())
+    }
+    /// Editing detaches the web view. Both commands and native checks must
+    /// resolve the currently mounted document, never a previously displayed tab.
+    var outputView: StickyMarkdownWebView? {
+        func find(in root: NSView) -> StickyMarkdownWebView? {
+            if let view = root as? StickyMarkdownWebView { return view }
+            for child in root.subviews {
+                if let view = find(in: child) { return view }
+            }
+            return nil
+        }
+        return find(in: hostingView)
+    }
+    func readingPosition() -> StickyReadingPosition? {
+        guard let view = outputView, view.isShowing(documentID: model.reading.revision) else { return nil }
+        return view.readingPosition(following: model.autoScroll)
+    }
+    private func handleEscape() {
+        if model.reading.asking {
+            prepareOutputFocus()
+            model.reading.cancelQuestion()
+            if let view = outputView { restoreOutputFocus(in: view) }
+            else { cancelOutputFocus() }
+        } else if model.canReturnToResult {
+            model.cancelEdit?()
+        } else if model.reading.problem != nil {
+            model.reading.dismissProblem()
+        } else {
+            window?.close()
+        }
+    }
+    private func prepareOutputFocus() {
+        cancelOutputFocus()
+        guard let window, window.isKeyWindow else { return }
+        outputFocusRequest = UUID()
+        outputFocusResponder = window.firstResponder
     }
     private func cancelOutputFocus() {
         outputFocusRequest = nil
@@ -702,7 +845,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
             guard let self, self.outputFocusRequest == request, let view else { return }
             let expectedResponder = self.outputFocusResponder
             self.cancelOutputFocus()
-            guard !self.model.awaitingInput, let window = self.window,
+            guard !self.model.awaitingInput, !self.model.reading.asking, let window = self.window,
                   window.isVisible, window.isKeyWindow, view.window === window,
                   (window as? StickyPanel)?.textEditorFocus.allowsFocus == true else { return }
             // Removing the input editor naturally leaves the panel as responder.
@@ -712,12 +855,19 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
             window.makeFirstResponder(view)
         }
     }
+    private func scheduleResize() {
+        pendingResize?.cancel()
+        pendingResize = Task { @MainActor [weak self] in
+            await Task.yield()
+            guard !Task.isCancelled, let self else { return }
+            self.resizeForOutput(self.documentHeight)
+        }
+    }
     private func resizeForOutput(_ contentHeight: CGFloat) {
         guard let window else { return }
         let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
         let limit = min(Self.maximumHeight, max(Self.minimumHeight, visible.height - 40))
-        let height = min(limit, max(Self.minimumHeight, ceil(contentHeight + StickyView.headerHeight + 1)))
-        if CommandLine.arguments.contains("--smoke-test") { print("resize", contentHeight, visible.height, height) }
+        let height = min(limit, max(Self.minimumHeight, ceil(contentHeight + readingHeight + StickyView.headerHeight + 1)))
         if abs(window.frame.height - height) > 0.5 {
             var frame = window.frame
             frame.origin.y = max(visible.minY, min(frame.maxY - height, visible.maxY - height))
@@ -726,36 +876,25 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         }
         // Publish scrolling only after the panel has its final size. Scrolling is
         // needed for genuine overflow at the screen/window limit, never for growth.
-        let overflows = contentHeight > height - StickyView.headerHeight - 1
+        let overflows = contentHeight > height - readingHeight - StickyView.headerHeight - 1
         if model.contentOverflows != overflows { model.contentOverflows = overflows }
         outputView?.hostLayoutDidChange(height: contentHeight)
     }
     private func focusedOutput() throws -> StickyMarkdownWebView {
         guard let window, window.isKeyWindow,
-              let view = outputView, view.isOutputFocused else {
+              let view = outputView, view.isOutputFocused, view.documentID == model.reading.revision else {
             throw AppError(.selectionSelectInNote)
         }
         return view
     }
-    var outputView: StickyMarkdownWebView? {
-        func find(in root: NSView) -> StickyMarkdownWebView? {
-            if let view = root as? StickyMarkdownWebView { return view }
-            for child in root.subviews {
-                if let view = find(in: child) { return view }
-            }
-            return nil
-        }
-        return find(in: hostingView)
-    }
     /// Reads only the active rendered selection, never the note's original input.
-    func selectedOutputText() throws -> String {
-        try validateSelection(focusedOutput().selectedText)
-    }
     /// Production hotkeys take a fresh DOM snapshot to avoid selection IPC races.
     func selectedOutputTextSnapshot() async throws -> String {
         let view = try focusedOutput()
+        let revision = model.reading.revision
         let selected = try await view.selectionSnapshot()
-        guard view.window === window, window?.isKeyWindow == true, view.isOutputFocused else {
+        guard view.window === window, window?.isKeyWindow == true, view.isOutputFocused,
+              revision == model.reading.revision, view.documentID == revision else {
             throw SelectionCaptureError.focusChanged
         }
         return try validateSelection(selected)

@@ -8,21 +8,37 @@ import AppKit
     override var canBecomeMain: Bool { false }
 }
 
-/// Hide only the AX selection surface in copy-only mode. NSTextView still owns
-/// the real selection and its standard copy implementation.
+/// Hide only the AX selection surface in copy-only mode. The native selection
+/// writer exports to a dedicated board so timeouts cannot affect user data.
 @MainActor private final class ExternalSelectionTextView: NSTextView {
-    var copyOnly = false
+    var copyBoard: NSPasteboard?
+    var copyCountURL: URL?
+    private var copyCount = 0
+    var copyOnly: Bool { copyBoard != nil }
 
     override func accessibilitySelectedText() -> String? {
         copyOnly ? nil : super.accessibilitySelectedText()
     }
 
     override func accessibilitySelectedTextRange() -> NSRange {
-        copyOnly ? NSRange(location: NSNotFound, length: 0) : super.accessibilitySelectedTextRange()
+        // Model a control that exposes a caret without selected text. NSNotFound
+        // is a malformed range and must prevent the production reader from copying.
+        copyOnly ? NSRange(location: 0, length: 0) : super.accessibilitySelectedTextRange()
     }
 
     override func accessibilitySelectedTextRanges() -> [NSValue]? {
         copyOnly ? nil : super.accessibilitySelectedTextRanges()
+    }
+
+    override func copy(_ sender: Any?) {
+        guard let copyBoard, let copyCountURL else { return }
+        copyCount += 1
+        try? String(copyCount).write(to: copyCountURL, atomically: true, encoding: .utf8)
+        copyBoard.clearContents()
+        _ = writeSelection(to: copyBoard, types: writablePasteboardTypes)
+        // Keep the source busy after writing, like an app finishing an expensive
+        // copy. The reader must revalidate the selection before claiming it.
+        Thread.sleep(forTimeInterval: 0.105)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -31,7 +47,7 @@ import AppKit
         if window?.isKeyWindow == true, window?.firstResponder === self, event.type == .keyDown,
            event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
            event.charactersIgnoringModifiers?.lowercased() == "c" {
-            super.copy(nil)
+            copy(nil)
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -49,15 +65,15 @@ import AppKit
     private var keyUpCount = 0
     private let readyURL: URL
     private let nonactivating: Bool
-    private let copyOnly: Bool
+    private let copyBoard: NSPasteboard?
     private let originalWorkspacePID: pid_t?
     private let selectedText = "外部原始选区"
 
-    init(readyURL: URL, nonactivating: Bool = false, copyOnly: Bool = false,
+    init(readyURL: URL, nonactivating: Bool = false, copyBoard: NSPasteboard? = nil,
          originalWorkspacePID: pid_t? = nil) {
         self.readyURL = readyURL
         self.nonactivating = nonactivating
-        self.copyOnly = copyOnly
+        self.copyBoard = copyBoard
         self.originalWorkspacePID = originalWorkspacePID
     }
 
@@ -114,9 +130,10 @@ import AppKit
             let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 160))
             scrollView.autoresizingMask = [.width, .height]
             scrollView.hasVerticalScroller = true
-            if nonactivating || copyOnly {
+            if nonactivating || copyBoard != nil {
                 let native = ExternalSelectionTextView(frame: scrollView.contentView.bounds)
-                native.copyOnly = copyOnly
+                native.copyBoard = copyBoard
+                native.copyCountURL = readyURL.appendingPathExtension("copy-count")
                 textView = native
             } else {
                 textView = NSTextView(frame: scrollView.contentView.bounds)
@@ -160,7 +177,8 @@ import AppKit
                             "workspacePID": workspacePID ?? -1, "windowNumber": window.windowNumber,
                             "selectedUTF16Length": ranges.reduce(0) { $0 + $1.length },
                             "rangeCount": ranges.count, "secure": secure,
-                            "nonactivating": self.nonactivating, "copyOnly": self.copyOnly
+                            "nonactivating": self.nonactivating, "copyOnly": self.copyBoard != nil,
+                            "copyBoard": self.copyBoard?.name.rawValue ?? ""
                         ], options: [.sortedKeys])
                         try json.write(to: self.readyURL, options: .atomic)
                         if CommandLine.arguments.contains("--transient-selection") {
@@ -204,14 +222,19 @@ import AppKit
             let originalWorkspacePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
             let app = NSApplication.shared
             app.setActivationPolicy(nonactivating ? .accessory : .regular)
+            var board: NSPasteboard?
+            if let position = arguments.firstIndex(of: "--copy-only") {
+                guard arguments.indices.contains(position + 1), let id = UUID(uuidString: arguments[position + 1]) else { exit(2) }
+                board = NSPasteboard(name: .init("BigBang.selection.\(id.uuidString)"))
+            }
             let delegate = ExternalSelectionFixtureDelegate(readyURL: URL(fileURLWithPath: arguments[index + 1]),
-                nonactivating: nonactivating, copyOnly: arguments.contains("--copy-only"),
+                nonactivating: nonactivating, copyBoard: board,
                 originalWorkspacePID: originalWorkspacePID)
             app.delegate = delegate
             app.run()
             withExtendedLifetime(delegate) {}
         } else {
-            fputs("Usage: ExternalSelectionFixture --ready /absolute/path/ready.json [--nonactivating] [--copy-only] [--multiple-ranges|--secure-field|--transient-selection]\n", stderr)
+            fputs("Usage: ExternalSelectionFixture --ready /absolute/path/ready.json [--nonactivating] [--copy-only BOARD_UUID] [--multiple-ranges|--secure-field|--transient-selection]\n", stderr)
             exit(2)
         }
     }

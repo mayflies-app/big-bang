@@ -54,7 +54,6 @@ import UniformTypeIdentifiers
     var triggerContext: TriggerContext {
         TriggerContext(configuration: store.configuration, credentialRevision: credentialRevision)
     }
-    private var escapeMonitor: Any?
     private lazy var loginItems = LoginItemService.controller()
 
     init(mode: LaunchMode) {
@@ -83,14 +82,6 @@ import UniformTypeIdentifiers
         statusItem.button?.title = ""
         statusItem.button?.imagePosition = .imageOnly
         rebuildMenu()
-        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53, let window = NSApp.keyWindow,
-               self?.stickies.values.contains(where: { $0.window === window }) == true {
-                if let editor = window.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
-                window.close(); return nil
-            }
-            return event
-        }
         if mode.isFixture {
             runVerification(mode)
             return
@@ -147,7 +138,6 @@ import UniformTypeIdentifiers
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         settingsEditor?.flush()
         for sticky in stickies.values { sticky.model.stop() }
     }
@@ -304,7 +294,11 @@ import UniformTypeIdentifiers
                     old.apiMode != config.apiMode || old.model != config.model {
                     ModelCache.shared.invalidate()
                 }
-                if old.language != config.language || old.presets != config.presets { self.refreshLocalization() }
+                if old.language != config.language || old.presets != config.presets || old.searchShortcut != config.searchShortcut {
+                    self.refreshLocalization()
+                } else if old.resultCache != config.resultCache || NoteDestination(old) != NoteDestination(config) {
+                    for note in self.stickies.values { note.updateConfiguration(config) }
+                }
             }, deleteKey: { [weak self] in
                 try Keychain.delete()
                 self?.credentialDidChange()
@@ -371,6 +365,7 @@ import UniformTypeIdentifiers
             return
         }
         let focusedSticky = self.focusedSticky
+        let focusedResult = focusedSticky?.model.reading.revision
         let workspacePID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let context = triggerContext
         reading = true
@@ -381,7 +376,9 @@ import UniformTypeIdentifiers
                 _ = try await prepareTriggeredSticky(preset, context: context, selection: {
                     defer { self.reading = false }
                     if let focusedSticky {
-                        guard focusedSticky.window?.isKeyWindow == true else { throw SelectionCaptureError.focusChanged }
+                        guard focusedSticky.window?.isKeyWindow == true, focusedSticky.model.reading.revision == focusedResult else {
+                            throw SelectionCaptureError.focusChanged
+                        }
                         return .automatic(try await focusedSticky.selectedOutputTextSnapshot())
                     }
                     guard let workspacePID else { throw SelectionCaptureError.focusChanged }
@@ -389,7 +386,8 @@ import UniformTypeIdentifiers
                                                         workspacePID: workspacePID, clipboardPhase: self.clipboardPhase)
                 }, readKey: readKey, readAutomaticKey: readAutomaticKey ?? { try readKey() }, sourceIsCurrent: { original in
                     if let focusedSticky {
-                        guard let current = try? await focusedSticky.selectedOutputTextSnapshot() else { return false }
+                        guard focusedSticky.model.reading.revision == focusedResult,
+                              let current = try? await focusedSticky.selectedOutputTextSnapshot() else { return false }
                         return current.utf8.elementsEqual(original.utf8)
                     }
                     return await reader.sourceIsCurrent()
@@ -402,7 +400,23 @@ import UniformTypeIdentifiers
                                        start: @escaping (StickyWindow, Configuration, String) -> Void) -> StickyWindow {
         let sticky = createSticky(preset: preset, source: "", capturingSelection: capturingSelection)
         sticky.configureProcessing(configuration: { [weak self] in self?.store.configuration ?? Configuration() },
+                                   credentialRevision: { [weak self] in self?.credentialRevision },
                                    readKey: readKey, start: start)
+        sticky.model.openChild = { [weak self, weak sticky] action in
+            guard let self, let sticky, sticky.window?.isVisible == true,
+                  !self.reading, !self.quitAfterCopy else { throw AppError(.statusReading) }
+            guard self.canCreateNote else { throw AppError(.noteLimit) }
+            let child = self.createTriggeredSticky(action.preset, capturingSelection: false, readKey: readKey, start: start)
+            if case .question(let input) = action {
+                child.model.reading.followUp = input
+                child.model.draft = input.question
+            } else {
+                child.model.draft = action.text
+            }
+            if !action.needsReview { child.model.submit?() }
+            if child.model.awaitingInput { child.window?.makeKeyAndOrderFront(nil) }
+            else { child.window?.orderFrontRegardless() }
+        }
         return sticky
     }
     /// Show the note while the AX worker runs, preserving the source application's keyboard focus.

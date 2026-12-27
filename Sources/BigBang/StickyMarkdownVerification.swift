@@ -18,8 +18,8 @@ import BigBangCore
         note.showWindow(nil)
         note.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        guard await wait({ findText(in: note.hostingView) != nil }),
-              let text = findText(in: note.hostingView), let window = note.window else {
+        guard await wait({ note.outputView != nil }),
+              let text = note.outputView, let window = note.window else {
             checks["nativeRendererAvailable"] = false
             finish(checks, observations: observations, reportURL: reportURL)
             return
@@ -34,7 +34,7 @@ import BigBangCore
             return
         }
         if preview {
-            checks["previewLayoutStable"] = await stableMatrixLayout(text)
+            checks["previewLayoutStable"] = await stableDiagramLayout(text, matrix: true)
             if checks["previewLayoutStable"] == true {
                 checks["previewBodyScreenshotSaved"] = await snapshot(text, reportURL: reportURL, name: "markdown-preview.png")
                 checks["previewWindowScreenshotSaved"] = nativeSnapshot(window, reportURL: reportURL, name: "markdown-preview-window.png")
@@ -73,7 +73,7 @@ import BigBangCore
             checks["mathAndMermaidRendered"] = await waitJS(text, "(() => { const svg = document.querySelector('#markdown-root .diagram-rendered svg'); return document.querySelectorAll('#markdown-root .katex').length === 4 && document.querySelectorAll('#markdown-root .math-display .katex').length === 2 && !!svg && svg.getBoundingClientRect().width > 0 && svg.getBoundingClientRect().height > 0 && svg.textContent.includes('输入') && svg.textContent.includes('输出'); })()")
             checks["embeddedImageLoaded"] = await waitJS(text, "(() => { const i = document.querySelector('img[alt=\"Embedded pixel\"]'); return !!i && i.complete && i.naturalWidth > 0; })()")
             observations["renderedHTML"] = try await text.evaluate("document.querySelector('#markdown-root').innerHTML")
-            checks["lightLayoutStableBeforeSnapshot"] = await stableMatrixLayout(text)
+            checks["lightLayoutStableBeforeSnapshot"] = await stableDiagramLayout(text, matrix: true)
             if checks["lightLayoutStableBeforeSnapshot"] == true {
                 checks["lightScreenshotSaved"] = await snapshot(text, reportURL: reportURL, name: "markdown-light.png")
                 checks["lightWindowScreenshotSaved"] = nativeSnapshot(window, reportURL: reportURL, name: "markdown-light-window.png")
@@ -84,7 +84,7 @@ import BigBangCore
             checks["longBlocksDoNotExpandWindow"] = abs(originalWidth - StickyWindow.width) < 1 && documentFitsWidth
             window.appearance = NSAppearance(named: .darkAqua)
             checks["darkForegroundUpdated"] = await waitJS(text, "(() => { const c=getComputedStyle(document.querySelector('#markdown-root')).color; return Number(c.match(/\\d+/)?.[0]) > 200; })()")
-            checks["darkLayoutStableBeforeSnapshot"] = await stableMatrixLayout(text)
+            checks["darkLayoutStableBeforeSnapshot"] = await stableDiagramLayout(text, matrix: true)
             if checks["darkLayoutStableBeforeSnapshot"] == true {
                 checks["darkScreenshotSaved"] = await snapshot(text, reportURL: reportURL, name: "markdown-dark.png")
                 checks["darkWindowScreenshotSaved"] = nativeSnapshot(window, reportURL: reportURL, name: "markdown-dark-window.png")
@@ -111,20 +111,14 @@ import BigBangCore
                                                      "referenceOffset": scroll.documentVisibleRect.minY]
             } else { checks["footnoteLinkScrollsNativeViewport"] = false }
 
-            // The header copy action exports exactly the source. Preserve all clipboard
-            // representations and restore only if nobody else wrote during this check.
-            let board = NSPasteboard.general
-            let saved = board.pasteboardItems?.map { item in item.types.compactMap { type in item.data(forType: type).map { (type, $0) } } } ?? []
+            let board = NSPasteboard(name: .init("BigBang.markdown.\(UUID().uuidString)"))
+            defer { board.releaseGlobally() }
+            note.model.outputPasteboard = board
+            let generalVersion = NSPasteboard.general.changeCount
             if let button = accessible(in: window, identifier: "sticky.copy") {
                 checks["headerCopyActionResponds"] = press(button)
-                let ownedChange = board.changeCount
-                await pause(80)
-                checks["headerCopiesRawMarkdown"] = board.string(forType: .string) == matrix
-                if board.changeCount == ownedChange {
-                    board.clearContents()
-                    let items = saved.map { values in let item = NSPasteboardItem(); for (type, data) in values { item.setData(data, forType: type) }; return item }
-                    if !items.isEmpty { board.writeObjects(items) }
-                }
+                checks["headerCopiesRawMarkdown"] = await wait { board.string(forType: .string) == matrix }
+                checks["headerCopyLeavesGeneralClipboardUntouched"] = NSPasteboard.general.changeCount == generalVersion
             } else { checks["headerCopyActionResponds"] = false }
 
             let tableCases = try await verifyTableRegressions(note, text: text, window: window, reportURL: reportURL)
@@ -184,6 +178,29 @@ import BigBangCore
                     text.selectedText == "下一段" && !note.model.autoScroll
             }
 
+            // Two presets can produce identical text. Their selections must still be independent.
+            _ = note.model.reading.transition(from: nil, to: UUID())
+            checks["identicalResultHasIndependentSelection"] = await wait {
+                text.isShowing(documentID: note.model.reading.revision) && text.selectedText.isEmpty
+            }
+            checks["identicalResultClearsDOMRange"] = (try? await text.selectionSnapshot()) == ""
+
+            // Exercise page reload and CSP tightening without fetching any external resource.
+            note.model.output = "# sticky-local-images\n\nTest image policy"
+            checks["policyFixtureRendered"] = await rendered(text, source: note.model.output)
+            let initialPolicyRevision = text.revision
+            note.model.reading.allowsRemoteImages = true
+            checks["allowImagesReloadsLocalDocument"] = await wait { text.revision > initialPolicyRevision && text.renderingComplete }
+            checks["allowImagesRemovesRestrictedPolicy"] = await waitJS(text, "!document.head.querySelector('meta#sticky-local-images')")
+            text.setSelectedRange((text.renderedText as NSString).range(of: "image policy"))
+            checks["policyFixtureSelection"] = await wait { text.selectedText == "image policy" }
+            let allowedRevision = text.revision
+            note.model.reading.allowsRemoteImages = false
+            checks["restrictImagesClearsPreviousSelection"] = await wait {
+                text.revision > allowedRevision && text.renderingComplete && text.selectedText.isEmpty
+            }
+            checks["headingCannotShadowImagePolicy"] = await waitJS(text, "document.head.querySelector('meta#sticky-local-images')?.content === 'img-src data:'")
+
             note.model.output = "```swift\nlet unfinished = 1\n\n**still code"
             let unclosedRendered = await rendered(text, source: note.model.output)
             let unclosedReadable = await waitJS(text, "document.querySelector('pre code')?.textContent.includes('unfinished') === true")
@@ -218,9 +235,9 @@ import BigBangCore
                 """)
             let prefix = String(repeating: "追加段落 🌍\n\n", count: 6)
             let previousHeight = text.contentHeight
-            text.update(text: prefix, dark: true, language: note.model.language)
+            text.update(text: prefix, dark: true, language: note.model.language, documentID: note.model.reading.revision)
             note.model.output = prefix + "BURST_END"
-            text.update(text: note.model.output, dark: true, language: note.model.language)
+            text.update(text: note.model.output, dark: true, language: note.model.language, documentID: note.model.reading.revision)
             let held = await waitJS(text, "typeof window.resumeBurst === 'function'")
             checks["burstGrowsBeforeFinalLayout"] = held && text.renderedSource == prefix && text.contentHeight > previousHeight
             _ = try await text.evaluate("window.sticky.render = renderNow; window.resumeBurst?.(); true")
@@ -567,7 +584,7 @@ import BigBangCore
         }
         return (checks, evidence)
     }
-    private static func stableDiagramLayout(_ text: StickyMarkdownWebView) async -> Bool {
+    private static func stableDiagramLayout(_ text: StickyMarkdownWebView, matrix: Bool = false) async -> Bool {
         var priorRevision = -1
         var priorHeight: CGFloat = -1
         var samples = 0
@@ -577,7 +594,8 @@ import BigBangCore
                 (()=>{const r=document.querySelector('#markdown-root');const svg=r?.querySelector('.diagram-rendered svg');
                 return {ready:document.fonts.status==='loaded' && !!svg && svg.id.startsWith('sticky-diagram-\(revision)-') &&
                 svg.getBoundingClientRect().width>0 && svg.getBoundingClientRect().height>0 &&
-                svg.getBoundingClientRect().bottom<=r.getBoundingClientRect().bottom+1,
+                svg.getBoundingClientRect().bottom<=r.getBoundingClientRect().bottom+1 &&
+                (!\(matrix) || r.querySelectorAll('.katex').length===4),
                 height:r?Math.ceil(r.getBoundingClientRect().height)+1:0};})()
                 """) as? [String: Any], result["ready"] as? Bool == true,
                let height = result["height"] as? Double,
@@ -595,7 +613,6 @@ import BigBangCore
     private static func verifyWheelBehavior(_ text: StickyMarkdownWebView, window: NSWindow, scroll: NSScrollView) async throws -> (checks: [String: Bool], observations: [String: Any]) {
         var checks: [String: Bool] = [:]
         var evidence: [String: Any] = [:]
-        let initialOffset = scroll.documentVisibleRect.minY
         let initialWidth = window.frame.width
         let tableGeometry = try await text.evaluate("""
             (()=>{const t=document.querySelector('#markdown-root table'),r=t.getBoundingClientRect();
@@ -676,9 +693,6 @@ import BigBangCore
                     "boundary": "Isolated NSEvent fixture -> NSApp.sendEvent -> actual local monitor visibleRect guard"]
             }
         }
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: initialOffset))
-        scroll.reflectScrolledClipView(scroll.contentView)
-        await pause(80)
         evidence["scope"] = "Fixtures only dispatch into this application's owned test window. No CGEvent system posting. When public NSEvent construction cannot attach a window, horizontal and vertical endpoint checks explicitly exclude the native monitor boundary."
         return (checks, evidence)
     }
@@ -728,35 +742,6 @@ import BigBangCore
          "scrollingDeltaX": event.scrollingDeltaX, "scrollingDeltaY": event.scrollingDeltaY,
          "deltaX": event.deltaX, "deltaY": event.deltaY, "precise": event.hasPreciseScrollingDeltas]
     }
-    private static func stableMatrixLayout(_ text: StickyMarkdownWebView) async -> Bool {
-        var priorHeight: CGFloat = -1
-        var priorRevision = -1
-        var stableSamples = 0
-        for _ in 0..<250 {
-            let revision = text.revision
-            if let values = try? await text.evaluate("""
-                (() => { const r=document.querySelector('#markdown-root');
-                const svg=r?.querySelector('.diagram-rendered svg');
-                return {ready: document.fonts.status === 'loaded' && !!svg &&
-                svg.id.startsWith('sticky-diagram-\(revision)-') &&
-                svg.getBoundingClientRect().height > 0 &&
-                svg.getBoundingClientRect().bottom <= r.getBoundingClientRect().bottom + 1 &&
-                r.querySelectorAll('.katex').length === 4,
-                height: r ? Math.ceil(r.getBoundingClientRect().height)+1 : 0}; })()
-                """) as? [String: Any], values["ready"] as? Bool == true,
-               let domHeight = values["height"] as? Double,
-               text.renderingComplete, text.renderedRevision == revision,
-               abs(text.contentHeight - CGFloat(domHeight)) < 2,
-               abs(text.bounds.height - text.contentHeight) < 2 {
-                if priorRevision == revision && abs(priorHeight - text.contentHeight) < 0.5 { stableSamples += 1 }
-                else { stableSamples = 1 }
-                priorRevision = revision; priorHeight = text.contentHeight
-                if stableSamples >= 2 { return true }
-            } else { stableSamples = 0 }
-            await pause(30)
-        }
-        return false
-    }
     private static func diagnostics(_ text: StickyMarkdownWebView) async -> [String: Any] {
         var result: [String: Any] = ["ready": text.ready, "url": text.url?.absoluteString ?? "",
             "renderedSource": text.renderedSource, "revision": text.revision,
@@ -779,10 +764,6 @@ import BigBangCore
         return false
     }
     private static func pause(_ milliseconds: Int) async { try? await Task.sleep(for: .milliseconds(milliseconds)) }
-    private static func findText(in root: NSView) -> StickyMarkdownWebView? {
-        if let text = root as? StickyMarkdownWebView { return text }
-        return root.subviews.lazy.compactMap { findText(in: $0) }.first
-    }
     private static func accessible(in root: Any, identifier: String) -> NSObject? {
         guard let object = root as? NSObject else { return nil }
         let id = NSSelectorFromString("accessibilityIdentifier")

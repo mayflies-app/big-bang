@@ -31,11 +31,11 @@
 "cache.longText" = "长文缓存优化（实验性）";
 "cache.longTextDetail" = "在翻译、解释和总结之间切换时，服务端可能复用同一篇长文的缓存。仅适用于默认指令和至少 4,096 字节的原文，可能影响生成结果。";
 "cache.note" = "仅此便签";
-"cache.noteDetail" = "在同一便签内复用结果，最多在内存中保留 10 分钟。关闭便签即清除缓存。“重试”会发送新请求。";
-"cache.offDetail" = "每次处理都发送新请求，不在本地缓存结果。";
+"cache.noteDetail" = "便签打开期间可回看结果标签。请求缓存最多保留 10 分钟，关窗即清除。重试会重新请求。";
+"cache.offDetail" = "关闭后立即移除其他结果标签，只保留当前结果。每次提交都重新请求。";
 "cache.scope" = "本地结果缓存";
 "cache.shared" = "所有便签";
-"cache.sharedDetail" = "多个便签可共用一次请求，也可分别停止。结果仅在内存中保留，最长 10 分钟，关闭便签后仍可复用。点按“重试”会发送新请求。";
+"cache.sharedDetail" = "结果标签保留到关窗。多个便签可共用请求并独立停止。请求缓存最多保留 10 分钟，关窗后仍可复用。";
 "cache.title" = "缓存设置";
 
 /* common */
@@ -114,7 +114,7 @@
 "input.placeholder" = "输入或粘贴文本";
 "input.presetChanged" = "预设已更改，请确认后提交。";
 "input.reviewClipboard" = "请核对复制的文本后提交。";
-"input.serviceChanged" = "模型服务已更改，请确认后提交。";
+"input.serviceChanged" = "服务、模型或 API 密钥已更改，请确认后提交。";
 "input.submit" = "提交";
 "input.submitHint" = "按 ⌘Enter 提交";
 "input.tooLarge" = "输入文本超过 100 KB，请缩小内容后重试。";
@@ -149,7 +149,7 @@
 "menu.undo" = "撤销";
 
 /* note */
-"note.applyPreset" = "换用其他预设处理同一段原文";
+"note.applyPreset" = "使用同一原文运行预设，或查看已有结果";
 "note.backToResult" = "返回结果";
 "note.close" = "关闭（Esc）";
 "note.copied" = "已复制";
@@ -217,15 +217,35 @@
 "prompt.translate" = "译成简体中文，中文为主则译成英文。保留语气、格式和代码，只输出译文。";
 
 /* reading */
+"reading.actions" = "更多";
+"reading.both" = "原文和结果";
 "reading.clipboard" = "使用剪贴板读取";
 "reading.clipboardDetail" = "无法直接读取时，使用 ⌘C 复制并尝试恢复剪贴板。复制的文本需核对后提交。";
 "reading.detail" = "选择如何读取其他应用中的选中文本。";
+"reading.discard" = "放弃当前结果并切换";
+"reading.dismiss" = "关闭提示";
+"reading.entire" = "继续处理完整结果（Markdown）";
 "reading.granted" = "已授权";
+"reading.images" = "允许这张便签加载远程图片";
+"reading.include" = "附带";
+"reading.limit" = "每张便签最多保留 7 份旧结果，合计 4 MiB。可在「更多」中移除旧结果，或放弃当前结果。";
 "reading.notReady" = "结果仍在更新，请稍后再试。";
 "reading.openSettings" = "打开系统设置";
 "reading.permission" = "辅助功能权限";
 "reading.permissionDetail" = "允许大爆炸读取你在其他应用中选中的文本。";
 "reading.permissionRequired" = "需要授权";
+"reading.recover" = "恢复上次结果";
+"reading.remoteWarning" = "加载图片会访问图片所在的网站，仅对这张便签生效。";
+"reading.remove" = "移除旧结果";
+"reading.removeOne" = "移除「%@」";
+"reading.replace" = "放弃当前结果并重试";
+"reading.result" = "当前结果";
+"reading.resultLabel" = "结果";
+"reading.selected" = "选中片段";
+"reading.selection" = "在草稿中处理结果选区";
+"reading.send" = "在新便签中提问";
+"reading.source" = "原文";
+"reading.switchResult" = "查看「%@」";
 "reading.title" = "文本读取";
 
 /* recovery */

@@ -8,6 +8,246 @@ import BigBangSelection
 /// Packaged, native-control verification against the owned loopback fixture.
 @MainActor enum StickyPresetSwitchVerification {
     private static var previewSticky: StickyWindow?
+    private static func verifyReading(_ reportURL: URL) async -> [String: Bool] {
+        var checks = [String: Bool]()
+        var config = Configuration(language: .simplifiedChinese)
+        config.apiBaseURL = "http://127.0.0.1:1"
+        config.presets[0].modelOverride = "custom-translation-fast-model-12345"
+        let a = config.presets[0], b = config.presets[1]
+        let note = StickyWindow(preset: a, source: "The deque stores candidates in decreasing order.", offset: 0)
+        func escape() {
+            guard let window = note.window, window.isKeyWindow,
+                  let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53) else { return }
+            window.sendEvent(event)
+        }
+        var requests = 0, credentials = 0
+        let first = (1...50).map { "第 \($0) 段。队列中的候选项按递减顺序排列。" }.joined(separator: "\n\n")
+        note.configureProcessing(configuration: { config }, readKey: { credentials += 1; return "" },
+                                 start: { sticky, _, _ in
+            requests += 1
+            sticky.model.reading.modelName = sticky.model.preset.effectiveModel(in: config)
+            sticky.model.output = sticky.model.preset.id == a.id ? first : "每个元素只会进入队列一次。"
+            sticky.model.state = .statusCompleted
+        })
+        var child: (Preset, String, Bool)?
+        note.model.openChild = { child = ($0.preset, $0.text, $0.needsReview) }
+        note.showWindow(nil)
+        note.model.retry?()
+        let ready = await settledOutputLayout(note, source: first)
+        checks["initial"] = ready
+        checks["sourceButton"] = await press(in: note.window, identifier: "reading.source")
+        checks["viewSourceIsNotEdit"] = note.model.reading.showSource && !note.model.awaitingInput && requests == 1
+        guard let view = note.outputView, let scroll = outerScrollView(for: view) else {
+            checks["output"] = false
+            note.window?.close()
+            return checks
+        }
+        note.model.autoScroll = false
+        _ = await settledOutputLayout(note, source: first)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 190))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        view.setSelectedRange(NSRange(location: 0, length: 3))
+        checks["selection"] = await waitFor { view.selectedText == "第 1" }
+        let offset = scroll.documentVisibleRect.minY
+        note.model.selectPreset?(b.id)
+        checks["second"] = await waitFor { note.model.reading.saved.count == 1 && requests == 2 }
+        _ = await settledOutputLayout(note, source: note.model.output)
+        ModelCache.shared.reset()
+        checks["tabAction"] = await press(in: note.window, identifier: "reading.tab." + a.id.uuidString)
+        // WebKit reports the selection before the restored page has finished layout.
+        // Measure the offset and capture evidence against that final layout.
+        let restoredLayout = await settledOutputLayout(note, source: first)
+        checks["restoresSelectionAndOffset"] = await waitFor {
+            guard let restored = note.outputView, let host = outerScrollView(for: restored) else { return false }
+            return restoredLayout && restored.isShowing(documentID: note.model.reading.revision) && restored.selectedText == "第 1" &&
+                abs(host.documentVisibleRect.minY - offset) < 2 && offset > 100
+        }
+        checks["noReadOrRequestAfterCacheReset"] = credentials == 2 && requests == 2 && note.model.preset.id == a.id
+        checks["screenshot"] = snapshot(note.window, url: reportURL.deletingLastPathComponent().appendingPathComponent("reading.png"))
+        note.window?.makeFirstResponder(view)
+        note.model.continueResult?(b.id, true)
+        checks["selectedTextRequiresReview"] = await waitFor { child?.1 == "第 1" && child?.2 == true }
+        child = nil
+        // The toolbar can take first responder without clearing the visible DOM range.
+        note.window?.makeKeyAndOrderFront(nil)
+        note.window?.makeFirstResponder(nil)
+        // Reproduce a restored range while the panel, not WebKit, is first responder.
+        _ = try? await view.evaluate("window.sticky.selectRange(0, 3)")
+        let rangeAfterFocus = try? await view.selectionSnapshot()
+        checks["selectionSurvivesToolbarFocus"] = !view.isOutputFocused && rangeAfterFocus == "第 1"
+        checks["questionButton"] = await press(in: note.window, identifier: "reading.ask")
+        checks["questionEditor"] = await waitFor {
+            guard let editor = input(in: note.hostingView, identifier: "reading.question") else { return false }
+            return note.window?.firstResponder === editor
+        }
+        checks["questionSelection"] = note.model.reading.context == .selection && note.model.reading.selection == "第 1"
+        checks["emptyQuestionSnapshot"] = snapshot(note.window, url: reportURL.deletingLastPathComponent().appendingPathComponent("question-empty.png"))
+        if let editor = input(in: note.hostingView, identifier: "reading.question") {
+            checks["placeholderStartsVisible"] = editor.showsPlaceholder && editor.placeholder == "想进一步了解什么？"
+            editor.setMarkedText("wei", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            note.model.ask?()
+            checks["compositionHidesPromptAndBlocksSend"] = editor.hasMarkedText() && !editor.showsPlaceholder &&
+                note.model.reading.question.isEmpty && note.model.reading.asking && child == nil
+            editor.insertText("为什么？", replacementRange: NSRange(location: NSNotFound, length: 0))
+            checks["committedTextHidesPrompt"] = !editor.showsPlaceholder && note.model.reading.question == "为什么？"
+            let decomposed = "e\u{301}"
+            editor.insertText("é", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            editor.insertText(decomposed, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            checks["questionPreservesExactUnicode"] = note.model.reading.question.utf8.elementsEqual(decomposed.utf8)
+        }
+        escape()
+        await Task.yield()
+        checks["escapeReturnsToAnswer"] = !note.model.reading.asking && note.window?.isVisible == true && child == nil && requests == 2
+        if !note.model.reading.asking {
+            checks["answerRegainsFocus"] = await waitFor { view.isOutputFocused }
+            _ = await press(in: note.window, identifier: "reading.ask")
+            _ = await waitFor { input(in: note.hostingView, identifier: "reading.question") != nil }
+        }
+        input(in: note.hostingView, identifier: "reading.question")?.insertText("为什么？", replacementRange: NSRange(location: 0, length: 0))
+        note.model.reading.context = .result
+        _ = await waitFor { note.model.reading.question == "为什么？" }
+        checks["questionScreenshot"] = snapshot(note.window, url: reportURL.deletingLastPathComponent().appendingPathComponent("question.png"))
+        config.model = "new-model"
+        note.updateConfiguration(config)
+        note.model.ask?()
+        checks["changedDestinationNeedsReview"] = child == nil && note.model.reading.asking &&
+            note.model.reading.problem?.key == .inputServiceChanged && note.model.reading.question == "为什么？"
+        checks["questionSubmit"] = await press(in: note.window, identifier: "reading.send")
+        checks["onlyRequestedMaterial"] = child?.1.contains("为什么？") == true && child?.1.contains("第 1 段") == true &&
+            child?.1.contains("deque") == false && child?.2 == false && note.model.output == first
+        child = nil
+        note.model.continueResult?(config.presets[3].id, false)
+        checks["directInputIsDraft"] = child?.1 == first && child?.2 == true
+        note.model.editInput?()
+        _ = await waitFor { input(in: note.hostingView, identifier: "sticky.input") != nil }
+        escape()
+        checks["cancelKeepsTabs"] = note.window?.isVisible == true && !note.model.awaitingInput &&
+            note.model.reading.saved.count == 1 && note.model.output == first
+        note.model.editInput?()
+        note.model.draft = "Second source"
+        note.model.submit?()
+        checks["editStartsNewSession"] = note.model.reading.saved.isEmpty && note.model.source == "Second source"
+        note.model.selectPreset?(b.id)
+        config.resultCache = .off
+        note.updateConfiguration(config)
+        checks["offClearsInactive"] = note.model.reading.saved.isEmpty && !note.model.output.isEmpty
+        note.model.selectPreset?(a.id)
+        checks["offDoesNotRetain"] = note.model.reading.saved.isEmpty && requests == 5
+        config.resultCache = .note
+        note.updateConfiguration(config)
+        let original = note.model.output
+        note.model.retry?()
+        note.model.output = "Partial response"
+        note.model.state = .statusFailed
+        note.model.error = AppError(.apiInterrupted)
+        let recovered = await press(in: note.window, identifier: "reading.recover")
+        checks["nativeRecovery"] = recovered && note.model.output == original && note.model.error == nil &&
+            requests == 6 && !note.model.canRecoverResult
+        var full = NoteReading()
+        let oversize = NoteReading.Result(preset: a, model: "local", output: String(repeating: "x", count: 4 * 1024 * 1024 + 1),
+                                          state: .statusCompleted, following: true, position: nil)
+        checks["largeResultRequiresDecision"] = !full.transition(from: oversize, to: b.id) && full.problem?.key == .readingLimit
+        checks["explicitDiscardIsOneTime"] = full.transition(from: oversize, to: b.id, discard: true) && full.saved.isEmpty &&
+            full.blocked == nil && !full.transition(from: oversize, to: b.id)
+        note.window?.close()
+        return checks
+    }
+
+    /// Retry is an explicit network operation. A stopped or failed attempt must
+    /// not destroy the last good answer or silently consume the next tab switch.
+    private static func verifyReplacement() -> [String: Bool] {
+        var config = Configuration(language: .english)
+        config.apiBaseURL = "http://127.0.0.1:1"
+        let a = config.presets[0], b = config.presets[1]
+        let note = StickyWindow(preset: a, source: "fixture", offset: 0)
+        defer { note.window?.close() }
+        let model = note.model
+        var starts = 0, reads = 0
+        note.configureProcessing(configuration: { config }, readKey: { reads += 1; return "" }) { sticky, _, _ in
+            starts += 1
+            sticky.model.output = "partial"
+            sticky.model.running = true
+            sticky.model.state = .statusGenerating
+        }
+        model.output = "first answer"
+        model.state = .statusCompleted
+        let initial = model.reading.revision
+        model.retry?()
+        let retried = model.reading.revision
+        model.stop()
+        var checks = [String: Bool]()
+        checks["retryHasNewDocument"] = initial != retried && starts == 1
+        checks["stopPreservesPartial"] = model.output == "partial" && model.canRecoverResult
+        model.recoverResult?()
+        checks["recoverWithoutCredentials"] = model.output == "first answer" && model.hasCompleteResult &&
+            model.reading.revision != retried && reads == 1 && starts == 1 && !model.canRecoverResult
+        model.retry?()
+        model.running = false
+        model.error = AppError(.apiInterrupted)
+        model.state = .statusFailed
+        checks["failureRetainsPriorAnswer"] = model.canRecoverResult
+        model.retry?()
+        model.stop()
+        model.selectPreset?(b.id)
+        checks["switchKeepsLastComplete"] = model.reading.saved.first?.output == "first answer" && !model.canRecoverResult
+        model.selectPreset?(a.id)
+        checks["restoreAfterRepeatedFailure"] = !model.running && model.hasCompleteResult && model.output == "first answer" &&
+            model.error == nil && starts == 4 && reads == 4
+        model.retry?()
+        model.stop()
+        config.resultCache = .off
+        note.updateConfiguration(config)
+        model.recoverResult?()
+        checks["offDropsBackup"] = model.output == "partial" && !model.canRecoverResult
+        config.resultCache = .note
+        note.updateConfiguration(config)
+        model.output = String(repeating: "x", count: 4 * 1024 * 1024 + 1)
+        model.state = .statusCompleted
+        model.selectPreset?(b.id)
+        checks["noCredentialForBlockedSwitch"] = model.reading.blocked == .select(b.id) && reads == 5 && starts == 5
+        model.reading.dismissProblem()
+        model.confirmReplacement?()
+        checks["dismissCannotDiscard"] = starts == 5 && model.preset.id == a.id
+        model.retry?()
+        checks["retryLimitRequiresDecision"] = model.reading.blocked == .retry && starts == 5 && reads == 5
+        model.confirmReplacement?()
+        model.stop()
+        checks["confirmedOnceOnly"] = starts == 6 && reads == 6 && model.reading.blocked == nil && !model.canRecoverResult
+        // Running the second preset first must not swap the numbers in the removal menu.
+        let one = Preset(name: "Same", prompt: "First", shortcut: a.shortcut)
+        let two = Preset(name: "Same", prompt: "Second", shortcut: .unbound)
+        let results = StickyModel(preset: one, source: "fixture")
+        results.updatePresets([one, two])
+        let answer = NoteReading.Result(preset: two, model: "test", output: "two", state: .statusCompleted,
+                                        following: true, position: nil)
+        _ = results.reading.transition(from: answer, to: one.id)
+        let menu = PresetChoice.choices([one, two])
+        checks["sameNameUsesSavedOrder"] = menu[0].title.hasPrefix("1 · Same") && menu[1].title == "2 · Same" &&
+            results.resultChoices.map(\.id) == [two.id, one.id] && results.resultChoices.map(\.title) == ["2 · Same", "1 · Same"]
+        return checks
+    }
+
+    private static func readingChecks(_ url: URL) async -> [String: Bool] {
+        var checks = [String: Bool]()
+        for (name, passed) in verifyReplacement() { checks["replacement." + name] = passed }
+        for (name, passed) in await verifyReading(url) { checks["reading." + name] = passed }
+        return checks
+    }
+
+    /// Reuse the same controls and assertions without launching any network or external fixture.
+    static func runReading(reportURL: URL, search: [String: Bool]) async {
+        var checks = await readingChecks(reportURL)
+        checks.merge(search) { $0 && $1 }
+        let report: [String: Any] = ["checks": checks, "passed": !checks.isEmpty && checks.values.allSatisfy { $0 }]
+        do {
+            try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+                .write(to: reportURL, options: .atomic)
+        } catch { fputs("Reading report: \(error.localizedDescription)\n", stderr) }
+        NSApp.terminate(nil)
+    }
+
     static func run(baseURL: String, reportURL: URL, registerPreview: ((StickyWindow) -> Void)? = nil) async {
         var checks: [String: Bool] = [:]
         var diagnostics: [String: Any] = [:]
@@ -52,6 +292,7 @@ import BigBangSelection
             local["menuInitiallyMatchesConfiguration"] = menuIDs(button) == [a.id, b.id, c.id]
             note.model.retry?()
             local["firstPresetStreams"] = await waitFor { note.model.output == "A first" && note.model.running }
+            let firstTail = ContinuousClock.now.advanced(by: .milliseconds(1050))
             let count = starts.count
             local["samePresetUsesNativeActionWithoutRequest"] = select(a.id, in: button) && starts.count == count
             local["switchUsesNativePopupAction"] = select(b.id, in: button)
@@ -61,7 +302,7 @@ import BigBangSelection
                 element(in: note.window, identifier: "sticky.stopped-state") == nil
             }
             // A sends a deliberately delayed tail after B has completed.
-            try? await Task.sleep(for: .milliseconds(1050))
+            try? await Task.sleep(until: firstTail, clock: .continuous)
             local["cancelledSessionCannotPolluteNewOutput"] = note.model.output == "B first\nB complete" && note.model.error == nil
             local["sameWindowAndOriginalInput"] = note.window === originalWindow && note.model.source == "preset-switch-input"
             local["nativeRetryInvokesCurrentPreset"] = await press(in: note.window, identifier: "sticky.arrow.clockwise")
@@ -69,9 +310,9 @@ import BigBangSelection
             local["rapidFirstNativeSelection"] = select(c.id, in: button)
             local["rapidFirstRequestActuallyStreams"] = await waitFor { note.model.output == "C first" && note.model.running }
             local["rapidSecondNativeSelection"] = select(b.id, in: button)
-            local["switchBackReusesCompletedResult"] = note.model.state == .statusCached && !note.model.running
+            local["switchBackReusesCompletedResult"] = note.model.state == .statusCompleted && !note.model.running && starts.count == 4
             let stats = ModelCache.shared.statistics
-            local["onlySuccessfulNetworkRequestsCounted"] = stats.localHits == 1 && stats.completedRequests == 2 &&
+            local["onlySuccessfulNetworkRequestsCounted"] = stats.localHits == 0 && stats.completedRequests == 2 &&
                 stats.averageFirstTextMS != nil && stats.averageDurationMS != nil
             local["providerUsageExcludesLocalHits"] = mode == .chatCompletions ?
                 stats.inputTokens == 256 && stats.cachedTokens == 192 && stats.outputTokens == 16 && stats.hitRate == 0.75 :
@@ -88,13 +329,13 @@ import BigBangSelection
             let longResult = (1...100).map { "段落 \($0) 🌍 · 保留阅读位置和原始内容。Paragraph \($0) remains available after a failed request." }.joined(separator: "\n\n")
             note.model.output = longResult
             local["failedKeyReadLongResultOverflows"] = await waitFor {
-                guard let output = outputView(in: note.hostingView), let scroll = outerScrollView(for: output),
+                guard let output = note.outputView, let scroll = outerScrollView(for: output),
                       let document = scroll.documentView else { return false }
                 return output.renderingComplete && output.renderedSource == longResult && note.model.contentOverflows &&
                     document.bounds.height > scroll.contentView.bounds.height + 100
             }
             local["failedKeyReadNativeLayoutSettled"] = await settledOutputLayout(note, source: longResult)
-            let failureScroll = outputView(in: note.hostingView).flatMap { outerScrollView(for: $0) }
+            let failureScroll = note.outputView.flatMap { outerScrollView(for: $0) }
             if let scroll = failureScroll {
                 scroll.contentView.scroll(to: NSPoint(x: scroll.documentVisibleRect.minX, y: 0))
                 scroll.reflectScrolledClipView(scroll.contentView)
@@ -127,14 +368,14 @@ import BigBangSelection
                 "offsetAfterFailure": offsetAfterInitialFailure ?? -1,
                 "followingBeforeFailure": followingBeforeFailure,
                 "followingAfterFailure": note.model.autoScroll,
-                "rendererRevision": outputView(in: note.hostingView)?.revision ?? -1,
-                "nativeOutputHeight": outputView(in: note.hostingView)?.bounds.height ?? -1,
-                "rendererHeight": outputView(in: note.hostingView)?.contentHeight ?? -1,
+                "rendererRevision": note.outputView?.revision ?? -1,
+                "nativeOutputHeight": note.outputView?.bounds.height ?? -1,
+                "rendererHeight": note.outputView?.contentHeight ?? -1,
                 "documentHeight": failureScroll?.documentView?.bounds.height ?? -1
             ]
             for language in AppLanguage.allCases {
                 let prefix = "failedKeyReadFeedback." + language.rawValue + "."
-                let revisionBeforeLanguage = outputView(in: note.hostingView)?.revision ?? -1
+                let revisionBeforeLanguage = note.outputView?.revision ?? -1
                 let languageChanged = note.model.language != language
                 note.setLanguage(to: language)
                 local[prefix + "languageLayoutSettlesBeforePositioning"] = await settledOutputLayout(
@@ -201,9 +442,9 @@ import BigBangSelection
                     "offsetAfterShowingError": failureScroll?.documentVisibleRect.minY ?? -1,
                     "followingAfterShowingError": note.model.autoScroll,
                     "revisionBeforeLanguageChange": revisionBeforeLanguage,
-                    "revisionAfterSettling": outputView(in: note.hostingView)?.revision ?? -1,
-                    "nativeOutputHeight": outputView(in: note.hostingView)?.bounds.height ?? -1,
-                    "rendererHeight": outputView(in: note.hostingView)?.contentHeight ?? -1,
+                    "revisionAfterSettling": note.outputView?.revision ?? -1,
+                    "nativeOutputHeight": note.outputView?.bounds.height ?? -1,
+                    "rendererHeight": note.outputView?.contentHeight ?? -1,
                     "documentHeight": failureScroll?.documentView?.bounds.height ?? -1
                 ]
             }
@@ -296,33 +537,35 @@ import BigBangSelection
             renamedB.name = longC.name
             configuration.presets = [longC, renamedB, a]
             note.updateConfiguration(configuration)
-            try? await Task.sleep(for: .milliseconds(100))
-            local["longPresetTitleKeepsHeaderActionsVisible"] = headerFits(note, button: button)
-            note.window?.appearance = NSAppearance(named: .aqua)
-            try? await Task.sleep(for: .milliseconds(100))
-            local["lightScreenshotSaved"] = snapshot(note.window, url: reportURL.deletingLastPathComponent().appendingPathComponent("preset-switch-\(mode.rawValue)-light.png"))
-            note.window?.appearance = NSAppearance(named: .darkAqua)
-            try? await Task.sleep(for: .milliseconds(100))
-            local["darkScreenshotSaved"] = snapshot(note.window, url: reportURL.deletingLastPathComponent().appendingPathComponent("preset-switch-\(mode.rawValue)-dark.png"))
+            // The two protocol runs use opposite appearances. Capture each state once per appearance.
+            let appearance = mode == .responses ? "light" : "dark"
+            local["longPresetTitleKeepsHeaderActionsVisible"] = await waitFor {
+                button.selectedItem?.title.contains(longC.name) == true && headerFits(note, button: button)
+            }
+            local["longPresetTitlesDisambiguated"] = Set(button.itemArray.map(\.title)).count == button.itemArray.count
+            local[appearance + "ScreenshotSaved"] = snapshot(note.window,
+                url: reportURL.deletingLastPathComponent().appendingPathComponent("preset-switch-\(appearance).png"))
             local["otherNoteIsIndependent"] = independent.model.output == "Independent output" && independent.model.preset.id == a.id && !independent.model.running
-            let localized = StickyWindow(preset: Preset.defaults[0], source: "localization-only", offset: 2)
-            var localizedConfiguration = Configuration(language: .simplifiedChinese)
-            localized.showWindow(nil)
-            localized.updateConfiguration(localizedConfiguration)
-            local["builtInChineseNameAndLabel"] = await waitFor {
-                guard let localizedButton = popup(in: localized.hostingView) else { return false }
-                return localizedButton.selectedItem?.title == "🌐 翻译" &&
-                    localizedButton.accessibilityLabel() == L10n.string(.noteSwitchPreset, language: .simplifiedChinese)
+            if mode == .responses {
+                let localized = StickyWindow(preset: Preset.defaults[0], source: "localization-only", offset: 2)
+                var localizedConfiguration = Configuration(language: .simplifiedChinese)
+                localized.showWindow(nil)
+                localized.updateConfiguration(localizedConfiguration)
+                local["builtInChineseNameAndLabel"] = await waitFor {
+                    guard let localizedButton = popup(in: localized.hostingView) else { return false }
+                    return localizedButton.selectedItem?.title == "🌐 翻译" &&
+                        localizedButton.accessibilityLabel() == L10n.string(.noteSwitchPreset, language: .simplifiedChinese)
+                }
+                localizedConfiguration.language = .english
+                localizedConfiguration.presets = Preset.defaults(for: .english)
+                localized.updateConfiguration(localizedConfiguration)
+                local["builtInEnglishNameAndLabel"] = await waitFor {
+                    guard let localizedButton = popup(in: localized.hostingView) else { return false }
+                    return localizedButton.selectedItem?.title == "🌐 Translate" &&
+                        localizedButton.accessibilityLabel() == L10n.string(.noteSwitchPreset, language: .english)
+                }
+                localized.window?.close()
             }
-            localizedConfiguration.language = .english
-            localizedConfiguration.presets = Preset.defaults(for: .english)
-            localized.updateConfiguration(localizedConfiguration)
-            local["builtInEnglishNameAndLabel"] = await waitFor {
-                guard let localizedButton = popup(in: localized.hostingView) else { return false }
-                return localizedButton.selectedItem?.title == "🌐 Translate" &&
-                    localizedButton.accessibilityLabel() == L10n.string(.noteSwitchPreset, language: .english)
-            }
-            localized.window?.close()
 
             var longA = a
             longA.name = longC.name
@@ -330,14 +573,13 @@ import BigBangSelection
             note.updateConfiguration(configuration)
             _ = await waitFor { menuIDs(button) == [c.id, b.id, a.id] }
             local["stopStartsSelectedSlowPreset"] = select(a.id, in: button)
-            _ = await waitFor { note.model.output == "A first" && note.model.running }
-            note.window?.appearance = NSAppearance(named: .aqua)
-            try? await Task.sleep(for: .milliseconds(100))
-            local["runningLongTitleFitsWithSpinner"] = note.model.running && headerFits(note, button: button)
-            local["runningLightScreenshotSaved"] = snapshot(note.window, url: reportURL.deletingLastPathComponent().appendingPathComponent("preset-switch-\(mode.rawValue)-running-light.png"))
-            note.window?.appearance = NSAppearance(named: .darkAqua)
-            try? await Task.sleep(for: .milliseconds(100))
-            local["runningDarkScreenshotSaved"] = note.model.running && snapshot(note.window, url: reportURL.deletingLastPathComponent().appendingPathComponent("preset-switch-\(mode.rawValue)-running-dark.png"))
+            local["runningLongTitleFitsWithSpinner"] = await waitFor {
+                note.model.output == "A first" && note.model.running &&
+                    headerSpinnerFrame(in: note) != nil && headerFits(note, button: button)
+            }
+            let stopTail = ContinuousClock.now.advanced(by: .milliseconds(950))
+            local["runningScreenshotSaved"] = note.model.running && snapshot(note.window,
+                url: reportURL.deletingLastPathComponent().appendingPathComponent("preset-switch-running-\(appearance).png"))
             local["runningResultHasNoStoppedIndicator"] = element(in: note.window, identifier: "sticky.stopped-state") == nil
             let sourceBeforeStop = note.model.source
             let outputBeforeStop = note.model.output
@@ -356,7 +598,7 @@ import BigBangSelection
                 diagnostics[mode.rawValue + ".stoppedIndicator." + language.rawValue] =
                     element(in: note.window, identifier: "sticky.stopped-state").map(staticTextDiagnostics) ?? [:]
             }
-            try? await Task.sleep(for: .milliseconds(950))
+            try? await Task.sleep(until: stopTail, clock: .continuous)
             local["stopPreventsLateUpdates"] = note.model.output == stopped && note.model.state == .statusStopped
             local["nativeRetryAfterStopWorks"] = await press(in: note.window, identifier: "sticky.arrow.clockwise")
             // Wait for the running view's AX tree before pressing once; the first model delta
@@ -381,18 +623,21 @@ import BigBangSelection
                 "stopped": note.model.state == .statusStopped
             ]
             let closed = note.model.output
-            try? await Task.sleep(for: .milliseconds(950))
-            local["closePreventsLateUpdates"] = note.model.output == closed
-            note.window?.close()
+            // Check sharing on other notes while the closed request's delayed tail is due.
+            let closedTail = ContinuousClock.now.advanced(by: .milliseconds(950))
             independent.window?.close()
-            let expected = ["fixture-preset-A", "fixture-preset-B", "fixture-preset-B", "fixture-preset-C", "fixture-preset-B", "fixture-preset-C", "fixture-preset-C", "fixture-preset-A", "fixture-preset-A"]
+            let expected = ["fixture-preset-A", "fixture-preset-B", "fixture-preset-B", "fixture-preset-C", "fixture-preset-C", "fixture-preset-C", "fixture-preset-A", "fixture-preset-A"]
             local["requestStartSequenceMatchesUserActions"] = starts == expected && sources.allSatisfy { $0 == "preset-switch-input" }
             diagnostics[mode.rawValue + ".startedInstructions"] = starts
             for (name, passed) in await verifySharedRequests(configuration, preset: a) {
                 local["shared." + name] = passed
             }
+            try? await Task.sleep(until: closedTail, clock: .continuous)
+            local["closePreventsLateUpdates"] = note.model.output == closed
+            note.window?.close()
             for (name, passed) in local { checks[mode.rawValue + "." + name] = passed }
         }
+        checks.merge(await readingChecks(reportURL)) { $0 && $1 }
         var report: [String: Any] = checks
         report["passed"] = !checks.isEmpty && checks.values.allSatisfy { $0 }
         report["diagnostics"] = diagnostics
@@ -477,15 +722,11 @@ import BigBangSelection
         if let button = view as? NSPopUpButton, button.accessibilityIdentifier() == "sticky.preset" { return button }
         return view.subviews.lazy.compactMap { popup(in: $0) }.first
     }
-    private static func outputView(in view: NSView) -> StickyMarkdownWebView? {
-        if let output = view as? StickyMarkdownWebView { return output }
-        return view.subviews.lazy.compactMap { outputView(in: $0) }.first
-    }
-    private static func settledOutputLayout(_ note: StickyWindow, source: String, minimumRevision: Int = -1) async -> Bool {
+    static func settledOutputLayout(_ note: StickyWindow, source: String, minimumRevision: Int = -1) async -> Bool {
         var previous: [CGFloat]?
         var stableSamples = 0
         for _ in 0..<150 {
-            if let output = outputView(in: note.hostingView), let scroll = outerScrollView(for: output),
+            if let output = note.outputView, let scroll = outerScrollView(for: output),
                let document = scroll.documentView, output.revision >= minimumRevision,
                output.renderingComplete, output.renderedSource == source,
                output.readingPosition(following: false) != nil,
@@ -744,7 +985,8 @@ extension StickyPresetSwitchVerification {
     }
 
     /// The production selection-to-note path, with an injected selection boundary and request sink.
-    static func runManualInput(reportURL: URL, changeService: @escaping () -> Void,
+    static func runManualInput(reportURL: URL, fixture: String?, loopback: String?,
+                               changeService: @escaping () -> Void,
         clipboardPhase: @escaping @MainActor (SelectionClipboardPhase) -> Void,
         openCapture: @escaping @MainActor (Preset, @escaping @MainActor () async throws -> SelectionCapture, @escaping () throws -> String,
                @escaping (StickyWindow, Configuration, String) -> Void) async throws -> StickyWindow) async {
@@ -805,20 +1047,12 @@ extension StickyPresetSwitchVerification {
         var diagnostics: [String: Any] = [:]
         var errors: [String] = []
         var notes: [StickyWindow] = []
-        if let index = CommandLine.arguments.firstIndex(of: "--fixture-app") {
-            if CommandLine.arguments.indices.contains(index + 1) {
-                let result = await verifyNativeAX(fixturePath: CommandLine.arguments[index + 1], reportURL: reportURL,
-                                                  clipboardPhase: clipboardPhase)
-                checks.merge(result.checks) { _, new in new }
-                diagnostics.merge(result.diagnostics) { _, new in new }
-            } else {
-                checks["nativeAX.fixtureArgumentIsValid"] = false
-                diagnostics["nativeAX.error"] = "Missing --fixture-app path"
-            }
-        } else {
-            diagnostics["nativeAX.included"] = false
+        if let fixture {
+            let result = await verifyNativeAX(fixturePath: fixture, reportURL: reportURL, clipboardPhase: clipboardPhase)
+            checks.merge(result.checks) { _, new in new }
+            diagnostics.merge(result.diagnostics) { _, new in new }
         }
-        if CommandLine.arguments.contains("--capture-focus-only") {
+        guard let loopback else {
             let report: [String: Any] = ["passed": !checks.isEmpty && checks.values.allSatisfy { $0 },
                 "checks": checks, "diagnostics": diagnostics,
                 "scope": "Production selection-to-note path with a gated selection and native owned windows. User takeover and return, focus loss, explicit clipboard review, destination changes and capture hints. In-memory draft and request sink. Optional --fixture-app checks native AX, nonactivating windows, targeted copy and clipboard restoration. No Keychain, settings writes or model calls."]
@@ -849,7 +1083,7 @@ extension StickyPresetSwitchVerification {
             note.model.error = nil
             note.model.running = false
         }
-        let editReturn = await verifyEditReturnToResult(reportURL: reportURL)
+        let editReturn = await verifyEditReturnToResult(reportURL: reportURL, loopback: loopback)
         checks.merge(editReturn.checks) { _, new in new }
         diagnostics.merge(editReturn.diagnostics) { _, new in new }
         let copyFeedback = await verifyCopyFeedback()
@@ -1446,60 +1680,57 @@ extension StickyPresetSwitchVerification {
                 url: reportURL.deletingLastPathComponent().appendingPathComponent("returned-input.png"))
             editing.window?.close()
             checks["editClosingDraftDoesNotResubmit"] = editedRequests.count == 3 && !editing.model.running
-            if let index = CommandLine.arguments.firstIndex(of: "--test-base-url"), CommandLine.arguments.count > index + 1,
-               let url = URL(string: CommandLine.arguments[index + 1]), url.scheme == "http", url.host == "127.0.0.1" {
-                for mode in APIMode.allCases {
-                    var localConfiguration = configuration
-                    localConfiguration.apiBaseURL = url.absoluteString
-                    localConfiguration.apiMode = mode
-                    let streamed = StickyWindow(preset: a, source: "", offset: 0)
-                    notes.append(streamed)
-                    streamed.configureProcessing(configuration: { localConfiguration }, readKey: { "fixture-key" })
-                    streamed.showWindow(nil)
-                    streamed.model.draft = "手动输入🙂\n loopback text "
-                    streamed.model.submit?()
-                    checks[mode.rawValue + ".manualInputCompletesRealStream"] = await waitFor {
-                        !streamed.model.running && streamed.model.output == "你好 🌍\n流式完成" && streamed.model.error == nil
-                    }
-                    streamed.model.retry?()
-                    checks[mode.rawValue + ".retryKeepsManualSource"] = await waitFor {
-                        !streamed.model.running && streamed.model.output == "你好 🌍\n流式完成" &&
-                            streamed.model.source == "手动输入🙂\n loopback text "
-                    }
-                    checks[mode.rawValue + ".completedStreamReturnsToEditor"] = await press(in: streamed.window, identifier: "sticky.arrow.uturn.backward")
-                    guard await waitFor({ input(in: streamed.hostingView) != nil }), let returned = input(in: streamed.hostingView) else {
-                        throw AppError.literal("Missing loopback input editor")
-                    }
-                    returned.insertText("cancel", replacementRange: NSRange(location: 0, length: returned.string.utf16.count))
-                    _ = await waitFor { streamed.model.draft == "cancel" }
-                    streamed.model.submit?()
-                    checks[mode.rawValue + ".editCancellationStartsRealStream"] = await waitFor {
-                        streamed.model.running && !streamed.model.output.isEmpty
-                    }
-                    checks[mode.rawValue + ".runningStreamReturnsToEditor"] = await press(in: streamed.window, identifier: "sticky.arrow.uturn.backward")
-                    _ = await waitFor { input(in: streamed.hostingView) != nil }
-                    try? await Task.sleep(for: .milliseconds(350))
-                    checks[mode.rawValue + ".editCancelsOldStreamWithoutLateUpdates"] = streamed.model.awaitingInput &&
-                        !streamed.model.running && streamed.model.output.isEmpty && streamed.model.error == nil &&
-                        streamed.model.source == "cancel" && streamed.model.draft == "cancel"
-                    guard let replacement = input(in: streamed.hostingView) else { throw AppError.literal("Missing replacement editor") }
-                    replacement.insertText("preset-switch-input", replacementRange: NSRange(location: 0, length: replacement.string.utf16.count))
-                    _ = await waitFor { streamed.model.draft == "preset-switch-input" }
-                    localConfiguration.presets[0].prompt = "fixture-preset-B"
-                    checks[mode.rawValue + ".editResubmitsThroughNativeKeyboard"] = sendInputKey(to: streamed.window)
-                    checks[mode.rawValue + ".editReplacementStreamUsesNewInputAndPrompt"] = await waitFor {
-                        !streamed.model.running && streamed.model.output == "B first\nB complete" &&
-                            streamed.model.source == "preset-switch-input" && streamed.model.preset.id == a.id && streamed.model.error == nil
-                    }
-                    streamed.window?.close()
+            for mode in APIMode.allCases {
+                var localConfiguration = configuration
+                localConfiguration.apiBaseURL = loopback
+                localConfiguration.apiMode = mode
+                let streamed = StickyWindow(preset: a, source: "", offset: 0)
+                notes.append(streamed)
+                streamed.configureProcessing(configuration: { localConfiguration }, readKey: { "fixture-key" })
+                streamed.showWindow(nil)
+                streamed.model.draft = "手动输入🙂\n loopback text "
+                streamed.model.submit?()
+                checks[mode.rawValue + ".manualInputCompletesRealStream"] = await waitFor {
+                    !streamed.model.running && streamed.model.output == "你好 🌍\n流式完成" && streamed.model.error == nil
                 }
+                streamed.model.retry?()
+                checks[mode.rawValue + ".retryKeepsManualSource"] = await waitFor {
+                    !streamed.model.running && streamed.model.output == "你好 🌍\n流式完成" &&
+                        streamed.model.source == "手动输入🙂\n loopback text "
+                }
+                checks[mode.rawValue + ".completedStreamReturnsToEditor"] = await press(in: streamed.window, identifier: "sticky.arrow.uturn.backward")
+                guard await waitFor({ input(in: streamed.hostingView) != nil }), let returned = input(in: streamed.hostingView) else {
+                    throw AppError.literal("Missing loopback input editor")
+                }
+                returned.insertText("cancel", replacementRange: NSRange(location: 0, length: returned.string.utf16.count))
+                _ = await waitFor { streamed.model.draft == "cancel" }
+                streamed.model.submit?()
+                checks[mode.rawValue + ".editCancellationStartsRealStream"] = await waitFor {
+                    streamed.model.running && !streamed.model.output.isEmpty
+                }
+                checks[mode.rawValue + ".runningStreamReturnsToEditor"] = await press(in: streamed.window, identifier: "sticky.arrow.uturn.backward")
+                _ = await waitFor { input(in: streamed.hostingView) != nil }
+                try? await Task.sleep(for: .milliseconds(350))
+                checks[mode.rawValue + ".editCancelsOldStreamWithoutLateUpdates"] = streamed.model.awaitingInput &&
+                    !streamed.model.running && streamed.model.output.isEmpty && streamed.model.error == nil &&
+                    streamed.model.source == "cancel" && streamed.model.draft == "cancel"
+                guard let replacement = input(in: streamed.hostingView) else { throw AppError.literal("Missing replacement editor") }
+                replacement.insertText("preset-switch-input", replacementRange: NSRange(location: 0, length: replacement.string.utf16.count))
+                _ = await waitFor { streamed.model.draft == "preset-switch-input" }
+                localConfiguration.presets[0].prompt = "fixture-preset-B"
+                checks[mode.rawValue + ".editResubmitsThroughNativeKeyboard"] = sendInputKey(to: streamed.window)
+                checks[mode.rawValue + ".editReplacementStreamUsesNewInputAndPrompt"] = await waitFor {
+                    !streamed.model.running && streamed.model.output == "B first\nB complete" &&
+                        streamed.model.source == "preset-switch-input" && streamed.model.preset.id == a.id && streamed.model.error == nil
+                }
+                streamed.window?.close()
             }
         } catch { errors.append(String(describing: error)) }
         for note in notes { note.window?.close() }
         let report: [String: Any] = ["passed": !checks.isEmpty && checks.values.allSatisfy { $0 } && errors.isEmpty,
             "checks": checks, "errors": errors, "requestCount": requests.count,
             "diagnostics": diagnostics,
-            "scope": "Packaged nonactivating panel; production selection-to-note path with injected selection failures and request sink; native editor composition, private-pasteboard paste, accessibility submit/cancel-edit and NSApp.sendEvent keyboard routing. Cancel-edit verifies restored result snapshots and stopped-stream isolation. Copy feedback uses deterministic published output deltas; the general clipboard is fully materialized by item/type before copying and restored byte-for-byte only if no external write is detected. An explicitly supplied loopback endpoint additionally exercises both real streaming API clients. Conditional nativeAX checks run only with --fixture-app: real SelectionReader against owned ordinary and nonactivating ExternalSelectionFixture windows, plus a nonactivating copy-only selection that hides AX text and receives targeted native copy. Each process has a fresh readiness report, owned termination and frontmost-app restoration; copy phases and complete in-memory item/type snapshots verify clipboard preservation without writing a test restoration. No live model, Keychain access, global hotkey registration or settings writes. Installed IME candidate UI and physical hotkey are not exercised."]
+            "scope": "Packaged nonactivating panel; production selection-to-note path with injected selection failures and request sink; native editor composition, private-pasteboard paste, accessibility submit/cancel-edit and NSApp.sendEvent keyboard routing. Cancel-edit verifies restored result snapshots and stopped-stream isolation. Copy feedback uses deterministic output deltas and a private pasteboard. The loopback runner verifies both streaming APIs and their exact request order. Native AX checks cover real SelectionReader against owned ordinary and nonactivating ExternalSelectionFixture windows, plus a nonactivating copy-only selection that hides AX text and receives targeted native copy. Each process has a fresh readiness report, owned termination and frontmost-app restoration; copy phases and item/type snapshots verify restoration of a private, multi-format pasteboard without writing to the general clipboard. No live model, Keychain access, global hotkey registration or settings writes. Installed IME candidate UI and physical hotkey are not exercised."]
         do {
             try FileManager.default.createDirectory(at: reportURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: reportURL, options: .atomic)
@@ -1560,10 +1791,21 @@ extension StickyPresetSwitchVerification {
             }
             return result
         }
-        // Materialize every representation in memory. Only comparison booleans
-        // enter the report; SelectionReader alone owns clipboard restoration.
+        // A disposable multi-item board exercises exact restoration regardless
+        // of the user's clipboard. Only SelectionReader may restore the board.
+        let boardID = UUID()
+        let board = NSPasteboard(name: .init("BigBang.selection.\(boardID.uuidString)"))
+        defer { board.releaseGlobally() }
+        let first = NSPasteboardItem(), second = NSPasteboardItem()
+        let generalVersion = NSPasteboard.general.changeCount
+        guard first.setData(Data([0, 255, 42]), forType: .init("local.bigbang.fixture.binary")),
+              first.setString("Original 🌏", forType: .string),
+              second.setString("Second", forType: .string),
+              second.setData(Data([1, 0, 3]), forType: .init("local.bigbang.fixture.extra")),
+              board.writeObjects([first, second]) else {
+            return (["nativeAX.privateClipboardPrepared": false], diagnostics)
+        }
         func clipboardSnapshot() -> (items: [[String: Data]], order: [[String]], complete: Bool) {
-            let board = NSPasteboard.general
             let change = board.changeCount
             var items: [[String: Data]] = []
             var complete = true
@@ -1578,6 +1820,9 @@ extension StickyPresetSwitchVerification {
             }
             return (items, contents.map { $0.types.map(\.rawValue) }, complete && board.changeCount == change)
         }
+        let seeded = clipboardSnapshot()
+        checks["nativeAX.privateClipboardPrepared"] = seeded.complete && seeded.items.count == 2 &&
+            seeded.items.allSatisfy { $0.count >= 2 }
         let scenarios: [(name: String, nonactivating: Bool, copyOnly: Bool, mode: String?)] = [
             ("", false, false, "--transient-selection"),
             ("multiple.", false, false, "--multiple-ranges"),
@@ -1598,7 +1843,8 @@ extension StickyPresetSwitchVerification {
             let fixture = Process()
             fixture.executableURL = fixtureURL.appendingPathComponent("Contents/MacOS/ExternalSelectionFixture")
             fixture.arguments = ["--ready", readyURL.path] +
-                (scenario.nonactivating ? ["--nonactivating"] : []) + [scenario.mode].compactMap { $0 }
+                (scenario.nonactivating ? ["--nonactivating"] : []) + [scenario.mode].compactMap { $0 } +
+                (scenario.copyOnly ? [boardID.uuidString] : [])
             var launched = false
             do {
                 try FileManager.default.createDirectory(at: readyURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -1614,6 +1860,7 @@ extension StickyPresetSwitchVerification {
                           (report["pid"] as? NSNumber)?.int32Value == fixture.processIdentifier,
                           report["nonactivating"] as? Bool == scenario.nonactivating,
                           report["copyOnly"] as? Bool == scenario.copyOnly,
+                          !scenario.copyOnly || report["copyBoard"] as? String == board.name.rawValue,
                           (report["selectedUTF16Length"] as? NSNumber)?.intValue == expected.utf16.count - (multiple ? 1 : 0),
                           (report["rangeCount"] as? NSNumber)?.intValue == (multiple ? 2 : 1),
                           report["secure"] as? Bool == secure,
@@ -1635,7 +1882,7 @@ extension StickyPresetSwitchVerification {
                     var copiedTypes: [[String]] = []
                     var copiedExpected: [Bool] = []
                     let workspacePID = scenario.nonactivating ? originalWorkspacePID ?? -1 : fixture.processIdentifier
-                    let reader = SelectionReader(expectedTargetPID: fixture.processIdentifier)
+                    let reader = SelectionReader(expectedTargetPID: fixture.processIdentifier, fixturePasteboard: board)
                     let began = ProcessInfo.processInfo.systemUptime
                     do {
                         if scenario.copyOnly {
@@ -1644,7 +1891,7 @@ extension StickyPresetSwitchVerification {
                                 defer {
                                     diagnostics[prefix + "axOnlyProbeFocus"] = focusComparison(focusBefore, focusedUISnapshot())
                                 }
-                                _ = try await SelectionReader(expectedTargetPID: fixture.processIdentifier)
+                                _ = try await SelectionReader(expectedTargetPID: fixture.processIdentifier, fixturePasteboard: board)
                                     .capture(copyFallback: false, expectedWorkspacePID: workspacePID)
                                 checks[prefix + "axOnlyRejectsHiddenSelection"] = false
                             } catch {
@@ -1654,7 +1901,7 @@ extension StickyPresetSwitchVerification {
                         }
                         // Never enter a copy transaction after an incomplete snapshot.
                         if secure {
-                            let version = NSPasteboard.general.changeCount
+                            let version = board.changeCount
                             do {
                                 _ = try await reader.capture(copyFallback: before.complete, expectedWorkspacePID: workspacePID,
                                     onClipboardPhase: { phase in
@@ -1666,7 +1913,7 @@ extension StickyPresetSwitchVerification {
                                 checks[prefix + "passwordFieldRejected"] = error.key == .selectionPassword
                                 diagnostics[prefix + "rejection"] = error.localizedDescription
                             }
-                            checks[prefix + "clipboardNeverChanged"] = NSPasteboard.general.changeCount == version
+                            checks[prefix + "clipboardNeverChanged"] = board.changeCount == version
                         } else if !scenario.copyOnly || before.complete {
                             let focusBefore = focusedUISnapshot()
                             defer {
@@ -1706,11 +1953,11 @@ extension StickyPresetSwitchVerification {
                         }
                         checks[prefix + "fixtureRestoredSelection"] = restored
                         checks[prefix + "transientSelectionInvalidatesCapture"] = await !reader.sourceIsCurrent()
-                        let fresh = try await SelectionReader(expectedTargetPID: fixture.processIdentifier)
+                        let fresh = try await SelectionReader(expectedTargetPID: fixture.processIdentifier, fixturePasteboard: board)
                             .capture(copyFallback: false, expectedWorkspacePID: workspacePID)
                         checks[prefix + "nextCaptureAcceptsRestoredSelection"] = fresh == .automatic(expected)
                         do {
-                            _ = try await SelectionReader(expectedTargetPID: ProcessInfo.processInfo.processIdentifier)
+                            _ = try await SelectionReader(expectedTargetPID: ProcessInfo.processInfo.processIdentifier, fixturePasteboard: board)
                                 .capture(copyFallback: true, expectedWorkspacePID: workspacePID,
                                          onClipboardPhase: { phase in
                                              phases.append("unexpected")
@@ -1722,6 +1969,8 @@ extension StickyPresetSwitchVerification {
                     diagnostics[prefix + "clipboardPhases"] = phases
                     diagnostics[prefix + "copiedTypes"] = copiedTypes
                     if scenario.copyOnly {
+                        let count = try? String(contentsOf: readyURL.appendingPathExtension("copy-count"), encoding: .utf8)
+                        checks[prefix + "oneNativeCopy"] = count == "1"
                         checks[prefix + "copyTransactionCompletes"] = phases == ["began", "ended"]
                         checks[prefix + "copyContainsExpectedSelection"] = copiedExpected == [true] &&
                             copiedTypes.count == 1 && !copiedTypes[0].isEmpty
@@ -1729,6 +1978,7 @@ extension StickyPresetSwitchVerification {
                         checks[prefix + "axOnlyDoesNotCopy"] = phases.isEmpty && copiedTypes.isEmpty
                     }
                     let after = clipboardSnapshot()
+                    checks[prefix + "generalClipboardUntouched"] = NSPasteboard.general.changeCount == generalVersion
                     checks[prefix + "clipboardSnapshotAfterComplete"] = after.complete
                     checks[prefix + "clipboardPreservesEveryRepresentation"] = before.complete && after.complete && before.items == after.items
                     checks[prefix + "clipboardPreservesFormatOrder"] = before.complete && after.complete && before.order == after.order
@@ -1757,13 +2007,13 @@ extension StickyPresetSwitchVerification {
         return (checks, diagnostics)
     }
 
-    private static func input(in view: NSView) -> SettingsEditingTextView? {
-        if let text = view as? SettingsEditingTextView, text.accessibilityIdentifier() == "sticky.input" { return text }
-        return view.subviews.lazy.compactMap { input(in: $0) }.first
+    private static func input(in view: NSView, identifier: String = "sticky.input") -> SettingsEditingTextView? {
+        if let text = view as? SettingsEditingTextView, text.accessibilityIdentifier() == identifier { return text }
+        return view.subviews.lazy.compactMap { input(in: $0, identifier: identifier) }.first
     }
 
     /// Independent snapshots keep cancellation assertions from depending on earlier fixture edits.
-    private static func verifyEditReturnToResult(reportURL: URL) async ->
+    private static func verifyEditReturnToResult(reportURL: URL, loopback: String) async ->
         (checks: [String: Bool], diagnostics: [String: Any]) {
         var checks: [String: Bool] = [:]
         var diagnostics: [String: Any] = [:]
@@ -1883,55 +2133,55 @@ extension StickyPresetSwitchVerification {
         checks["editReturn.initialEmptyInputHasNoReturnAction"] = empty.model.awaitingInput &&
             element(in: empty.window, identifier: "sticky.cancel-edit") == nil
         empty.window?.close()
-        if let index = CommandLine.arguments.firstIndex(of: "--test-base-url"), CommandLine.arguments.count > index + 1,
-           let url = URL(string: CommandLine.arguments[index + 1]), url.scheme == "http", url.host == "127.0.0.1" {
-            for mode in APIMode.allCases {
-                let prefix = "editReturn.streaming." + mode.rawValue + "."
-                let original = Preset(name: "Slow fixture", prompt: "fixture-preset-A", shortcut: Preset.defaults[0].shortcut)
-                let alternative = Preset(name: "Other fixture", prompt: "fixture-preset-B", shortcut: Preset.defaults[1].shortcut)
-                var configuration = Configuration(language: .simplifiedChinese)
-                configuration.apiBaseURL = url.absoluteString
-                configuration.apiMode = mode
-                configuration.model = "test-model"
-                configuration.presets = [original, alternative]
-                let note = StickyWindow(preset: original, source: "preset-switch-input", offset: 0)
-                defer { note.window?.close() }
-                var reads = 0, starts = 0
-                note.configureProcessing(configuration: { configuration }, readKey: { reads += 1; return "fixture-key" },
-                    start: { sticky, config, key in
-                        starts += 1
-                        sticky.model.start(configuration: config, key: key)
-                    })
-                note.updateConfiguration(configuration)
-                note.showWindow(nil)
-                note.model.retry?()
-                checks[prefix + "slowStreamStarts"] = await waitFor { note.model.running && note.model.output == "A first" }
-                let partial = note.model.output
-                let edited = await press(in: note.window, identifier: "sticky.arrow.uturn.backward")
-                _ = await waitFor { input(in: note.hostingView) != nil }
-                if let editor = input(in: note.hostingView) {
-                    editor.insertText("Unsubmitted running edit", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
-                }
-                let switched = popup(in: note.hostingView).map { select(alternative.id, in: $0) } == true
-                checks[prefix + "editingStopsStreamWithoutRequest"] = edited && switched &&
-                    note.model.awaitingInput && !note.model.running && starts == 1 && reads == 1
-                let cancelled = element(in: note.window, identifier: "sticky.cancel-edit") != nil ?
-                    await press(in: note.window, identifier: "sticky.cancel-edit") : false
-                checks[prefix + "cancelRestoresStoppedPartialOutput"] = cancelled && !note.model.awaitingInput &&
-                    !note.model.running && note.model.output == partial && partial == "A first" &&
-                    note.model.state == .statusStopped && note.model.preset == original && note.model.source == "preset-switch-input"
-                checks[prefix + "restoredPartialResultShowsStoppedIndicator"] = await waitFor {
-                    guard let indicator = element(in: note.window, identifier: "sticky.stopped-state") else { return false }
-                    return cancelled && staticTextContent(indicator) == L10n.string(.statusStopped, language: note.model.language) &&
-                        note.window?.frame.contains(frame(indicator)) == true && note.model.output == partial
-                }
-                diagnostics[prefix + "stoppedIndicatorAccessibility"] =
-                    element(in: note.window, identifier: "sticky.stopped-state").map(staticTextDiagnostics) ?? [:]
-                try? await Task.sleep(for: .milliseconds(1400))
-                checks[prefix + "lateStreamCannotMutateRestoredResult"] = cancelled && note.model.output == partial &&
-                    note.model.state == .statusStopped && !note.model.running && note.model.error == nil && starts == 1 && reads == 1
-                diagnostics[prefix + "starts"] = starts
+        for mode in APIMode.allCases {
+            let prefix = "editReturn.streaming." + mode.rawValue + "."
+            let original = Preset(name: "Slow fixture", prompt: "fixture-preset-A", shortcut: Preset.defaults[0].shortcut)
+            let alternative = Preset(name: "Other fixture", prompt: "fixture-preset-B", shortcut: Preset.defaults[1].shortcut)
+            var configuration = Configuration(language: .simplifiedChinese)
+            configuration.apiBaseURL = loopback
+            configuration.apiMode = mode
+            configuration.model = "test-model"
+            configuration.presets = [original, alternative]
+            let note = StickyWindow(preset: original, source: "preset-switch-input", offset: 0)
+            defer { note.window?.close() }
+            var reads = 0, starts = 0
+            note.configureProcessing(configuration: { configuration }, readKey: { reads += 1; return "fixture-key" },
+                start: { sticky, config, key in
+                    starts += 1
+                    sticky.model.start(configuration: config, key: key)
+                })
+            note.updateConfiguration(configuration)
+            note.showWindow(nil)
+            note.model.retry?()
+            checks[prefix + "slowStreamStarts"] = await waitFor { note.model.running && note.model.output == "A first" }
+            // The fixture attempts the final A frame 900 ms after the first.
+            // Time spent editing and restoring the answer counts toward that wait.
+            let lateFrame = ContinuousClock.now + .milliseconds(1100)
+            let partial = note.model.output
+            let edited = await press(in: note.window, identifier: "sticky.arrow.uturn.backward")
+            _ = await waitFor { input(in: note.hostingView) != nil }
+            if let editor = input(in: note.hostingView) {
+                editor.insertText("Unsubmitted running edit", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
             }
+            let switched = popup(in: note.hostingView).map { select(alternative.id, in: $0) } == true
+            checks[prefix + "editingStopsStreamWithoutRequest"] = edited && switched &&
+                note.model.awaitingInput && !note.model.running && starts == 1 && reads == 1
+            let cancelled = element(in: note.window, identifier: "sticky.cancel-edit") != nil ?
+                await press(in: note.window, identifier: "sticky.cancel-edit") : false
+            checks[prefix + "cancelRestoresStoppedPartialOutput"] = cancelled && !note.model.awaitingInput &&
+                !note.model.running && note.model.output == partial && partial == "A first" &&
+                note.model.state == .statusStopped && note.model.preset == original && note.model.source == "preset-switch-input"
+            checks[prefix + "restoredPartialResultShowsStoppedIndicator"] = await waitFor {
+                guard let indicator = element(in: note.window, identifier: "sticky.stopped-state") else { return false }
+                return cancelled && staticTextContent(indicator) == L10n.string(.statusStopped, language: note.model.language) &&
+                    note.window?.frame.contains(frame(indicator)) == true && note.model.output == partial
+            }
+            diagnostics[prefix + "stoppedIndicatorAccessibility"] =
+                element(in: note.window, identifier: "sticky.stopped-state").map(staticTextDiagnostics) ?? [:]
+            try? await Task.sleep(until: lateFrame, clock: .continuous)
+            checks[prefix + "lateStreamCannotMutateRestoredResult"] = cancelled && note.model.output == partial &&
+                note.model.state == .statusStopped && !note.model.running && note.model.error == nil && starts == 1 && reads == 1
+            diagnostics[prefix + "starts"] = starts
         }
         return (checks, diagnostics)
     }
@@ -1963,26 +2213,9 @@ extension StickyPresetSwitchVerification {
     /// 1.5 second confirmation timeout masking whether a new delta clears the confirmation.
     private static func verifyCopyFeedback() async -> [String: Bool] {
         var checks: [String: Bool] = [:]
-        let board = NSPasteboard.general
-        let initialCount = board.changeCount
-        var saved: [[NSPasteboard.PasteboardType: Data]] = []
-        // Materialize every representation before mutating the shared clipboard. An unreadable
-        // promised type or concurrent external write makes this fixture read-only.
-        for item in board.pasteboardItems ?? [] {
-            var representations: [NSPasteboard.PasteboardType: Data] = [:]
-            for type in item.types {
-                guard let data = item.data(forType: type) else {
-                    return ["copyFeedback.clipboardSnapshotComplete": false]
-                }
-                representations[type] = data
-            }
-            saved.append(representations)
-        }
-        checks["copyFeedback.clipboardSnapshotComplete"] = board.changeCount == initialCount
-        guard board.changeCount == initialCount else { return checks }
-        var ownedCount = initialCount
-        var expectedClipboard: String?
-        var externalChange = false
+        let board = NSPasteboard(name: .init("BigBang.copyFeedback.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let generalVersion = NSPasteboard.general.changeCount
         for language in AppLanguage.allCases {
             let prefix = "copyFeedback." + language.rawValue + "."
             let note = StickyWindow(preset: Preset.defaults[0], source: "Copy fixture", offset: 0)
@@ -1992,11 +2225,10 @@ extension StickyPresetSwitchVerification {
             note.model.output = "First streamed fragment"
             note.showWindow(nil)
             _ = await waitFor { element(in: note.window, identifier: "sticky.copy") != nil }
-            guard board.changeCount == ownedCount else { externalChange = true; break }
+            note.model.outputPasteboard = board
             let copied = await press(in: note.window, identifier: "sticky.copy")
-            ownedCount = board.changeCount
-            expectedClipboard = "First streamed fragment"
-            checks[prefix + "copyTakesClickTimeSnapshot"] = copied && board.string(forType: .string) == expectedClipboard
+            let ownedCount = board.changeCount
+            checks[prefix + "copyTakesClickTimeSnapshot"] = copied && board.string(forType: .string) == "First streamed fragment"
             checks[prefix + "copyConfirmsInCurrentLanguage"] = await waitFor {
                 element(in: note.window, identifier: "sticky.copy").flatMap(accessibilityLabel) ==
                     L10n.string(.noteCopied, language: language)
@@ -2011,34 +2243,12 @@ extension StickyPresetSwitchVerification {
             checks[prefix + "newStreamDeltaClearsCopyConfirmation"] =
                 ProcessInfo.processInfo.systemUptime - changedAt < 0.8 &&
                 element(in: note.window, identifier: "sticky.copy").flatMap(accessibilityLabel) == L10n.string(.menuCopy, language: language)
-            guard board.changeCount == ownedCount, board.string(forType: .string) == expectedClipboard else {
-                externalChange = true; break
-            }
-            checks[prefix + "streamDeltaDoesNotRewriteClipboard"] = true
+            checks[prefix + "streamDeltaDoesNotRewriteClipboard"] = board.changeCount == ownedCount &&
+                board.string(forType: .string) == "First streamed fragment"
             let recopied = await press(in: note.window, identifier: "sticky.copy")
-            ownedCount = board.changeCount
-            expectedClipboard = note.model.output
-            checks[prefix + "secondCopyGetsFullCurrentOutput"] = recopied && board.string(forType: .string) == expectedClipboard
-            note.window?.close()
+            checks[prefix + "secondCopyGetsFullCurrentOutput"] = recopied && board.string(forType: .string) == note.model.output
         }
-        // Never overwrite a clipboard modified outside the actions owned by this fixture.
-        if !externalChange && board.changeCount == ownedCount &&
-            (expectedClipboard == nil || board.string(forType: .string) == expectedClipboard) {
-            let restored = saved.map { representations in
-                let item = NSPasteboardItem()
-                for (type, data) in representations { item.setData(data, forType: type) }
-                return item
-            }
-            board.clearContents()
-            let wrote = restored.isEmpty || board.writeObjects(restored)
-            let actual = (board.pasteboardItems ?? []).map { item in
-                Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type, $0) } })
-            }
-            checks["copyFeedback.restoresEveryClipboardRepresentation"] = wrote && actual == saved
-        } else {
-            checks["copyFeedback.externalClipboardChangeDetected"] = true
-            checks["copyFeedback.restoresEveryClipboardRepresentation"] = false
-        }
+        checks["copyFeedback.generalClipboardUntouched"] = NSPasteboard.general.changeCount == generalVersion
         return checks
     }
 

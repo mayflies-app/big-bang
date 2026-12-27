@@ -1,11 +1,13 @@
 #!/bin/zsh
 set -eu
 fixture_source_dir="${0:A:h}/../Fixtures"
+build_root="${0:A:h:h:h}/.build"
+fixture_module_cache="$build_root/module-cache"
+[[ ! -L "$build_root" && ! -L "$fixture_module_cache" ]] || { print -u2 "Invalid Swift module cache"; exit 1; }
 fixture_output="$(mktemp -d "${TMPDIR:-/tmp}/bigbang-selection-fixture.XXXXXX")"
 fixture_bundle="$fixture_output/External Selection Fixture.app"
-fixture_module_cache="$fixture_output/module-cache"
 fixture_finished=0
-trap 'if [[ "$fixture_finished" == 1 ]]; then rm -rf -- "$fixture_module_cache"; else rm -rf -- "$fixture_output"; fi' EXIT
+trap 'if [[ "$fixture_finished" != 1 ]]; then rm -rf -- "$fixture_output"; fi' EXIT
 mkdir -p "$fixture_bundle/Contents/MacOS" "$fixture_module_cache"
 cat > "$fixture_bundle/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

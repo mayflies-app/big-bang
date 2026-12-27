@@ -2,71 +2,111 @@ import Foundation
 import BigBangTestSupport
 
 do {
-    let fixture = try SSEFixture()
+    let selection = CommandLine.arguments.firstIndex(of: "--selection-fixture")
+    let manualInput = CommandLine.arguments.contains("--sticky-input-test")
+    let presetSwitch = CommandLine.arguments.contains("--preset-switch-test")
+    let routes = ["--via-search", "--via-menu"].filter(CommandLine.arguments.contains)
+    guard routes.count < 2, !presetSwitch || selection == nil, !manualInput || selection != nil,
+          routes.isEmpty || (selection != nil && !manualInput) else {
+        throw NSError(domain: "Fixture", code: 2, userInfo: [NSLocalizedDescriptionKey: "Conflicting fixture arguments."])
+    }
+    // Only the initial success stream needs a visible partial answer. Cancellations
+    // and preset switches have their own timings. Keep standalone fixture pacing.
+    let standalone = CommandLine.arguments.contains("--ready-file")
+    let fixture = try SSEFixture(needsInteraction: { standalone || $0 == "success" })
+    defer { fixture.stop() }
     if let appIndex = CommandLine.arguments.firstIndex(of: "--app"), CommandLine.arguments.count > appIndex + 1,
        let reportIndex = CommandLine.arguments.firstIndex(of: "--report"), CommandLine.arguments.count > reportIndex + 1 {
         let reportPath = CommandLine.arguments[reportIndex + 1]
-        try? FileManager.default.removeItem(atPath: reportPath)
+        let reportURL = URL(fileURLWithPath: reportPath)
+        guard !FileManager.default.fileExists(atPath: reportPath) else {
+            throw NSError(domain: "Fixture", code: 2, userInfo: [NSLocalizedDescriptionKey: "Choose a fresh report path."])
+        }
         let child = Process()
         child.executableURL = URL(fileURLWithPath: CommandLine.arguments[appIndex + 1])
-        let selection = CommandLine.arguments.firstIndex(of: "--selection-fixture")
-        let presetSwitch = CommandLine.arguments.contains("--preset-switch-test")
-        child.arguments = [presetSwitch ? "--preset-switch-test" : "--integration-test", "--test-base-url", fixture.baseURL, "--report", reportPath]
+        var arguments: [String]
         if let selection {
-            guard CommandLine.arguments.indices.contains(selection + 1), !presetSwitch else {
+            guard CommandLine.arguments.indices.contains(selection + 1) else {
                 throw NSError(domain: "Fixture", code: 2)
             }
-            child.arguments = ["--sticky-selection-test", "--fixture-app", CommandLine.arguments[selection + 1],
-                               "--test-base-url", fixture.baseURL, "--report", reportPath]
+            arguments = [manualInput ? "--sticky-input-test" : "--sticky-selection-test",
+                         "--fixture-app", CommandLine.arguments[selection + 1]]
+        } else {
+            arguments = [presetSwitch ? "--preset-switch-test" : "--integration-test"]
         }
-        if selection != nil, CommandLine.arguments.contains("--via-menu") { child.arguments?.append("--via-menu") }
+        child.arguments = arguments + routes + ["--test-base-url", fixture.baseURL, "--report", reportPath]
         let timer = DispatchSource.makeTimerSource(queue: .global())
         timer.schedule(deadline: .now() + 45)
         timer.setEventHandler { if child.isRunning { child.terminate() } }
         try child.run(); timer.resume()
         child.waitUntilExit(); timer.cancel()
-        var data = try Data(contentsOf: URL(fileURLWithPath: reportPath))
-        if selection != nil, var report = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            let requests = fixture.recordedRequests
+        guard var report = try JSONSerialization.jsonObject(with: Data(contentsOf: reportURL)) as? [String: Any] else {
+            throw NSError(domain: "Fixture", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid native report"])
+        }
+        let requests = fixture.recordedRequests
+        let modes = [("responses", "/responses"), ("chatCompletions", "/chat/completions")]
+        if manualInput {
+            guard var checks = report["checks"] as? [String: Any], !checks.isEmpty else {
+                throw NSError(domain: "Fixture", code: 3, userInfo: [NSLocalizedDescriptionKey: "Missing manual input checks"])
+            }
+            // The first request is stopped by editing, followed by submit, retry,
+            // edit during streaming and a keyboard submission with a new prompt.
+            let text = "手动输入🙂\n loopback text "
+            let expected = ["preset-switch-input", text, text, "cancel", "preset-switch-input"]
+            var recorded = ["manualInput.expectedHTTPCount": requests.count == modes.count * expected.count]
+            for (name, route) in modes {
+                let posts = requests.filter { $0.path.hasSuffix(route) }
+                recorded[name + ".manualHTTPInputs"] = posts.elementsEqual(expected) { request, input in
+                    request.input?.utf8.elementsEqual(input.utf8) == true
+                }
+                let instructions = posts.compactMap(\.instructions)
+                recorded[name + ".manualHTTPInstructions"] = instructions.count == expected.count &&
+                    instructions.first == "fixture-preset-A" && instructions.last == "fixture-preset-B" &&
+                    !instructions[1].isEmpty && instructions[1] == instructions[2] && instructions[2] == instructions[3]
+            }
+            for (name, value) in recorded { checks[name] = value }
+            report["checks"] = checks
+            report["passed"] = report["passed"] as? Bool == true && recorded.values.allSatisfy { $0 }
+        } else if selection != nil {
             let valid = requests.count == 1 && requests[0].path.hasSuffix("/responses") &&
                 requests[0].body["input"] as? String == "外部原始选区" &&
                 requests[0].body["instructions"] as? String == "fixture-selection" &&
                 requests[0].body["model"] as? String == "test-model"
             report["singleHTTPPostingMatchesSelectionAndPreset"] = valid
             report["passed"] = report["passed"] as? Bool == true && valid
-            data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: reportPath), options: .atomic)
-        }
-        if selection == nil, !presetSwitch, var report = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            for (name, route) in [("responses", "/responses"), ("chatCompletions", "/chat/completions")] {
-                let inputs = fixture.recordedRequests.filter { $0.path.hasSuffix(route) }.map { request -> String? in
-                    let messages = request.body["messages"] as? [[String: Any]]
-                    return request.body["input"] as? String ?? messages?.last?["content"] as? String
-                }
+        } else if !presetSwitch {
+            let probes = requests.filter { $0.body["input"] as? String == "Ping" }
+            let fixedProbe = probes.count == 1 && probes[0].path.hasSuffix("/responses") &&
+                probes[0].body["instructions"] as? String == "Reply only with OK." &&
+                probes[0].body["model"] as? String == "test-model"
+            report["connection.oneFixedRequest"] = fixedProbe
+            report["passed"] = report["passed"] as? Bool == true && fixedProbe
+            for (name, route) in modes {
+                let modeRequests = requests.filter { $0.path.hasSuffix(route) }
+                let inputs = modeRequests.map(\.input)
                 let valid = inputs.filter { $0 == "success" }.count == 2 && !inputs.contains("fixture")
                 report[name + ".oneAutomaticRequestAndOneExplicitRetry"] = valid
-                report["passed"] = report["passed"] as? Bool == true && valid
+                let questions = inputs.compactMap { input -> [String: String]? in
+                    guard let input else { return nil }
+                    return try? JSONDecoder().decode([String: String].self, from: Data(input.utf8))
+                }
+                let result = "你好 🌍\n流式完成"
+                let exact = questions == [["question": "fixture-question", "result": result]] &&
+                    inputs.filter { $0 == result }.count == 1 &&
+                    modeRequests.filter { $0.body["model"] as? String == "fixture-override" }.count == 1
+                report[name + ".exactChildRequests"] = exact
+                report["passed"] = report["passed"] as? Bool == true && valid && exact
             }
-            data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: reportPath), options: .atomic)
-        }
-        if presetSwitch, var report = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            let requests = fixture.recordedRequests
+        } else {
             // Switching back to B after cancelling C reuses B. Explicit retries still reach the server.
             let switches = ["fixture-preset-A", "fixture-preset-B", "fixture-preset-B", "fixture-preset-C", "fixture-preset-C", "fixture-preset-C", "fixture-preset-A", "fixture-preset-A"]
             // The two simultaneous notes share A. Only the initial generation and explicit retry reach HTTP.
             let expected = switches + ["fixture-preset-A", "fixture-preset-A"]
             var requestChecks: [String: Bool] = [:]
-            for (name, route) in [("responses", "/responses"), ("chatCompletions", "/chat/completions")] {
+            for (name, route) in modes {
                 let modeRequests = requests.filter { $0.path.hasSuffix(route) }
-                let input = modeRequests.map { request -> String? in
-                    let messages = request.body["messages"] as? [[String: Any]]
-                    return request.body["input"] as? String ?? messages?.last?["content"] as? String
-                }
-                let instructions = modeRequests.map { request -> String? in
-                    let messages = request.body["messages"] as? [[String: Any]]
-                    return request.body["instructions"] as? String ?? messages?.first?["content"] as? String
-                }
+                let input = modeRequests.map(\.input)
+                let instructions = modeRequests.map(\.instructions)
                 requestChecks[name + ".httpRequestsKeepOriginalInput"] = input.count == expected.count && input.allSatisfy { $0 == "preset-switch-input" }
                 requestChecks[name + ".httpInstructionsMatchActions"] = instructions == expected.map(Optional.some)
                 let models = modeRequests.map { $0.body["model"] as? String }
@@ -78,21 +118,19 @@ do {
             }
             for (name, passed) in requestChecks { report[name] = passed }
             report["passed"] = report["passed"] as? Bool == true && requestChecks.values.allSatisfy { $0 }
-            data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: URL(fileURLWithPath: reportPath), options: .atomic)
         }
-        guard child.terminationStatus == 0,
-              let report = try JSONSerialization.jsonObject(with: data) as? [String: Any], report["passed"] as? Bool == true else {
+        let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: reportURL, options: .atomic)
+        guard child.terminationStatus == 0, report["passed"] as? Bool == true else {
             throw NSError(domain: "Fixture", code: 3, userInfo: [NSLocalizedDescriptionKey: "Native integration failed; inspect report"])
         }
-        print(String(decoding: data, as: UTF8.self))
+        print("Verified \(reportPath)")
     } else if let index = CommandLine.arguments.firstIndex(of: "--ready-file"), CommandLine.arguments.count > index + 1 {
         try fixture.baseURL.write(toFile: CommandLine.arguments[index + 1], atomically: true, encoding: .utf8)
         RunLoop.current.run()
     } else {
         throw NSError(domain: "Fixture", code: 2, userInfo: [NSLocalizedDescriptionKey: "--app/--report or --ready-file required"])
     }
-    fixture.stop()
 } catch {
     fputs("Fixture: \(error.localizedDescription)\n", stderr)
     exit(1)

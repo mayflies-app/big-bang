@@ -50,6 +50,7 @@ struct SettingsTextEditor: NSViewRepresentable {
     let palette: SettingsPalette
     let label: String
     let identifier: String
+    var placeholder: String? = nil
     var onSubmit: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -109,6 +110,10 @@ struct SettingsTextEditor: NSViewRepresentable {
         if view.insertionPointColor != palette.nativeText { view.insertionPointColor = palette.nativeText }
         view.setAccessibilityLabel(label)
         view.setAccessibilityIdentifier(identifier)
+        if view.placeholder != placeholder {
+            view.placeholder = placeholder
+            view.needsDisplay = true
+        }
         // Binding echoes and unrelated redraws leave AppKit's selection, undo
         // history and live input context intact. Only external edits replace text.
         if !view.hasMarkedText(), !view.isHandlingInput, !view.string.utf8.elementsEqual(text.utf8) {
@@ -201,6 +206,23 @@ final class SettingsEditorScrollView: NSScrollView {
 }
 
 final class SettingsEditingTextView: NSTextView {
+    // The SwiftUI binding only reflects committed text. Draw from the native
+    // editor so a placeholder can never cover an active input method.
+    var placeholder: String?
+    var showsPlaceholder: Bool { placeholder != nil && string.isEmpty && !hasMarkedText() }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard showsPlaceholder, let placeholder else { return }
+        let padding = textContainer?.lineFragmentPadding ?? 0
+        let point = NSPoint(x: textContainerOrigin.x + padding, y: textContainerOrigin.y)
+        (placeholder as NSString).draw(at: point, withAttributes: [
+            .font: font ?? .systemFont(ofSize: 13), .foregroundColor: NSColor.placeholderTextColor
+        ])
+    }
+    override func didChangeText() {
+        super.didChangeText()
+        if placeholder != nil { needsDisplay = true }
+    }
     private(set) var focusAttachmentRevision = 0
     private(set) var acceptsFocusRequests = false
     private(set) var windowFocus: TextEditorWindowFocus?
@@ -318,7 +340,10 @@ final class SettingsEditingTextView: NSTextView {
         inputDepth += 1
         operation()
         inputDepth -= 1
-        if inputDepth == 0 { onCommittedChange?(self) }
+        if inputDepth == 0 {
+            if placeholder != nil { needsDisplay = true }
+            onCommittedChange?(self)
+        }
     }
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         handleInput { super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }

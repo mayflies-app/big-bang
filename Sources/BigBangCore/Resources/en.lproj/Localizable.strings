@@ -31,11 +31,11 @@
 "cache.longText" = "Optimize Long Text Caching (Experimental)";
 "cache.longTextDetail" = "Switching between Translate, Explain and Summarize on the same text may improve server cache reuse. Requires default instructions and at least 4,096 bytes of text. Results may vary.";
 "cache.note" = "This Note Only";
-"cache.noteDetail" = "Reuse matching results in this note for up to 10 minutes in memory. Closing the note clears its cache. Retry sends a new request.";
-"cache.offDetail" = "Each submission sends a new request. Results aren’t cached locally.";
+"cache.noteDetail" = "Result tabs stay until you close the note. The request cache lasts up to 10 minutes or until closing. Retry sends a new request.";
+"cache.offDetail" = "Turning this off immediately removes inactive tabs. Only the current result remains. Each submission sends a new request.";
 "cache.scope" = "Local Result Cache";
 "cache.shared" = "All Notes";
-"cache.sharedDetail" = "Notes share matching requests and results. You can stop each note separately. Results stay in memory for up to 10 minutes, even after closing a note. Retry sends a new request.";
+"cache.sharedDetail" = "Tabs stay until you close the note. Notes can share requests and stop independently. The request cache lasts up to 10 minutes, even after closing.";
 "cache.title" = "Caching";
 
 /* common */
@@ -114,7 +114,7 @@
 "input.placeholder" = "Type or paste text";
 "input.presetChanged" = "The preset changed. Review before submitting.";
 "input.reviewClipboard" = "Review the copied text before submitting.";
-"input.serviceChanged" = "The model service changed. Review before submitting.";
+"input.serviceChanged" = "The service, model or API key changed. Review before submitting.";
 "input.submit" = "Submit";
 "input.submitHint" = "Press ⌘Enter to submit";
 "input.tooLarge" = "Input exceeds 100 KB. Shorten it and try again.";
@@ -149,7 +149,7 @@
 "menu.undo" = "Undo";
 
 /* note */
-"note.applyPreset" = "Apply another preset to the same input";
+"note.applyPreset" = "Process the original input or reopen a previous result";
 "note.backToResult" = "Back to Result";
 "note.close" = "Close (Esc)";
 "note.copied" = "Copied";
@@ -217,15 +217,35 @@
 "prompt.translate" = "Translate into English, or into Simplified Chinese if mostly English. Preserve tone, formatting and code. Output only the translation.";
 
 /* reading */
+"reading.actions" = "More";
+"reading.both" = "Source and result";
 "reading.clipboard" = "Read via Clipboard";
 "reading.clipboardDetail" = "If direct reading fails, Big Bang uses ⌘C and tries to restore the clipboard. Review and submit the copied text.";
 "reading.detail" = "Choose how to read text selected in other apps.";
+"reading.discard" = "Discard and Switch";
+"reading.dismiss" = "Dismiss";
+"reading.entire" = "Process Full Result (Markdown)";
 "reading.granted" = "Granted";
+"reading.images" = "Allow Remote Images in This Note";
+"reading.include" = "Include";
+"reading.limit" = "This note can keep 7 previous results totaling 4 MiB. Remove one in More or discard this result.";
 "reading.notReady" = "The result is still updating. Try again when it’s ready.";
 "reading.openSettings" = "Open System Settings";
 "reading.permission" = "Accessibility Permission";
 "reading.permissionDetail" = "Allow Big Bang to read text you select in other apps.";
 "reading.permissionRequired" = "Permission Required";
+"reading.recover" = "Restore Previous Result";
+"reading.remoteWarning" = "Loading images may contact their hosts. Applies only to this note.";
+"reading.remove" = "Remove Previous Result";
+"reading.removeOne" = "Remove %@";
+"reading.replace" = "Discard and Retry";
+"reading.result" = "Current result";
+"reading.resultLabel" = "Result";
+"reading.selected" = "Selected text";
+"reading.selection" = "Review Selected Result in Draft";
+"reading.send" = "Ask in New Note";
+"reading.source" = "Source";
+"reading.switchResult" = "Open %@";
 "reading.title" = "Text Reading";
 
 /* recovery */

@@ -112,14 +112,7 @@ import BigBangCore
                 checks[prefix + "nativeSelection"] = select(preset.id, button: button)
                 note.model.error = nil
                 note.model.stop()
-                await settle(note)
-                // Wait for the new status subtree as well as the existing retry controls.
-                for _ in 0..<100 {
-                    if let indicator = accessible(in: window, identifier: "sticky.stopped-state"),
-                       staticTextContent(indicator) == L10n.string(.statusStopped, language: language),
-                       accessibilityFrame(indicator).width > 0 { break }
-                    try? await Task.sleep(for: .milliseconds(10))
-                }
+                await settle(note, stopped: L10n.string(.statusStopped, language: language))
                 let stopped = observe(note, button: button)
                 observations[prefix + "header"] = stopped.details
                 checks[prefix + "preservesPanelWidthActionsAndBody"] = abs(window.frame.width - 390) <= 1 &&
@@ -232,7 +225,7 @@ import BigBangCore
         let fits = actionFrames.count == 5 && actionFrames.allSatisfy {
             $0.width >= 30 && $0.height >= 30 && root.bounds.insetBy(dx: -1, dy: -1).contains($0) && popupRect.maxX <= $0.minX + 1
         }
-        let body = findTextView(in: note.hostingView)
+        let body = note.outputView
         let bodyFits = body.map { root.bounds.insetBy(dx: -1, dy: -1).contains($0.convert($0.bounds, to: root)) } ?? false
         let details: [String: Any] = [
             "selectedTitle": title, "windowFrame": rect(window.frame), "popupFrame": rect(popupRect),
@@ -256,32 +249,40 @@ import BigBangCore
                            truncates: naturalText > titleRect.width + 30 && button.lineBreakMode == .byTruncatingTail,
                            fillsAvailableSpace: copy.minX - popupRect.maxX >= 0 && copy.minX - popupRect.maxX <= 22)
     }
-    private static func settle(_ note: StickyWindow) async {
-        try? await Task.sleep(for: .milliseconds(90))
-        note.window?.contentView?.layoutSubtreeIfNeeded()
-        note.window?.displayIfNeeded()
-        // SwiftUI publishes the accessibility subtree after the first native layout.
-        // Wait for actual geometry, including the currently rendered stop/retry control.
-        for _ in 0..<100 {
-            if let window = note.window, findTextView(in: note.hostingView) != nil {
-                let ids = ["sticky.copy", "sticky.arrow.uturn.backward", note.model.running ? "sticky.stop.fill" : "sticky.arrow.clockwise", "sticky.pin", "sticky.xmark"]
-                let ready = ids.allSatisfy { identifier in
-                    guard let object = accessible(in: window, identifier: identifier) else { return false }
-                    let frame = accessibilityFrame(object)
-                    return frame.width > 0 && frame.height > 0
-                }
-                if ready { break }
-            }
+    private static func settle(_ note: StickyWindow, stopped: String? = nil) async {
+        // The controls may already exist from a different preset or appearance.
+        // Require the expected title, status and stable geometry across layout passes.
+        let ids = ["sticky.copy", "sticky.arrow.uturn.backward", note.model.running ? "sticky.stop.fill" : "sticky.arrow.clockwise", "sticky.pin", "sticky.xmark"]
+        var previous: NSRect?
+        for _ in 0..<(stopped == nil ? 110 : 210) {
             try? await Task.sleep(for: .milliseconds(10))
+            guard let window = note.window else { return }
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard let text = note.outputView, text.renderingComplete, text.renderedSource == note.model.output,
+                  abs(text.bounds.height - text.contentHeight) <= 1, text.visibleRect.height >= text.bounds.height - 1,
+                  let button = popup(in: note.hostingView), button.selectedItem?.title == note.model.displayedPresetName else {
+                previous = nil
+                continue
+            }
+            defer { previous = button.frame }
+            guard button.frame == previous else { continue }
+            if let stopped {
+                guard let indicator = accessible(in: window, identifier: "sticky.stopped-state"),
+                      staticTextContent(indicator) == stopped, accessibilityFrame(indicator).width > 0 else { continue }
+            }
+            if ids.allSatisfy({ identifier in
+                guard let object = accessible(in: window, identifier: identifier) else { return false }
+                let frame = accessibilityFrame(object)
+                return frame.width > 0 && frame.height > 0
+            }) {
+                window.displayIfNeeded()
+                return
+            }
         }
     }
     private static func popup(in root: NSView) -> NSPopUpButton? {
         if let button = root as? NSPopUpButton, button.accessibilityIdentifier() == "sticky.preset" { return button }
         return root.subviews.lazy.compactMap { popup(in: $0) }.first
-    }
-    private static func findTextView(in root: NSView) -> StickyMarkdownWebView? {
-        if let text = root as? StickyMarkdownWebView { return text }
-        return root.subviews.lazy.compactMap { findTextView(in: $0) }.first
     }
     private static func select(_ id: UUID, button: NSPopUpButton) -> Bool {
         guard let index = button.itemArray.firstIndex(where: { $0.representedObject as? UUID == id }), let action = button.action else { return false }

@@ -12,9 +12,17 @@ extension AppDelegate {
     func runVerification(_ mode: LaunchMode) {
         switch mode {
         case .input:
+            let focusOnly = CommandLine.arguments.contains("--capture-focus-only")
+            let fixture = argument("--fixture-app")
+            let loopback = focusOnly ? nil : fixtureBaseURL
+            guard focusOnly || (loopback != nil && fixture != nil) else {
+                fputs("Manual input requires the loopback runner and external fixture. Use acceptance.py input.\n", stderr)
+                NSApp.terminate(nil)
+                return
+            }
             runFixture { [self] url in
                 store.configuration = Configuration(language: .simplifiedChinese)
-                await StickyPresetSwitchVerification.runManualInput(reportURL: url, changeService: {
+                await StickyPresetSwitchVerification.runManualInput(reportURL: url, fixture: fixture, loopback: loopback, changeService: {
                     self.store.configuration.model = self.store.configuration.model == "fixture" ? "gpt-4.1-mini" : "fixture"
                 }, clipboardPhase: self.clipboardPhase, openCapture: { preset, selection, key, start in
                     try await self.prepareTriggeredSticky(preset, context: self.triggerContext, selection: selection,
@@ -30,6 +38,15 @@ extension AppDelegate {
         case .layout:
             runFixture { [self] in await StickyPresetLayoutVerification.run(reportURL: $0, registerPreview: track) }
         case .presets:
+            if CommandLine.arguments.contains("--reading-only") {
+                runFixture { [self] url in
+                    let search = searchPanel.verifySearch { panel in
+                        self.snapshot(panel, name: "search.png", includeFrame: true)
+                    }
+                    await StickyPresetSwitchVerification.runReading(reportURL: url, search: search)
+                }
+                return
+            }
             guard let fixtureBaseURL else { NSApp.terminate(nil); return }
             runFixture { [self] in await StickyPresetSwitchVerification.run(baseURL: fixtureBaseURL, reportURL: $0, registerPreview: track) }
         case .preferences: runPreferencesTest()
@@ -1202,6 +1219,43 @@ extension AppDelegate {
 
     /// The settings validation fixture stops at a failing key read. Exercise the
     /// successful native button with the same local server as the notes.
+    private func checkConnectionButton(_ configuration: Configuration) async -> [String: Bool] {
+        let editor = SettingsEditor(configuration: configuration, hasKey: true, save: { _, _ in }, deleteKey: {})
+        let previousApp = NSWorkspace.shared.frontmostApplication
+        let preview = SettingsWindow()
+        defer {
+            preview.close()
+            if NSApp.isActive, previousApp?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                previousApp?.activate(options: [])
+            }
+        }
+        let previous = ModelCache.shared.statistics.completedRequests
+        var reads = 0
+        preview.contentView = GlassSurface.wrap(NSHostingView(rootView: SettingsView(editor: editor, demo: {},
+            onRecordingChange: { _ in }, readTestKey: {
+                reads += 1
+                return "local-test-key"
+            })), cornerRadius: 12)
+        // Match showSettings. A background accessory window can be visible
+        // before SwiftUI has exposed the button to Accessibility.
+        preview.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        func control(_ suffix: String = "") -> NativeAccessibleElement? {
+            accessibilityElement(in: preview, identifier: "settings.testConnection" + suffix)
+        }
+        let ready = await waitFor { NSApp.isActive && preview.isKeyWindow && control() != nil }
+        guard ready, control()?.accessibilityPerformPress() == true else {
+            snapshot(preview, name: "connection-button-failure.png", includeFrame: true)
+            return ["connection.ready": ready, "connection.button": false]
+        }
+        let succeeded = await waitFor { control(".success") != nil || control(".error") != nil }
+        let confirmed = succeeded && control(".success") != nil && reads == 1 &&
+            ModelCache.shared.statistics.completedRequests == previous
+        editor.draft.model = "different-model"
+        let cleared = await waitFor { control(".success") == nil }
+        return ["connection.ready": ready, "connection.button": true,
+                "connection.succeedsWithoutCountingUsage": confirmed, "connection.editClearsStatus": cleared]
+    }
     private func runIntegrationTest() {
         Task { @MainActor in
             var checks = checkPresetMenu()
@@ -1210,16 +1264,21 @@ extension AppDelegate {
             guard let fixtureBaseURL else { NSApp.terminate(nil); return }
             configuration.apiBaseURL = fixtureBaseURL
             store.configuration = configuration
+            checks.merge(await checkConnectionButton(configuration)) { $0 && $1 }
             // Exercise late completions in the production coordinator with an
             // isolated credential provider and a request counter.
             for scenario in ["close", "manual", "manualSubmit", "reselect", "rotateKey", "clipboard",
-                             "editBeforeKey", "editPreset", "deletePreset", "reasoning", "rename", "switch"] {
+                             "editBeforeKey", "editPreset", "deletePreset", "reasoning", "presetModel", "rename", "switch",
+                             "directBeforeKey", "directAfterKey"] {
                 store.configuration = configuration
                 var reads = 0, starts = 0, observationEnds = 0
                 let label = "capture." + scenario
                 do {
                     let note = try await prepareTriggeredSticky(configuration.presets[0], context: triggerContext, selection: {
                         if scenario == "editBeforeKey" { self.store.configuration.presets[0].prompt += " (edited)" }
+                        if scenario == "directBeforeKey" {
+                            self.stickies.values.first { $0.model.capturingSelection }?.model.selectPreset?(configuration.presets[3].id)
+                        }
                         return scenario == "clipboard" ? .review("fixture") : .automatic("fixture")
                     }, readKey: { "local-test-key" }, readAutomaticKey: {
                         reads += 1
@@ -1238,8 +1297,10 @@ extension AppDelegate {
                         if scenario == "editPreset" { self.store.configuration.presets[0].prompt += " (edited)" }
                         if scenario == "deletePreset" { self.store.configuration.presets.removeFirst() }
                         if scenario == "reasoning" { self.store.configuration.reasoningEffort = .high }
+                        if scenario == "presetModel" { self.store.configuration.presets[0].modelOverride = "changed-model" }
                         if scenario == "rename" { self.store.configuration.presets[0].name += " (renamed)" }
                         if scenario == "switch" { pending?.model.selectPreset?(configuration.presets[1].id) }
+                        if scenario == "directAfterKey" { pending?.model.selectPreset?(configuration.presets[3].id) }
                         pending?.updateConfiguration(self.store.configuration)
                         return "local-test-key"
                     }, sourceIsCurrent: { _ in scenario != "reselect" }, endObservation: { observationEnds += 1 },
@@ -1252,14 +1313,19 @@ extension AppDelegate {
                     case "rename", "switch":
                         preserved = note.model.source == "fixture" &&
                             note.model.preset.id == configuration.presets[scenario == "switch" ? 1 : 0].id
-                    case "editBeforeKey", "editPreset", "deletePreset", "reasoning":
+                    case "editBeforeKey", "editPreset", "deletePreset", "reasoning", "presetModel":
                         preserved = note.model.awaitingInput && note.model.draft == "fixture" &&
                             note.model.captureHint == .inputPresetChanged
+                    case "directBeforeKey", "directAfterKey":
+                        preserved = note.model.awaitingInput && note.model.draft == "fixture" &&
+                            note.model.preset.id == configuration.presets[3].id && starts == 0
+                        note.model.submit?()
+                        checks[label + ".explicitSubmission"] = !note.model.awaitingInput && note.model.source == "fixture"
                     case "clipboard", "rotateKey": preserved = note.model.awaitingInput && note.model.draft == "fixture"
                     default: preserved = note.window?.isVisible == false
                     }
-                    let expectedStarts = ["manualSubmit", "rename", "switch"].contains(scenario) ? 1 : 0
-                    let expectedReads = ["clipboard", "editBeforeKey"].contains(scenario) ? 0 : 1
+                    let expectedStarts = ["manualSubmit", "rename", "switch", "directBeforeKey", "directAfterKey"].contains(scenario) ? 1 : 0
+                    let expectedReads = ["clipboard", "editBeforeKey", "directBeforeKey"].contains(scenario) ? 0 : 1
                     checks[label] = preserved && starts == expectedStarts && reads == expectedReads && observationEnds == 1
                 } catch { checks[label] = false }
             }
@@ -1298,6 +1364,71 @@ extension AppDelegate {
                 first.model.retry?()
                 let retried = await waitFor { !first.model.running }
                 modeChecks["retryStartsFreshStream"] = retried && starts == 2 && first.model.output == "你好 🌍\n流式完成" && first.model.error == nil
+                let parentOutput = first.model.output
+                first.model.continueResult?(configuration.presets[3].id, false)
+                let draft = stickies.values.first { $0.model.awaitingInput }
+                modeChecks["assistantReceivesDraftOnly"] = draft?.model.draft == parentOutput && starts == 2
+                draft?.window?.close()
+                modeChecks["answerReadyForQuestion"] = await waitFor {
+                    first.outputView?.isShowing(documentID: first.model.reading.revision) == true
+                }
+                first.model.beginQuestion?()
+                let asking = await waitFor { first.model.reading.asking }
+                first.model.reading.context = .result
+                first.model.reading.question = "fixture-question"
+                if mode == .responses {
+                    credentialDidChange()
+                    first.model.ask?()
+                    modeChecks["changedCredentialNeedsReview"] = starts == 2 && first.model.reading.asking &&
+                        first.model.reading.question == "fixture-question" && first.model.reading.problem?.key == .inputServiceChanged &&
+                        !stickies.values.contains { $0.model.reading.isFollowUp }
+                }
+                first.model.ask?()
+                let answer = stickies.values.first { $0.model.reading.isFollowUp }
+                let answered = await waitFor { answer?.model.state == .statusCompleted }
+                modeChecks["followUpUsesFreshNote"] = asking && answered && starts == 3 &&
+                    first.model.source == "success" && first.model.output == parentOutput
+                if let answer, answered {
+                    let original = answer.model.source
+                    answer.model.reading.showSource = true
+                    modeChecks["followUpAttachmentMatchesSelection"] = answer.model.reading.followUp?.attachments.map(\.text) == [parentOutput]
+                    if mode == .responses {
+                        // The first WebKit layout can precede the resized panel by a frame.
+                        // Check the actual short answer, not an arbitrary window height.
+                        let settled = await StickyPresetSwitchVerification.settledOutputLayout(answer, source: answer.model.output)
+                        let view = answer.outputView
+                        let fieldsVisible = answer.window.map { window in
+                            [L10n.Key.followUpQuestion, .readingResultLabel].allSatisfy { key in
+                                accessibilityElement(in: window, identifier: "reading." + key.rawValue) != nil
+                            }
+                        } == true
+                        modeChecks["followUpSourceExpanded"] = settled && fieldsVisible && view.map {
+                            $0.visibleRect.height + 1 >= $0.contentHeight &&
+                            $0.contentHeight > 1 && $0.renderedText.contains("流式完成")
+                        } == true
+                        snapshot(answer.window, name: "follow-up-source.png")
+                    }
+                    answer.model.editInput?()
+                    modeChecks["followUpEditsQuestionOnly"] = answer.model.draft == "fixture-question" && answer.model.awaitingInput
+                    answer.model.draft = "unsent"
+                    let questionID = answer.model.preset.id
+                    answer.model.selectPreset?(configuration.presets[0].id)
+                    let changed = answer.model.preset.id == configuration.presets[0].id
+                    answer.model.selectPreset?(questionID)
+                    modeChecks["draftCanReselectFollowUpWithoutTabs"] = changed && answer.model.preset.id == questionID &&
+                        answer.model.reading.saved.isEmpty && answer.model.draft == "unsent" && starts == 3
+                    answer.model.cancelEdit?()
+                    modeChecks["cancelRestoresExactFollowUp"] = answer.model.source.utf8.elementsEqual(original.utf8) &&
+                        answer.model.hasCompleteResult && starts == 3
+                }
+                answer?.window?.close()
+                store.configuration.presets[1].modelOverride = "fixture-override"
+                first.model.continueResult?(configuration.presets[1].id, false)
+                let next = stickies.values.first { $0.model.source == parentOutput }
+                let processed = await waitFor { next?.model.state == .statusCompleted }
+                modeChecks["processUsesPresetModel"] = processed && next?.model.reading.modelName == "fixture-override" &&
+                    starts == 4 && first.model.output == parentOutput
+                next?.window?.close()
                 let closing = createSticky(preset: .defaults[0], source: "cancel")
                 closing.model.start(configuration: configuration, key: "local-test-key")
                 _ = await waitFor { !closing.model.output.isEmpty }
