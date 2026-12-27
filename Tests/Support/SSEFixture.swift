@@ -216,17 +216,18 @@ public final class SSEFixture: @unchecked Sendable {
                 return
             }
             let partial = scenario == "transport-json-partial"
+            let output = scenario == "transport-json-blank" ? #" \t\n"# : "你好 🌍"
             let body = chat ? """
                 {"choices":[{"index":1,"message":{"content":"other"},"finish_reason":"stop"},
-                  {"index":0,"message":{"role":"assistant","reasoning_content":"hidden","content":"你好 🌍"},
+                  {"index":0,"message":{"role":"assistant","reasoning_content":"hidden","content":"\(output)"},
                    "finish_reason":"\(partial ? "length" : "stop")"}]}
                 """ : """
                 {"status":"\(partial ? "incomplete" : "completed")","output":[
                   {"type":"reasoning","summary":[{"type":"summary_text","text":"hidden"}]},
-                  {"type":"message","role":"assistant","content":[{"type":"output_text","text":"你好 🌍"}]}]}
+                  {"type":"message","role":"assistant","content":[{"type":"output_text","text":"\(output)"}]}]}
                 """
             let bytes = Data(body.utf8)
-            let split = bytes.range(of: Data("🌍".utf8))!.lowerBound + 2
+            let split = bytes.range(of: Data("🌍".utf8)).map { $0.lowerBound + 2 } ?? bytes.count / 2
             send(connection, data: bytes.prefix(split))
             send(connection, data: bytes.suffix(from: split), final: true)
             return
@@ -256,6 +257,12 @@ public final class SSEFixture: @unchecked Sendable {
                                                            "prompt_tokens_details": ["cached_tokens": 120]]]))
                 send(connection, data: data, final: scenario == "transport-usage-no-stop")
             }
+            return
+        }
+        if scenario == "transport-blank" || scenario == "transport-indented" {
+            var data = delta("  \n", chat: chat, sequence: 1)
+            data.append(delta(scenario == "transport-indented" ? "answer\t" : "\t", chat: chat, sequence: 2))
+            send(connection, data: data + terminal(chat: chat, incomplete: false), final: true)
             return
         }
         if scenario == "transport-reasoning-only" {

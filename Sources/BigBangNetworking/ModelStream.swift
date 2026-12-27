@@ -10,7 +10,7 @@ private final class ChatUsageTail: @unchecked Sendable {
 @MainActor public final class ModelStream {
     private var request: URLSessionDataTask?
     private var session: UUID?
-    private var receivedOutput = false
+    private var receivedContent = false
     public init() {}
 
     public func start(_ input: ModelRequest, onUsage: (@MainActor (ModelUsage) -> Void)? = nil,
@@ -20,12 +20,12 @@ private final class ChatUsageTail: @unchecked Sendable {
         cancel()
         let token = UUID()
         session = token
-        receivedOutput = false
+        receivedContent = false
         let deliver: @Sendable (StreamEvent, ModelUsage?) -> Void = { [weak self] event, usage in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.session == token else { return }
                 switch event {
-                case .completed where !self.receivedOutput:
+                case .completed where !self.receivedContent:
                     self.cancel()
                     receive(.failed(Self.safeError(ModelProtocolFailure.failed)))
                     return
@@ -34,7 +34,9 @@ private final class ChatUsageTail: @unchecked Sendable {
                     guard self.session == token else { return }
                     self.cancel()
                 case .failed: self.cancel()
-                case .delta: self.receivedOutput = true
+                case .delta(let text):
+                    // Forward indentation unchanged, but require usable content before reporting success.
+                    self.receivedContent = self.receivedContent || NoteInput.hasContent(text)
                 }
                 receive(event)
             }

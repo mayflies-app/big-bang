@@ -64,6 +64,13 @@ final class ProtocolStreamDecoderTests: XCTestCase {
         """), [.delta("visible")])
     }
 
+    func testChatRejectsExplicitNonAssistantRolesBeforeForwardingText() {
+        XCTAssertThrowsError(try decode(#"{"choices":[{"index":0,"delta":{"role":"user","content":"echo"},"finish_reason":"stop"}]}"#))
+        XCTAssertThrowsError(try decode(#"{"choices":[{"index":0,"delta":{"role":"tool"}}]}"#))
+        let json = #"{"choices":[{"index":0,"message":{"role":"user","content":"echo"},"finish_reason":"stop"}]}"#
+        XCTAssertThrowsError(try ProtocolStreamDecoder.events(fromJSON: Data(json.utf8), mode: .chatCompletions))
+    }
+
     func testChatRoleAndUsageEventsCarryNoTextOrCompletion() throws {
         XCTAssertEqual(try decode("""
         {"choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}

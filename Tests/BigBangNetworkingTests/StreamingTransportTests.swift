@@ -63,6 +63,19 @@ final class StreamingTransportTests: XCTestCase {
         }
     }
 
+    @MainActor func testBlankOutputCannotCompleteButWhitespaceAroundTextIsPreserved() async throws {
+        let fixture = try SSEFixture(); defer { fixture.stop() }
+        for mode in APIMode.allCases {
+            for streaming in [true, false] {
+                let scenario = streaming ? "transport-blank" : "transport-json-blank"
+                let events = try await collect(scenario, mode: mode, fixture: fixture, streaming: streaming)
+                guard case .failed = events.last else { return XCTFail("Blank output succeeded for \(mode) \(scenario)") }
+            }
+            let events = try await collect("transport-indented", mode: mode, fixture: fixture)
+            XCTAssertEqual(events, [.delta("  \n"), .delta("answer\t"), .completed])
+        }
+    }
+
     @MainActor func testNonStreamingJSONUsesOnlyAssistantOutputAndRequiresCompletion() async throws {
         let fixture = try SSEFixture(); defer { fixture.stop() }
         for mode in APIMode.allCases {

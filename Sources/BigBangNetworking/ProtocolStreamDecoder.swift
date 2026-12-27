@@ -225,7 +225,7 @@ enum ProtocolStreamDecoder {
         var events: [StreamEvent] = []
         for choice in chunk.choices where choice.index == 0 {
             guard let message = streaming ? choice.delta : choice.message,
-                  streaming || message.role == nil || message.role == "assistant" else {
+                  message.role == nil || message.role == "assistant" else {
                 throw SSETransportFailure.invalidEvent
             }
             if let text = message.content, !text.isEmpty { events.append(.delta(text)) }
