@@ -26,8 +26,9 @@ Settings, existing notes, menus and accessibility labels with isolated preferenc
 mode is performed. Output must be a new leaf under an existing writable parent
 or an empty writable directory; previous results are never overwritten.
 Timeout defaults to 300 seconds and must be positive and at most 86400.
-The fixture reads user configuration at startup; it does not write user
-preferences, access Keychain, call models or change login items.
+Fixtures use isolated preferences and do not access Keychain, call models
+or change login items. Keep the desktop idle during settings input checks.
+Native copy, cut and paste temporarily use the system clipboard.
 USAGE
 }
 

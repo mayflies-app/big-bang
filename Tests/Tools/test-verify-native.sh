@@ -12,6 +12,8 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import runpy
+import shlex
 import shutil
 import subprocess
 import sys
@@ -236,7 +238,8 @@ with tempfile.TemporaryDirectory(prefix="big bang native consumer ") as temporar
         except AssertionError as error:
             sys.exit(f"FAIL {name}: {error}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}\nevents: {json.dumps(events)}")
         passed += 1
-        print(f"PASS {name}")
+        if selected_case:
+            print(f"PASS {name}")
 
     for arguments in (["--unknown"], ["--app"], ["--output"], ["--case"], ["--appearance"],
                       ["--timeout-seconds"], ["--app", str(app)], ["--output", str(outputs / "missing app")],
@@ -381,4 +384,55 @@ with tempfile.TemporaryDirectory(prefix="big bang native consumer ") as temporar
           overrides={"NATIVE_TEST_COMPILE_EXIT": "24"})
     assert passed, f"No test matched NATIVE_TEST_ONLY={selected_case!r}"
     print(f"All {passed} isolated native-consumer checks passed.")
+
+    if not selected_case:
+        # Reuse this fake bundle and forbidden CLI to check the public quick path.
+        # No real desktop, signing, compiler, network or clipboard is needed.
+        quick = copied.with_name("acceptance.py")
+        shutil.copy2(wrapper.with_name(quick.name), quick)
+        executable.write_text("""#!/bin/sh
+set -eu
+[ "$#" -eq 4 ] && [ "$1" = --preset-switch-test ] && [ "$2" = --reading-only ] && [ "$3" = --report ] || exit 11
+printf '%s' "$FAKE_REPORT" > "$4"
+exit "$FAKE_EXIT"
+""")
+        valid = '{"passed":true,"checks":{"reading":true}}'
+        for code, data, expected in [(0, valid, True), (7, valid, False), (0, 'invalid', False),
+                                     (0, '{"passed":true,"checks":{"reading":false}}', False)]:
+            result = subprocess.run([python, "-B", quick, "--app", app], cwd=cwd, text=True, capture_output=True,
+                                    env=dict(environment, FAKE_REPORT=data, FAKE_EXIT=str(code)))
+            out = Path(result.stdout.splitlines()[0].split(" · ")[-1])
+            summary = json.loads((out / "summary.json").read_text())
+            assert (result.returncode == 0) == expected == summary["passed"], (summary, result.stderr)
+            assert summary["group"] == "quick" and list(summary["seconds"]) == ["reading"], summary
+            if not expected:
+                retry = result.stderr.splitlines()[-1].partition(": ")[2]
+                assert shlex.split(retry) == ["./Tests/Tools/acceptance.py", "reading", "--app", str(app.resolve())], retry
+        assert len(list((project / "dist").glob("acceptance-quick-*"))) == 4
+        # A focused rerun must not compile a server or start unrelated cases.
+        result = subprocess.run([python, "-B", quick, "reading", "--app", app], cwd=cwd, text=True, capture_output=True,
+                                env=dict(environment, FAKE_REPORT=valid, FAKE_EXIT="0"))
+        out = Path(result.stdout.splitlines()[0].split(" · ")[-1])
+        summary = json.loads((out / "summary.json").read_text())
+        assert result.returncode == 0 and summary["group"] == "reading" and list(summary["seconds"]) == ["reading"]
+        # Exercise both report formats in process rather than launching more apps.
+        verify = runpy.run_path(str(quick))["verify"]
+        report = outputs / "mock.json"
+        for name, fields, expected in [
+            ("reading", {"unrelated": True}, False),
+            ("reading", {"checks": {}}, False),
+            ("reading", {"checks": {"reading": 1}}, False),
+            ("layout", {}, False),
+            ("layout", {"count": 1}, False),
+            ("layout", {"rendered": False, "count": 1}, False),
+            ("layout", {"rendered": True, "count": 0, "observations": []}, True),
+        ]:
+            report.write_text(json.dumps({"passed": True, **fields}))
+            try:
+                verify(name, report)
+                accepted = True
+            except ValueError:
+                accepted = False
+            assert accepted == expected, (name, fields)
+        print("Quick acceptance and native reports checked with isolated successes and failures.")
 PY

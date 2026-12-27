@@ -2,27 +2,31 @@
 
 ## Local Data
 
-API keys use the macOS Keychain service `app.mayfiles.BigBang.openai`. Model settings, endpoints, interface choices and presets use macOS user defaults. Closing a note removes its private in-memory results. If you choose **All Notes** in Model Service settings, completed outputs can remain in memory for reuse for up to 10 minutes after generation, even after you close the note. Outputs can contain parts of the original input. The cache stores request digests and outputs. It does not save raw inputs or credentials as cache keys.
+API keys use the macOS Keychain service `app.mayfiles.BigBang.openai`. Model settings, endpoints, interface choices and presets use macOS user defaults. A note holds its original input, current output and, when caching is enabled, up to seven previous result tabs (4 MiB total for previous outputs). Tabs are in memory only and can outlive a cache entry. While retrying, the last complete answer counts toward the same limit. You can restore it if you stop the retry or the request fails. A successful retry replaces it. Closing a note removes its private results. Turning caching off removes inactive tabs. Clearing the request cache leaves open tabs intact. If you choose **All Notes** in Model Service settings, completed outputs can remain in memory for reuse for up to 10 minutes after generation, even after you close the note. Outputs can contain parts of the original input. The cache stores request digests and outputs. It does not save raw inputs or credentials as cache keys.
 
 With **All Notes**, notes making identical requests can share one model response. A note that joins while generation is in progress receives the text already generated. Stopping or closing one note ends its participation. Big Bang cancels the network request when the last participating note stops or closes. **Retry** always starts a new request.
 
 Quitting clears the in-memory result cache. Big Bang saves aggregate request, cache and token counts and timing totals in macOS user defaults across launches. These statistics contain no text, prompts, responses, request digests or API keys. **Clear Local Cache and Reset Stats** removes cached outputs and saved totals without changing visible notes. Provider-side caching is independent of these controls.
 
-Keys are not written to settings, command lines or logs. Changing another setting does not rewrite the key. The app does not display raw error response bodies.
+Keys are not written to settings, command lines or logs. Changing another setting does not rewrite the key. Closing Settings clears a successfully saved key from its input field. A failed replacement stays in memory so you can correct it. The editor uses an in-memory digest to recognize the key it saved. The app does not display raw error response bodies.
+
+If the settings cannot be read, Big Bang pauses requests and shortcuts. **Recover Settings…** saves the original settings value in a property list at a location you choose before resetting it. The backup can contain private prompts, model names and service addresses. Keep it private. The recovery process does not export or replace the Keychain item. Enter only a service address you trust with that key.
 
 ### Removing Data
 
-Delete a saved key through Settings before uninstalling if you want to remove that Keychain item. Quit the app before removing its bundle or preferences. Removing the app does not revoke a service-side API key; revoke it with the provider if needed.
+Choose **Delete saved API key** in Settings and confirm to remove the local Keychain item. Delete any settings backup you saved separately if you no longer need it. Quit the app before removing its bundle or preferences. Removing the app does not revoke a service-side API key; revoke it with the provider if needed.
 
 ## Network Access
 
-The app sends selected text, preset prompts and the configured key to the selected HTTP(S) endpoint. Responses requests set `store=false`; the service's own retention policy still applies. An unauthenticated service receives no Authorization header after the saved key is deleted.
+The app sends the chosen input, preset instructions and any configured key to the selected HTTP(S) endpoint. A redirect can only forward a model request if it preserves the POST method, protocol, host and effective port. Responses requests set `store=false`. The service's own retention policy still applies. An unauthenticated service receives no Authorization header after the saved key is deleted.
 
-Markdown parsers, fonts, syntax highlighting, math and diagram rendering are bundled locally. HTTP(S) images can contact their source; opening an external link uses the system app. Local-file and SVG images are blocked, raw HTML is shown as text and fenced code is not executed. WebKit uses a nonpersistent data store.
+Markdown parsers, fonts, syntax highlighting, math and diagram rendering are bundled locally. HTTP(S) images are blocked by default. Allowing them for a note permits requests to their sources, including when revisiting results. Turning images off cannot undo previous requests. External links open in the system app and may contact other services. Local-file and SVG images are blocked, raw HTML is shown as text and fenced code is not executed. WebKit uses a nonpersistent data store.
+
+**Test Connection** uses the global model, configured endpoint and saved key with a fixed test message. Follow-ups send the question and only the chosen fields as JSON to the configured service, using the global model. Editing the question keeps the same attachments. If you change the service, model or key in Settings while composing a follow-up, the draft stays open for review before sending. A full-result action sends Markdown to the chosen preset. The selected-result action in More opens a draft, as do Direct Input and Assistant destinations. The new note holds its own input even after the original note closes.
 
 ## Permissions
 
-Accessibility permission lets Big Bang read the focused control's selection on a shortcut. It checks the field before requesting the selection, rejects recognized password fields and stops if it cannot establish focus or the security check times out. Big Bang also skips a selection shortcut when the focused control reports that an input method is still composing text.
+Accessibility permission lets Big Bang read the focused control’s selection on a preset invocation. Opening preset search checks the external focused element without reading selected text. Choosing a selection preset checks that element again. It checks the field before requesting the selection, rejects recognized password fields and stops if it cannot establish focus or the security check times out. Big Bang also skips a selection shortcut when the focused control reports that an input method is still composing text.
 
 During capture, Big Bang watches for changes to the active application, focused window, control and selection. Support varies by app. It rechecks the source after credential lookup and before automatic processing. Closing the note or taking over input ends observation. There is no ongoing selection monitoring between shortcuts.
 
