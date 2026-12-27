@@ -477,8 +477,8 @@ import BigBangSelection
         if let button = view as? NSPopUpButton, button.accessibilityIdentifier() == "sticky.preset" { return button }
         return view.subviews.lazy.compactMap { popup(in: $0) }.first
     }
-    private static func outputView(in view: NSView) -> StickyTextView? {
-        if let output = view as? StickyTextView { return output }
+    private static func outputView(in view: NSView) -> StickyMarkdownWebView? {
+        if let output = view as? StickyMarkdownWebView { return output }
         return view.subviews.lazy.compactMap { outputView(in: $0) }.first
     }
     private static func settledOutputLayout(_ note: StickyWindow, source: String, minimumRevision: Int = -1) async -> Bool {

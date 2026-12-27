@@ -279,8 +279,8 @@ import BigBangCore
         if let button = root as? NSPopUpButton, button.accessibilityIdentifier() == "sticky.preset" { return button }
         return root.subviews.lazy.compactMap { popup(in: $0) }.first
     }
-    private static func findTextView(in root: NSView) -> StickyTextView? {
-        if let text = root as? StickyTextView { return text }
+    private static func findTextView(in root: NSView) -> StickyMarkdownWebView? {
+        if let text = root as? StickyMarkdownWebView { return text }
         return root.subviews.lazy.compactMap { findTextView(in: $0) }.first
     }
     private static func select(_ id: UUID, button: NSPopUpButton) -> Bool {

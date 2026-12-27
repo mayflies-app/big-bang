@@ -7,6 +7,8 @@ import BigBangCore
 struct StickyReadingPosition {
     let id = UUID()
     let selection: NSRange
+    let selectedText: String
+    let allowsRemoteImages: Bool
     let offset: CGFloat?
 }
 
@@ -22,11 +24,13 @@ struct StickyMarkdownView: NSViewRepresentable {
     var following = true
     var readingPosition: StickyReadingPosition?
     var onUserScroll: () -> Void = {}
-    var onWindowAttached: (StickyTextView) -> Void = { _ in }
+    var onWindowAttached: (StickyMarkdownWebView) -> Void = { _ in }
+    var allowsRemoteImages = false
+    var documentID: UUID?
     @State private var measuredHeight: CGFloat = 1
 
-    func makeNSView(context: Context) -> StickyTextView { StickyTextView() }
-    func updateNSView(_ view: StickyTextView, context: Context) {
+    func makeNSView(context: Context) -> StickyMarkdownWebView { StickyMarkdownWebView() }
+    func updateNSView(_ view: StickyMarkdownWebView, context: Context) {
         view.onSelection = onSelection; view.close = close; view.toggleFollowing = toggleFollowing
         view.following = following
         view.onUserScroll = onUserScroll
@@ -34,22 +38,24 @@ struct StickyMarkdownView: NSViewRepresentable {
         view.heightChanged = { height in
             if abs(measuredHeight - height) > 0.5 { measuredHeight = height }
         }
-        view.update(text: text, dark: dark, language: language)
+        view.update(text: text, dark: dark, language: language, allowsRemoteImages: allowsRemoteImages, documentID: documentID)
         view.restoreReadingPosition(readingPosition)
         if view.window != nil { onWindowAttached(view) }
     }
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: StickyTextView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: StickyMarkdownWebView, context: Context) -> CGSize? {
         CGSize(width: max(1, proposal.width ?? 354), height: max(measuredHeight, nsView.contentHeight))
     }
-    static func dismantleNSView(_ view: StickyTextView, coordinator: ()) { view.dispose() }
+    static func dismantleNSView(_ view: StickyMarkdownWebView, coordinator: ()) { view.dispose() }
 }
 
-/// The historical name still identifies the single output selection surface.
 /// WebKit's content view may own keyboard focus; descendants count as focused.
-@MainActor final class StickyTextView: WKWebView, WKNavigationDelegate {
+@MainActor final class StickyMarkdownWebView: WKWebView, WKNavigationDelegate {
     private let messageProxy: StickyMessageProxy
     private var source = ""
     private var dark = false
+    private var allowsRemoteImages = false
+    private(set) var documentID: UUID?
+    private var firstSelectionRevision = 0
     private var language = L10n.currentLanguage
     private var disposed = false
     private var inFlight: (revision: Int, text: String)?
@@ -76,12 +82,13 @@ struct StickyMarkdownView: NSViewRepresentable {
     private(set) var contentWidth: CGFloat = 354
     private(set) var rendererErrors: [String] = []
     var renderingComplete: Bool { ready && revision == renderedRevision }
+    func isShowing(documentID: UUID) -> Bool { self.documentID == documentID && renderingComplete }
     var onSelection: (() -> Void)?
     var close: (() -> Void)?
     var toggleFollowing: (() -> Void)?
     var following = true
     var onUserScroll: (() -> Void)?
-    var onWindowAttached: ((StickyTextView) -> Void)?
+    var onWindowAttached: ((StickyMarkdownWebView) -> Void)?
     var heightChanged: ((CGFloat) -> Void)?
 
     init() {
@@ -140,15 +147,39 @@ struct StickyMarkdownView: NSViewRepresentable {
         guard let responder = window?.firstResponder as? NSView else { return false }
         return responder === self || responder.isDescendant(of: self)
     }
-    func update(text: String, dark: Bool, language: AppLanguage) {
+    func update(text: String, dark: Bool, language: AppLanguage, allowsRemoteImages: Bool = false, documentID: UUID? = nil) {
         guard !disposed else { return }
-        guard revision == 0 || source != text || self.dark != dark || self.language != language else { return }
+        let policyChanged = self.allowsRemoteImages != allowsRemoteImages
+        let documentChanged = self.documentID != documentID
+        guard revision == 0 || documentChanged || policyChanged || self.dark != dark || self.language != language ||
+                !source.utf8.elementsEqual(text.utf8) else { return }
+        if documentChanged {
+            self.documentID = documentID
+            readingPositionID = nil
+            pendingReadingPosition = nil
+        } else if policyChanged, let offset = readingPosition(following: following)?.offset {
+            // Image placeholders change text offsets. Keep only the scroll position.
+            pendingReadingPosition = StickyReadingPosition(selection: NSRange(location: 0, length: 0), selectedText: "",
+                                                          allowsRemoteImages: allowsRemoteImages, offset: offset)
+        }
+        if documentChanged || policyChanged {
+            firstSelectionRevision = revision + 1
+            selectedText = ""
+            cachedRange = NSRange(location: 0, length: 0)
+        }
+        self.allowsRemoteImages = allowsRemoteImages
         if revision == 0 || self.language != language {
             setAccessibilityLabel(L10n.string(.noteOutput, language: language))
         }
         source = text; self.dark = dark; self.language = language; revision += 1
         readingLayoutReady = false
-        renderLatest()
+        // The renderer tightens the page's CSP before inserting untrusted content.
+        // Only a new document can lift that policy when images are explicitly allowed.
+        if policyChanged, allowsRemoteImages, ready, !plainTextFallback {
+            resetRenderer()
+        } else {
+            renderLatest()
+        }
     }
     private func loadRenderer() {
         plainTextFallback = false
@@ -164,7 +195,8 @@ struct StickyMarkdownView: NSViewRepresentable {
         // Send the latest document once per WebKit layout, even under a burst of deltas.
         guard ready, !disposed, revision > 0, inFlight == nil else { return }
         inFlight = (revision, source)
-        let payload: [String: Any] = ["text": source, "dark": dark,
+        let payload: [String: Any] = ["text": source, "dark": dark, "allowsRemoteImages": allowsRemoteImages,
+                                     "documentID": documentID?.uuidString ?? "",
                                      "language": language == .english ? "en" : "zh-CN", "revision": revision]
         callAsyncJavaScript("window.sticky.render(payload);", arguments: ["payload": payload], in: nil, in: .page) { [weak self, sent = revision] result in
             guard case .failure(let error) = result, let self, self.inFlight?.revision == sent else { return }
@@ -175,15 +207,22 @@ struct StickyMarkdownView: NSViewRepresentable {
     }
     func evaluate(_ script: String) async throws -> Any { try await evaluateJavaScript(script) ?? NSNull() }
     func selectedRange() -> NSRange { cachedRange }
-    func setSelectedRange(_ range: NSRange, restoring: Bool = false) {
+    func setSelectedRange(_ range: NSRange, restoring: Bool = false, expectedText: String? = nil) {
         guard ready, range.location != NSNotFound else { return }
-        callAsyncJavaScript("window.sticky.selectRange(location, length, restoring);",
-                            arguments: ["location": range.location, "length": range.length, "restoring": restoring], in: nil, in: .page,
-                            completionHandler: nil)
+        // An image or diagram may have resolved differently on a later visit.
+        // Validate the live text in the same JS turn, before selectionchange.
+        callAsyncJavaScript("""
+            if (window.sticky.selection().revision !== expectedRevision) return;
+            window.sticky.selectRange(location, length, restoring);
+            if (restoring && window.sticky.selection().text !== expectedText) window.getSelection().removeAllRanges();
+            """, arguments: ["location": range.location, "length": range.length, "restoring": restoring,
+                             "expectedRevision": renderedRevision, "expectedText": expectedText ?? ""],
+            in: nil, in: .page, completionHandler: nil)
     }
     func readingPosition(following: Bool) -> StickyReadingPosition? {
         guard renderingComplete, readingLayoutReady, let scroll = outerScrollView else { return nil }
-        return StickyReadingPosition(selection: cachedRange, offset: following ? nil : scroll.documentVisibleRect.minY)
+        return StickyReadingPosition(selection: cachedRange, selectedText: selectedText, allowsRemoteImages: allowsRemoteImages,
+                                     offset: following ? nil : scroll.documentVisibleRect.minY)
     }
     func restoreReadingPosition(_ position: StickyReadingPosition?) {
         guard readingPositionID != position?.id else { return }
@@ -230,7 +269,9 @@ struct StickyMarkdownView: NSViewRepresentable {
             self.pendingReadingPosition = nil
             if let observer = self.documentFrameObserver { NotificationCenter.default.removeObserver(observer) }
             self.documentFrameObserver = nil; self.observedDocument = nil
-            self.setSelectedRange(position.selection, restoring: true)
+            if position.allowsRemoteImages == self.allowsRemoteImages {
+                self.setSelectedRange(position.selection, restoring: true, expectedText: position.selectedText)
+            }
             if let offset = position.offset {
                 let target = scroll.contentView.constrainBoundsRect(NSRect(
                     origin: NSPoint(x: scroll.contentView.bounds.minX, y: offset), size: scroll.contentView.bounds.size))
@@ -241,9 +282,12 @@ struct StickyMarkdownView: NSViewRepresentable {
     }
     /// Read live DOM selection for hotkeys rather than relying on delayed IPC messages.
     func selectionSnapshot() async throws -> String {
-        guard ready, !disposed else { return "" }
-        guard let selection = try await evaluate("window.sticky.selection()") as? [String: Any] else { return "" }
-        return selection["text"] as? String ?? ""
+        guard ready, !disposed else { throw AppError(.readingNotReady) }
+        guard let selection = try await evaluate("window.sticky.selection()") as? [String: Any],
+              !disposed, ready, let incoming = selection["revision"] as? Int,
+              incoming >= firstSelectionRevision, incoming == renderedRevision || incoming == revision,
+              let text = selection["text"] as? String else { throw AppError(.readingNotReady) }
+        return text
     }
     fileprivate func receive(_ message: WKScriptMessage) {
         guard !disposed, message.frameInfo.isMainFrame,
@@ -275,7 +319,7 @@ struct StickyMarkdownView: NSViewRepresentable {
             }
             scheduleReadingRestoration()
         case "selection":
-            guard incoming == renderedRevision || incoming == revision else { return }
+            guard incoming >= firstSelectionRevision, incoming == renderedRevision || incoming == revision else { return }
             selectedText = body["text"] as? String ?? ""
             cachedRange = NSRange(location: max(0, body["location"] as? Int ?? 0), length: max(0, body["length"] as? Int ?? 0))
             // Streaming can restore the same selected fragment at a different offset
@@ -366,7 +410,12 @@ struct StickyMarkdownView: NSViewRepresentable {
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard !disposed else { return }
-        inFlight = nil; revision += 1
+        revision += 1
+        resetRenderer()
+    }
+    private func resetRenderer() {
+        firstSelectionRevision = revision
+        inFlight = nil
         ready = false; renderedRevision = -1; selectedText = ""; cachedRange = NSRange(location: 0, length: 0)
         loadRenderer()
     }
@@ -381,7 +430,7 @@ struct StickyMarkdownView: NSViewRepresentable {
             <!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
             <style>html,body{margin:0;background:transparent;overflow:hidden}pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/21px -apple-system}</style>
             <pre id="markdown-root">\(escaped)</pre><script>
-            const root=document.getElementById('markdown-root');let revision=0,restoredSelection=null;
+            const root=document.getElementById('markdown-root');let revision=0,restoredSelection=null,documentID;
             const post=m=>window.webkit.messageHandlers.sticky.postMessage(m);
             const layout=()=>post({type:'layout',revision,settled:true,height:root.getBoundingClientRect().height+1,width:innerWidth,text:root.textContent});
             const selection=()=>{const s=getSelection();if(!s.rangeCount)return {revision,location:0,length:0,text:''};
@@ -406,7 +455,8 @@ struct StickyMarkdownView: NSViewRepresentable {
               // Publish even an empty restored selection: WebKit may coalesce its
               // selectionchange events while replacing the text node.
               restoredSelection=selection();post({type:'selection',...restoredSelection,restored:true});};
-            window.sticky={render:p=>{const saved=captureSelection();revision=p.revision;root.textContent=p.text;
+            window.sticky={render:p=>{const saved=documentID===p.documentID?captureSelection():null;
+              documentID=p.documentID;revision=p.revision;root.textContent=p.text;
               root.style.color=p.dark?'#ededed':'#222';restoreSelection(saved);layout();},selection,selectRange};
             document.addEventListener('selectionchange',()=>{const current=selection();
               const restored=restoredSelection!==null&&['revision','location','length','text'].every(k=>current[k]===restoredSelection[k]);
@@ -445,7 +495,7 @@ struct StickyMarkdownView: NSViewRepresentable {
 }
 
 @MainActor private final class StickyMessageProxy: NSObject, WKScriptMessageHandler {
-    weak var owner: StickyTextView?
+    weak var owner: StickyMarkdownWebView?
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         owner?.receive(message)
     }

@@ -210,6 +210,7 @@
 "reading.clipboardDetail" = "If direct reading fails, Big Bang uses ⌘C and tries to restore the clipboard. Review and submit the copied text.";
 "reading.detail" = "Choose how to read text selected in other apps.";
 "reading.granted" = "Granted";
+"reading.notReady" = "The result is still updating. Try again when it’s ready.";
 "reading.openSettings" = "Open System Settings";
 "reading.permission" = "Accessibility Permission";
 "reading.permissionDetail" = "Allow Big Bang to read text you select in other apps.";

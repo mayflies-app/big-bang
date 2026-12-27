@@ -54,7 +54,7 @@ import BigBangSelection
     var close: (() -> Void)?
     var pin: ((Bool) -> Void)?
     var contentHeightChanged: ((CGFloat) -> Void)?
-    var outputAttached: ((StickyTextView) -> Void)?
+    var outputAttached: ((StickyMarkdownWebView) -> Void)?
     init(preset: Preset, source: String, capturingSelection: Bool = false) {
         self.preset = preset; self.source = source
         self.capturingSelection = capturingSelection
@@ -694,7 +694,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         outputFocusRequest = nil
         outputFocusResponder = nil
     }
-    private func restoreOutputFocus(in view: StickyTextView) {
+    private func restoreOutputFocus(in view: StickyMarkdownWebView) {
         guard let request = outputFocusRequest else { return }
         // Transfer once after attachment, independently of asynchronous diagram layout.
         // Keep the window out of the queued capture; close/key changes retire the request.
@@ -730,15 +730,15 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         if model.contentOverflows != overflows { model.contentOverflows = overflows }
         outputView(in: hostingView)?.hostLayoutDidChange(height: contentHeight)
     }
-    private func focusedOutput() throws -> StickyTextView {
+    private func focusedOutput() throws -> StickyMarkdownWebView {
         guard let window, window.isKeyWindow,
               let view = outputView(in: hostingView), view.isOutputFocused else {
             throw AppError(.selectionSelectInNote)
         }
         return view
     }
-    private func outputView(in root: NSView) -> StickyTextView? {
-        if let view = root as? StickyTextView { return view }
+    private func outputView(in root: NSView) -> StickyMarkdownWebView? {
+        if let view = root as? StickyMarkdownWebView { return view }
         return root.subviews.lazy.compactMap { self.outputView(in: $0) }.first
     }
     /// Reads only the active rendered selection, never the note's original input.

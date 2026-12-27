@@ -5,7 +5,7 @@ const root = document.getElementById('markdown-root');
 const parse = createRenderer();
 window.stickyLibraries = libraries;
 let revision = 0, source = '', diagramQueue = Promise.resolve(), layoutPending = false, settledRevision = -1;
-let restoredSelection = null;
+let restoredSelection = null, documentID, allowsRemoteImages = false;
 const blockTags = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'LI', 'BLOCKQUOTE', 'TR', 'SECTION']);
 function post(message) { window.webkit?.messageHandlers?.sticky?.postMessage(message); }
 function indexText() {
@@ -111,11 +111,29 @@ async function renderDiagrams(diagrams, expected, dark) {
   layout();
 }
 function render(input = {}) {
-  const saved = captureSelection();
+  // A repeated word in a different result must not inherit the last selection.
+  const nextPolicy = input.allowsRemoteImages === true;
+  const reset = documentID !== input.documentID || allowsRemoteImages !== nextPolicy;
+  documentID = input.documentID;
+  allowsRemoteImages = nextPolicy;
+  const saved = reset ? null : captureSelection();
+  if (reset) window.getSelection()?.removeAllRanges();
   revision = Number(input.revision) || revision + 1; source = String(input.text ?? '');
   settledRevision = -1;
   document.documentElement.dataset.theme = input.dark ? 'dark' : 'light'; document.documentElement.lang = input.language || 'zh-Hans';
-  const result = parse(source); root.innerHTML = result.html; restoreSelection(saved);
+  // Also constrain temporary diagram DOM created before SVG sanitization.
+  // The native host reloads this local page when lifting the restriction.
+  if (!allowsRemoteImages && !document.head.querySelector('meta#sticky-local-images')) {
+    const policy = document.createElement('meta');
+    policy.id = 'sticky-local-images';
+    policy.httpEquiv = 'Content-Security-Policy';
+    policy.content = 'img-src data:';
+    document.head.append(policy);
+  }
+  const result = parse(source, allowsRemoteImages); root.innerHTML = result.html; restoreSelection(saved);
+  // WebKit can coalesce selectionchange after a DOM replacement. Publish
+  // moved or removed ranges before the new layout is considered ready.
+  if (saved || reset) post({type: 'selection', ...(restoredSelection ?? selection()), restored: true});
   const pending = [...root.querySelectorAll('img')].map(image => new Promise(resolve => {
     const finish = () => {
       if (image.isConnected) {

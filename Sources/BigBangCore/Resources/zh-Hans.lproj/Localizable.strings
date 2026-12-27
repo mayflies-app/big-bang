@@ -210,6 +210,7 @@
 "reading.clipboardDetail" = "无法直接读取时，使用 ⌘C 复制并尝试恢复剪贴板。复制的文本需核对后提交。";
 "reading.detail" = "选择如何读取其他应用中的选中文本。";
 "reading.granted" = "已授权";
+"reading.notReady" = "结果仍在更新，请稍后再试。";
 "reading.openSettings" = "打开系统设置";
 "reading.permission" = "辅助功能权限";
 "reading.permissionDetail" = "允许大爆炸读取你在其他应用中选中的文本。";

@@ -315,7 +315,7 @@ import BigBangCore
         finish(checks, observations: observations, reportURL: reportURL)
     }
 
-    private static func verifyTableRegressions(_ note: StickyWindow, text: StickyTextView, window: NSWindow, reportURL: URL) async throws -> (checks: [String: Bool], observations: [String: Any]) {
+    private static func verifyTableRegressions(_ note: StickyWindow, text: StickyMarkdownWebView, window: NSWindow, reportURL: URL) async throws -> (checks: [String: Bool], observations: [String: Any]) {
         var checks: [String: Bool] = [:], evidence: [String: Any] = [:]
         let following = note.model.autoScroll
         defer { note.model.autoScroll = following }
@@ -411,7 +411,7 @@ import BigBangCore
         evidence["scope"] = "Native fixed-width sticky panel; root widths 240px and actual available width exercise content reflow. Dense-table scrolling uses the public JS seam; native event routing remains covered by the code-block wheel fixture."
         return (checks, evidence)
     }
-    private static func verifyExtendedSyntax(_ note: StickyWindow, text: StickyTextView, window: NSWindow, reportURL: URL) async throws -> (checks: [String: Bool], observations: [String: Any]) {
+    private static func verifyExtendedSyntax(_ note: StickyWindow, text: StickyMarkdownWebView, window: NSWindow, reportURL: URL) async throws -> (checks: [String: Bool], observations: [String: Any]) {
         var checks: [String: Bool] = [:], evidence: [String: Any] = [:]
         let following = note.model.autoScroll
         note.model.autoScroll = false
@@ -505,7 +505,7 @@ import BigBangCore
         return (checks, evidence)
     }
 
-    private static func verifyMermaidRegressions(_ note: StickyWindow, text: StickyTextView) async throws -> (checks: [String: Bool], observations: [String: Any]) {
+    private static func verifyMermaidRegressions(_ note: StickyWindow, text: StickyMarkdownWebView) async throws -> (checks: [String: Bool], observations: [String: Any]) {
         let cases: [(name: String, source: String, labels: [String], math: Bool)] = [
             ("sequence", """
             sequenceDiagram
@@ -567,7 +567,7 @@ import BigBangCore
         }
         return (checks, evidence)
     }
-    private static func stableDiagramLayout(_ text: StickyTextView) async -> Bool {
+    private static func stableDiagramLayout(_ text: StickyMarkdownWebView) async -> Bool {
         var priorRevision = -1
         var priorHeight: CGFloat = -1
         var samples = 0
@@ -592,7 +592,7 @@ import BigBangCore
         }
         return false
     }
-    private static func verifyWheelBehavior(_ text: StickyTextView, window: NSWindow, scroll: NSScrollView) async throws -> (checks: [String: Bool], observations: [String: Any]) {
+    private static func verifyWheelBehavior(_ text: StickyMarkdownWebView, window: NSWindow, scroll: NSScrollView) async throws -> (checks: [String: Bool], observations: [String: Any]) {
         var checks: [String: Bool] = [:]
         var evidence: [String: Any] = [:]
         let initialOffset = scroll.documentVisibleRect.minY
@@ -728,7 +728,7 @@ import BigBangCore
          "scrollingDeltaX": event.scrollingDeltaX, "scrollingDeltaY": event.scrollingDeltaY,
          "deltaX": event.deltaX, "deltaY": event.deltaY, "precise": event.hasPreciseScrollingDeltas]
     }
-    private static func stableMatrixLayout(_ text: StickyTextView) async -> Bool {
+    private static func stableMatrixLayout(_ text: StickyMarkdownWebView) async -> Bool {
         var priorHeight: CGFloat = -1
         var priorRevision = -1
         var stableSamples = 0
@@ -757,7 +757,7 @@ import BigBangCore
         }
         return false
     }
-    private static func diagnostics(_ text: StickyTextView) async -> [String: Any] {
+    private static func diagnostics(_ text: StickyMarkdownWebView) async -> [String: Any] {
         var result: [String: Any] = ["ready": text.ready, "url": text.url?.absoluteString ?? "",
             "renderedSource": text.renderedSource, "revision": text.revision,
             "renderedRevision": text.renderedRevision, "renderingComplete": text.renderingComplete,
@@ -767,20 +767,20 @@ import BigBangCore
         } catch { result["documentEvaluationError"] = error.localizedDescription }
         return result
     }
-    private static func rendered(_ text: StickyTextView, source: String) async -> Bool {
+    private static func rendered(_ text: StickyMarkdownWebView, source: String) async -> Bool {
         await wait { text.ready && text.renderingComplete && text.renderedSource == source && text.renderedRevision == text.revision }
     }
     private static func wait(_ condition: () -> Bool) async -> Bool {
         for _ in 0..<250 { if condition() { return true }; await pause(20) }
         return condition()
     }
-    private static func waitJS(_ text: StickyTextView, _ script: String) async -> Bool {
+    private static func waitJS(_ text: StickyMarkdownWebView, _ script: String) async -> Bool {
         for _ in 0..<150 { if (try? await text.evaluate(script)) as? Bool == true { return true }; await pause(20) }
         return false
     }
     private static func pause(_ milliseconds: Int) async { try? await Task.sleep(for: .milliseconds(milliseconds)) }
-    private static func findText(in root: NSView) -> StickyTextView? {
-        if let text = root as? StickyTextView { return text }
+    private static func findText(in root: NSView) -> StickyMarkdownWebView? {
+        if let text = root as? StickyMarkdownWebView { return text }
         return root.subviews.lazy.compactMap { findText(in: $0) }.first
     }
     private static func accessible(in root: Any, identifier: String) -> NSObject? {
@@ -797,7 +797,7 @@ import BigBangCore
         typealias Action = @convention(c) (AnyObject, Selector) -> ObjCBool
         return unsafeBitCast(object.method(for: selector), to: Action.self)(object, selector).boolValue
     }
-    private static func snapshot(_ text: StickyTextView, reportURL: URL, name: String) async -> Bool {
+    private static func snapshot(_ text: StickyMarkdownWebView, reportURL: URL, name: String) async -> Bool {
         do {
             let image: NSImage = try await withCheckedThrowingContinuation { continuation in
                 text.takeSnapshot(with: nil) { image, error in

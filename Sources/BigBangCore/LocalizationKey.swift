@@ -195,6 +195,7 @@ extension L10n {
         case readingClipboardDetail = "reading.clipboardDetail"
         case readingDetail = "reading.detail"
         case readingGranted = "reading.granted"
+        case readingNotReady = "reading.notReady"
         case readingOpenSettings = "reading.openSettings"
         case readingPermission = "reading.permission"
         case readingPermissionDetail = "reading.permissionDetail"

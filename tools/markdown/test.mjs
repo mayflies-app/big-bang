@@ -176,11 +176,22 @@ check('Mermaid closure and following Markdown retained', () => { const closed = 
 check('Mermaid fences close inside blockquotes and deep lists', () => { for (const text of ['> ```mermaid\n> graph TD\n> A --> B\n> ```', '- outer\n  - inner\n\n    ```mermaid\n    graph TD\n    A --> B\n    ```']) { const result = render(text); assert.equal(result.diagrams.length, 1); assert.equal(result.diagrams[0].closed, true); } });
 check('Heading ids stay globally unique on suffix collisions', () => { const {html} = render('# A\n\n# A\n\n# A-1\n\n# A\n\n# A-1-1'); const ids = [...html.matchAll(/<h1 id="([^"]+)"/g)].map(item => item[1]); assert.equal(ids.length, 5); assert.equal(new Set(ids).size, 5); });
 check('Heading anchor ids use visible inline text', () => { const {html} = render('# [API](https://example.com) usage\n\n# **Bold** and `code`\n\n# Escaped \\*star\\* &amp; text'); const ids = [...html.matchAll(/<h1 id="([^"]+)"/g)].map(item => item[1]); assert.deepEqual(ids, ['api-usage', 'bold-and-code', 'escaped-star-text']); });
+check('Remote image preference preserves embedded images and escaped alt text', () => {
+  const text = '![<em>remote</em>](https://external.test/a.png) ![http](http://external.test/b.png) ![local](data:image/png;base64,YQ==)';
+  const blocked = new JSDOM(render(text, false).html).window.document;
+  assert.deepEqual([...blocked.images].map(image => image.src), ['data:image/png;base64,YQ==']);
+  assert.equal(blocked.querySelector('.image-fallback').textContent, '<em>remote</em>');
+  assert.equal(blocked.querySelector('em'), null);
+  for (const preference of [false, undefined, null, 1, 'true']) {
+    assert.equal(render(text, preference).html, render(text, false).html);
+  }
+  assert.equal(new JSDOM(render(text, true).html).window.document.images.length, 3);
+});
 check('Link and image URL safety', () => {
   for (const bad of ['javascript:alert(1)', 'data:text/html;base64,YQ==', 'file:///tmp/image.png', 'data:image/svg+xml;base64,YQ==', 'https://example.com/\nx']) assert.equal(safeLink(bad), false, bad);
   assert.equal(safeLink('mailto:a@example.com'), true); assert.equal(safeLink('#heading'), true); assert.equal(safeLink('data:image/png;base64,YQ==', true), true);
   assert.equal(safeLink('data:image/svg+xml;base64,YQ==', true), false); assert.equal(safeLink('file:///tmp/image.png', true), false);
-  const {html} = render('[bad](javascript:alert(1))\n\n![alt](file:///tmp/x)\n\n<img src=x onerror="alert(1)">\n\n![valid](https://example.com/a.png)');
+  const {html} = render('[bad](javascript:alert(1))\n\n![alt](file:///tmp/x)\n\n<img src=x onerror="alert(1)">\n\n![valid](https://example.com/a.png)', true);
   assert.ok(!html.includes('href="javascript:')); assert.ok(!html.includes('src="file:')); assert.ok(!html.includes('<img src=x')); assert.ok(html.includes('referrerpolicy="no-referrer"'));
 });
 check('Incremental incomplete Markdown remains parseable', () => {
@@ -240,6 +251,34 @@ window.ResizeObserver = class { observe() {} };
 const bundle = await build({absWorkingDir: import.meta.dirname, entryPoints: ['sticky.mjs'], bundle: true, write: false});
 window.eval(bundle.outputFiles[0].text);
 const {sticky, document} = window;
+check('Remote image policy is applied before updating the live Markdown document', () => {
+  const text = '# sticky-local-images\n\n![visible alt](https://external.test/image.png)';
+  sticky.render({text, allowsRemoteImages: true});
+  assert.equal(sticky.inspect().images, 1);
+  assert.equal(document.head.querySelector('#sticky-local-images'), null);
+  sticky.render({text});
+  assert.equal(sticky.inspect().images, 0);
+  assert.ok(sticky.inspect().text.trim().endsWith('visible alt'));
+  sticky.render({text, allowsRemoteImages: false});
+  assert.equal(document.head.querySelectorAll('#sticky-local-images').length, 1);
+  assert.equal(document.head.querySelector('#sticky-local-images').content, 'img-src data:');
+});
+check('Selection follows the same result only, even if another result has identical text', () => {
+  const text = 'same words in two tabs';
+  sticky.render({text, documentID: 'one'});
+  sticky.selectRange(5, 5);
+  assert.equal(sticky.selection().text, 'words');
+  sticky.render({text, documentID: 'two'});
+  assert.equal(sticky.selection().text, '');
+});
+check('Changing remote image policy cannot select another copy of the same words', () => {
+  const text = '![Word](https://external.test/image.png) Word';
+  sticky.render({text, allowsRemoteImages: true});
+  sticky.selectRange(1, 4);
+  assert.equal(sticky.selection().text, 'Word');
+  sticky.render({text, allowsRemoteImages: false});
+  assert.equal(sticky.selection().text, '');
+});
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const fence = '~~~mermaid\ngraph TD\nA --> B';
 sticky.render({text: fence});

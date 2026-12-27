@@ -655,8 +655,8 @@ import BigBangCore
         if let scroll = root as? NSScrollView { return scroll }
         return root.subviews.lazy.compactMap { findScroll(in: $0) }.first
     }
-    private static func findText(in root: NSView) -> StickyTextView? {
-        if let text = root as? StickyTextView { return text }
+    private static func findText(in root: NSView) -> StickyMarkdownWebView? {
+        if let text = root as? StickyMarkdownWebView { return text }
         return root.subviews.lazy.compactMap { findText(in: $0) }.first
     }
     private static func snapshot(_ window: NSWindow, reportURL: URL, name: String) -> Bool {
@@ -689,7 +689,7 @@ import BigBangCore
     }
 
     @MainActor private final class Recorder {
-        let window: NSWindow, scroll: NSScrollView, text: StickyTextView
+        let window: NSWindow, scroll: NSScrollView, text: StickyMarkdownWebView
         var phase = "baseline"
         var samples: [Sample] = []
         private var observers: [NSObjectProtocol] = []
@@ -705,7 +705,7 @@ import BigBangCore
                 return range.getBoundingClientRect().top; } return 0; })()
                 """) as? Double { firstGlyphInset = CGFloat(top) }
         }
-        init(window: NSWindow, scroll: NSScrollView, text: StickyTextView) {
+        init(window: NSWindow, scroll: NSScrollView, text: StickyMarkdownWebView) {
             self.window = window; self.scroll = scroll; self.text = text
         }
         func observe(document: NSView) {

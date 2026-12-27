@@ -43,8 +43,10 @@ KaTeX supports its documented LaTeX subset rather than arbitrary TeX engines or
 packages. Invalid math and diagrams preserve readable source. Mermaid waits for
 a closed fence, and stale asynchronous renders cannot replace a newer revision.
 Other raw HTML, including tags with attributes, is escaped. Unsafe URLs and
-SVG/data-HTML images are rejected; raster base64 images and HTTP(S) images are
-accepted, and failed images show their alt text.
+SVG and data-HTML images are rejected. Embedded raster images are supported.
+HTTP(S) images need an explicit `allowsRemoteImages: true`. Missing and malformed
+values show escaped alt text and restrict the document to embedded images.
+Opting in reloads the local renderer for that note.
 
 Mermaid SVG output is sanitized by an isolated DOMPurify instance using its HTML,
 SVG/filter, and MathML profiles. `foreignObject` is a permitted XHTML integration
@@ -64,8 +66,11 @@ and ordinary paint values are preserved.
 
 The global `window.sticky` exposes:
 
-- `render({text, dark, language, revision})`: synchronous Markdown/math update,
-  followed by serialized Mermaid work. Returns the revision immediately.
+- `render({text, dark, language, revision, documentID, allowsRemoteImages})` updates
+  Markdown and math synchronously, then queues Mermaid work. Keep `documentID`
+  stable for streaming updates. Changing it or the image policy clears the old
+  selection, including when two results contain the same text. Returns the
+  revision immediately.
 - `selectRange(location, length)`: select a range in the linear visible-text index.
 - `selection()`: latest `{revision, location, length, text}`; `text` comes from
   `Selection.toString()`, while offsets are UTF-16 and include block boundaries.
@@ -92,7 +97,7 @@ native host preserves the reader's choice to follow output. Pointer and keyboard
 interaction clears that marker; a new selection pauses following as usual.
 
 The Node syntax/security/streaming regression matrix runs with `npm test`.
-Run native fixtures for changes to the WebKit bridge, scrolling, selection or
-window layout; see [Product Checks](../../docs/development.md#product-checks).
+Run `./Tests/Tools/acceptance.py rendering` from the repository root for WebKit,
+scrolling, selection or layout changes. See [Product Checks](../../docs/development.md#product-checks).
 Node tests cover renderer behavior, while native fixtures exercise its integration
 with AppKit and WebKit. Keep logs and screenshots in a fresh temporary directory.

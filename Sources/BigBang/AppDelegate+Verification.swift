@@ -1343,8 +1343,8 @@ extension AppDelegate {
         }
     }
 
-    private func stickyTextView(in view: NSView) -> StickyTextView? {
-        if let textView = view as? StickyTextView { return textView }
+    private func stickyTextView(in view: NSView) -> StickyMarkdownWebView? {
+        if let textView = view as? StickyMarkdownWebView { return textView }
         return view.subviews.lazy.compactMap { self.stickyTextView(in: $0) }.first
     }
     private func scrollView(in view: NSView) -> NSScrollView? {
