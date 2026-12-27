@@ -77,6 +77,16 @@ extension L10n {
         case errorSettings = "error.settings"
         case errorShortcut = "error.shortcut"
 
+        case followUpEdit = "followUp.edit"
+        case followUpEditHint = "followUp.editHint"
+        case followUpEmpty = "followUp.empty"
+        case followUpMaterial = "followUp.material"
+        case followUpPlaceholder = "followUp.placeholder"
+        case followUpPrompt = "followUp.prompt"
+        case followUpQuestion = "followUp.question"
+        case followUpTitle = "followUp.title"
+        case followUpTooLarge = "followUp.tooLarge"
+
         case generalDetail = "general.detail"
         case generalLanguage = "general.language"
         case generalLanguageDetail = "general.languageDetail"
