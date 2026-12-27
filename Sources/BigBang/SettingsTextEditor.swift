@@ -111,7 +111,7 @@ struct SettingsTextEditor: NSViewRepresentable {
         view.setAccessibilityIdentifier(identifier)
         // Binding echoes and unrelated redraws leave AppKit's selection, undo
         // history and live input context intact. Only external edits replace text.
-        if !view.hasMarkedText(), !view.isHandlingInput, view.string != text {
+        if !view.hasMarkedText(), !view.isHandlingInput, !view.string.utf8.elementsEqual(text.utf8) {
             let selection = view.selectedRange()
             view.string = text
             let length = text.utf16.count
@@ -163,7 +163,7 @@ struct SettingsTextEditor: NSViewRepresentable {
             }
         }
         func publish(_ view: SettingsEditingTextView) {
-            guard !view.isHandlingInput, !view.hasMarkedText(), parent.text != view.string else { return }
+            guard !view.isHandlingInput, !view.hasMarkedText(), !parent.text.utf8.elementsEqual(view.string.utf8) else { return }
             parent.text = view.string
         }
         func textDidChange(_ notification: Notification) {

@@ -23,6 +23,74 @@ import Combine
 }
 
 final class SettingsEditorTests: XCTestCase {
+    @MainActor func testConnectionTestCommitsLatestSettingsBeforeReadingCredential() throws {
+        let sink = SettingsSink()
+        let form = sink.editor()
+        form.draft.apiBaseURL = " https://gateway.example/v1/// "
+        form.draft.model = " new-global "
+        form.apiKeyInput = " replacement\n"
+        let prepared = try XCTUnwrap(form.prepareConnectionTest {
+            XCTAssertEqual(sink.configuration.apiBaseURL, "https://gateway.example/v1")
+            XCTAssertEqual(sink.configuration.model, "new-global")
+            XCTAssertEqual(sink.keyWrites, 1)
+            return sink.key
+        })
+        XCTAssertEqual(prepared.configuration, sink.configuration)
+        XCTAssertEqual(prepared.apiKey, "replacement")
+        XCTAssertFalse(form.hasUnsavedChanges)
+        XCTAssertThrowsError(try form.prepareConnectionTest { "older" }) {
+            XCTAssertEqual($0 as? AppError, AppError(.serviceKeyChanged))
+        }
+        form.apiKeyInput = ""
+        form.apiKeyInput = "replacement"
+        _ = try form.prepareConnectionTest { sink.key }
+        XCTAssertEqual(sink.keyWrites, 2)
+        form.deleteCredential()
+        let anonymous = try XCTUnwrap(form.prepareConnectionTest { sink.key })
+        XCTAssertEqual(anonymous.apiKey, "")
+    }
+
+    @MainActor func testConnectionTestRejectsInvalidDraftOrFailedSaveBeforeCredentialRead() throws {
+        let sink = SettingsSink()
+        let form = sink.editor()
+        func unexpectedRead() -> String { XCTFail("Must not read a prior credential"); return sink.key }
+        for invalid in ["    ", "two tokens", "first\r\nsecond", "a\u{0}b"] {
+            form.apiKeyInput = invalid
+            XCTAssertNil(try form.prepareConnectionTest(readKey: unexpectedRead))
+            XCTAssertEqual(form.failure, AppError(.validationAPIKey))
+            XCTAssertTrue(form.hasUnsavedChanges)
+        }
+        form.apiKeyInput = "replacement"
+        form.draft.model = ""
+        XCTAssertNil(try form.prepareConnectionTest(readKey: unexpectedRead))
+        XCTAssertEqual(form.failure, AppError(.validationModelRequired))
+        form.draft.model = "new-global"
+        sink.fail = true
+        XCTAssertNil(try form.prepareConnectionTest(readKey: unexpectedRead))
+        XCTAssertTrue(form.hasUnsavedChanges)
+        XCTAssertEqual(sink.writes, 0)
+        XCTAssertEqual(sink.key, "existing-key")
+    }
+
+    @MainActor func testModelOverrideFollowsPresetAcrossReorderAndUndoAndClearsToGlobal() throws {
+        let sink = SettingsSink()
+        let form = sink.editor()
+        let id = form.draft.presets[0].id
+        form.draft.presets[0].modelOverride = "  other-model  "
+        XCTAssertTrue(form.movePreset(id: id, by: 1))
+        XCTAssertTrue(form.deletePreset(id: id))
+        XCTAssertEqual(form.undoDeletePreset(), id)
+        let reopened = try JSONDecoder().decode(Configuration.self, from: JSONEncoder().encode(sink.configuration))
+        XCTAssertEqual(reopened.presets[1].id, id)
+        XCTAssertEqual(reopened.presets[1].modelOverride, "other-model")
+        XCTAssertEqual(reopened.presets[0].modelOverride, "")
+        form.draft.presets[1].modelOverride = "  "
+        form.flush()
+        XCTAssertEqual(sink.configuration.presets[1].modelOverride, "")
+        XCTAssertEqual(sink.configuration.presets[1].effectiveModel(in: reopened), reopened.model)
+        XCTAssertFalse(form.hasUnsavedChanges)
+    }
+
     @MainActor func testTypingSavesLatestValueOnceWithoutSaveButton() async {
         let sink = SettingsSink()
         let form = sink.editor()
@@ -127,18 +195,63 @@ final class SettingsEditorTests: XCTestCase {
         XCTAssertEqual(sink.keyWrites, 0)
         XCTAssertNil(form.error)
     }
-    @MainActor func testCloseFlushesPendingTextAndKeyWithoutRepeatedKeyWrites() {
+    @MainActor func testCloseFlushesOnceAndClearsSavedKeyTextWithoutLosingChangeDetection() throws {
         let sink = SettingsSink()
         let form = sink.editor()
         form.draft.model = "custom-model"
-        form.apiKeyInput = "new-key"
-        form.flush()
+        form.apiKeyInput = " new-key\n"
+        form.finishEditing()
         XCTAssertEqual(sink.configuration.model, "custom-model")
         XCTAssertEqual(sink.key, "new-key")
+        XCTAssertTrue(form.apiKeyInput.isEmpty)
+        XCTAssertTrue(form.hasKey)
+        XCTAssertFalse(form.hasUnsavedChanges)
         form.draft.copyFallback = false
         XCTAssertEqual(sink.keyWrites, 1)
-        form.flush()
+        form.finishEditing()
         XCTAssertEqual(sink.writes, 2)
+        XCTAssertThrowsError(try form.prepareConnectionTest { "unexpected-key" }) {
+            XCTAssertEqual($0 as? AppError, AppError(.serviceKeyChanged))
+        }
+        sink.key = ""
+        form.hasKey = false
+        form.flush()
+        XCTAssertEqual(sink.keyWrites, 1)
+        XCTAssertTrue(try XCTUnwrap(form.prepareConnectionTest { sink.key }).apiKey.isEmpty)
+        form.apiKeyInput = "new-key"
+        let verified = try XCTUnwrap(form.prepareConnectionTest { sink.key })
+        XCTAssertEqual(sink.keyWrites, 2)
+        XCTAssertEqual(verified.apiKey, "new-key")
+    }
+    @MainActor func testClosePreservesFailedReplacementForRetry() {
+        let sink = SettingsSink()
+        let form = sink.editor()
+        sink.fail = true
+        form.apiKeyInput = " replacement "
+        form.finishEditing()
+        XCTAssertNotNil(form.failure)
+        XCTAssertTrue(form.hasUnsavedChanges)
+        XCTAssertEqual(form.apiKeyInput, " replacement ")
+        XCTAssertEqual(sink.key, "existing-key")
+        sink.fail = false
+        form.finishEditing()
+        XCTAssertNil(form.failure)
+        XCTAssertEqual(sink.key, "replacement")
+        XCTAssertTrue(form.apiKeyInput.isEmpty)
+        XCTAssertEqual(sink.keyWrites, 1)
+    }
+    @MainActor func testDeleteFailureKeepsCredentialAndPendingReplacement() {
+        let sink = SettingsSink()
+        let failure = AppError(.errorKeychain, "-1")
+        let form = SettingsEditor(configuration: sink.configuration, hasKey: true,
+                                  save: sink.save, deleteKey: { throw failure })
+        form.apiKeyInput = "replacement"
+        form.deleteCredential()
+        XCTAssertEqual(form.failure, failure)
+        XCTAssertTrue(form.hasKey)
+        XCTAssertEqual(form.apiKeyInput, "replacement")
+        XCTAssertEqual(sink.key, "existing-key")
+        XCTAssertEqual(sink.keyWrites, 0)
     }
     @MainActor func testDeleteKeyDoesNotRestoreItFromPendingTyping() async {
         let sink = SettingsSink()

@@ -262,6 +262,7 @@ public struct ModelRequest {
     public private(set) var defaultTask: Preset.BuiltIn?
     public init(text: String, preset: Preset, configuration: Configuration, apiKey: String) {
         var requestConfiguration = configuration
+        requestConfiguration.model = preset.effectiveModel(in: configuration)
         if preset.customReasoning { requestConfiguration.reasoning = preset.reasoning }
         self.init(text: text, instructions: preset.prompt, configuration: requestConfiguration, apiKey: apiKey)
         if let kind = preset.builtIn,

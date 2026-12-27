@@ -5,7 +5,7 @@ import BigBangCore
 final class ModelRequestTests: XCTestCase {
     func testMalformedSavedCredentialDoesNotBecomeAnAuthorizationHeader() {
         for key in ["two tokens", "token\r\nAnother: value", "\t", "a\u{0}b"] {
-            let request = ModelRequest(text: "Fixture", instructions: "Echo", configuration: Configuration(), apiKey: key)
+            let request = ModelRequest.connectionTest(configuration: Configuration(), apiKey: key)
             XCTAssertThrowsError(try request.urlRequest()) {
                 XCTAssertEqual($0 as? AppError, AppError(.validationAPIKey))
             }
@@ -20,6 +20,48 @@ final class ModelRequestTests: XCTestCase {
         XCTAssertNoThrow(try request(full).validateForSending())
         XCTAssertThrowsError(try request(full + " ").validateForSending()) {
             XCTAssertEqual($0 as? AppError, AppError(.inputTooLarge))
+        }
+    }
+
+    func testConnectionProbeNeverUsesPresetContentOrOverrides() throws {
+        var config = Configuration()
+        config.model = "global-model"
+        config.presets[0].modelOverride = "private-model"
+        config.presets[0].prompt = "private-prompt"
+        for mode in APIMode.allCases {
+            config.apiMode = mode
+            let probe = ModelRequest.connectionTest(configuration: config, apiKey: "fixture-only")
+            let request = try probe.urlRequest()
+            let body = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+            XCTAssertTrue(body.contains("global-model"))
+            XCTAssertTrue(body.contains("Reply only with OK."))
+            XCTAssertFalse(body.contains("private-"))
+            XCTAssertFalse(body.contains("fixture-only"))
+        }
+    }
+
+    func testModelOverrideIsScopedToOnePresetAndInheritsWhenCleared() throws {
+        var config = Configuration()
+        config.model = "global-model"
+        config.apiBaseURL = "https://gateway.example/v1"
+        var preset = config.presets[0]
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(preset)) as? [String: Any])
+        legacy.removeValue(forKey: "modelOverride")
+        preset = try JSONDecoder().decode(Preset.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertEqual(preset.effectiveModel(in: config), "global-model")
+        for mode in APIMode.allCases {
+            config.apiMode = mode
+            preset.modelOverride = "  alternate-model "
+            let saved = try JSONDecoder().decode(Preset.self, from: JSONEncoder().encode(preset))
+            let input = ModelRequest(text: source, preset: saved, configuration: config, apiKey: "fixture-only")
+            let request = try input.urlRequest()
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+            XCTAssertEqual(json["model"] as? String, "alternate-model")
+            XCTAssertEqual(request.url?.absoluteString, config.apiBaseURL + mode.route)
+            XCTAssertEqual(input.configuration.model, "alternate-model")
+            XCTAssertEqual(config.presets[1].effectiveModel(in: config), "global-model")
+            preset.modelOverride = "   "
+            XCTAssertEqual(preset.effectiveModel(in: config), "global-model")
         }
     }
 
@@ -55,6 +97,31 @@ final class ModelRequestTests: XCTestCase {
                 XCTAssertEqual(json["messages"] as? [[String: String]],
                                [["role":"system", "content":prompt], ["role":"user", "content":source]])
             }
+        }
+    }
+
+    func testRequestTimeoutAndOutputBudgetFollowEffectiveReasoning() throws {
+        var config = Configuration()
+        config.apiBaseURL = "https://gateway.example/v1"
+        let cases: [(APIMode, Bool, ReasoningEffort, ThinkingMode, TimeInterval, Int?)] = [
+            (.responses, true, .automatic, .enabled, 60, 4096),
+            (.responses, false, .none, .automatic, 180, 4096),
+            (.responses, true, .high, .disabled, 180, nil),
+            (.chatCompletions, true, .automatic, .enabled, 180, nil),
+            (.chatCompletions, true, .high, .disabled, 60, nil),
+            (.chatCompletions, false, .automatic, .automatic, 180, nil)
+        ]
+        for (mode, streaming, effort, thinking, timeout, budget) in cases {
+            config.apiMode = mode
+            config.streaming = streaming
+            config.reasoningEffort = effort
+            config.thinking = thinking
+            let request = try ModelRequest.connectionTest(configuration: config, apiKey: "").urlRequest()
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+            XCTAssertEqual(request.timeoutInterval, timeout)
+            XCTAssertEqual(json["max_output_tokens"] as? Int, budget)
+            XCTAssertNil(json["max_completion_tokens"])
+            XCTAssertNil(json["max_tokens"])
         }
     }
 

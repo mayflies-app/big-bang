@@ -37,6 +37,7 @@ import CryptoKit
                   [selected, saved].allSatisfy({ candidate in
                       original.prompt.utf8.elementsEqual(candidate.prompt.utf8) && original.builtIn == candidate.builtIn &&
                       original.directInput == candidate.directInput &&
+                      original.effectiveModel(in: configuration).utf8.elementsEqual(candidate.effectiveModel(in: latest).utf8) &&
                       (original.customReasoning ? original.reasoning : configuration.reasoning) ==
                       (candidate.customReasoning ? candidate.reasoning : latest.reasoning)
                   }) else { return .inputPresetChanged }
@@ -224,7 +225,7 @@ import CryptoKit
                 guard let self else { return }
                 if recording { self.hotKeys.pause() }
                 else { do { try self.hotKeys.resume() } catch { self.notify(error.localizedDescription) } }
-            }, loginItems: loginItems))
+            }, loginItems: loginItems, readTestKey: { try Keychain.read() }))
             settingsWindow?.contentView = GlassSurface.wrap(content, cornerRadius: 12)
         }
         loginItems.refresh()
@@ -232,7 +233,7 @@ import CryptoKit
         NSApp.activate(ignoringOtherApps: true)
     }
     func windowWillClose(_ notification: Notification) {
-        if let window = notification.object as? NSWindow, window === settingsWindow { settingsEditor?.flush() }
+        if let window = notification.object as? NSWindow, window === settingsWindow { settingsEditor?.finishEditing() }
     }
     func bindPresetActions(_ handler: ((PresetInvocation) -> Void)?) {
         hotKeys.onInvoke = handler

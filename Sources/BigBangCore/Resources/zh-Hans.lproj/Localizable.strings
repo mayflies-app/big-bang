@@ -48,6 +48,8 @@
 "connection.baseURL" = "API 基础地址";
 "connection.baseURLDetail" = "填写服务提供的基础地址，省略 /responses 或 /chat/completions。";
 "connection.deleteKey" = "删除已保存的密钥";
+"connection.deleteKeyDetail" = "将从钥匙串删除密钥并清空输入框。下次使用时需要重新输入。";
+"connection.deleteKeyTitle" = "删除已保存的 API 密钥？";
 "connection.enterKey" = "输入密钥";
 "connection.key" = "API 密钥";
 "connection.keyDetail" = "密钥保存在系统钥匙串中。服务无需密钥时可留空。";
@@ -238,11 +240,23 @@
 "selection.wholeLine" = "当前没有选中的文本。编辑器复制的整行不会被读取。";
 
 /* service */
+"service.advanced" = "生成与缓存选项";
+"service.cost" = "使用全局模型，向上方服务发送一条简短的测试消息和已保存的密钥。服务商可能收取费用。";
 "service.detail" = "设置模型连接、生成选项和缓存，查看用量。";
+"service.examples" = "配置示例";
+"service.examplesDetail" = "OpenAI · Responses · https://api.openai.com/v1\n本地服务 · Chat Completions · http://127.0.0.1:11434/v1\n请填写本地已安装的模型名。测试无需认证的本地服务前，请删除已保存的密钥。";
+"service.inherit" = "跟随全局模型（%@）";
+"service.keyChanged" = "已保存的密钥与输入内容不一致，请重新输入后再测试。";
+"service.presetHelp" = "填写同一服务的模型 ID。留空时使用全局模型。";
+"service.presetModel" = "%@ 的模型";
+"service.success" = "模型响应正常";
+"service.test" = "测试连接";
+"service.testing" = "正在测试连接…";
 "service.title" = "模型服务";
 
 /* settings */
 "settings.title" = "大爆炸设置";
+"settings.unsaved" = "更改未保存。%@";
 
 /* status */
 "status.cached" = "已复用";

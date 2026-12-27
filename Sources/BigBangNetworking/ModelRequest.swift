@@ -2,6 +2,11 @@ import Foundation
 import BigBangCore
 
 extension ModelRequest {
+    /// Exercise the configured protocol with fixed input, without sending a user's text or preset.
+    public static func connectionTest(configuration: Configuration, apiKey: String) -> ModelRequest {
+        ModelRequest(text: "Ping", instructions: "Reply only with OK.", configuration: configuration, apiKey: apiKey)
+    }
+
     private static let documentTasks: [Preset.BuiltIn] = [.translate, .explain, .summarize]
     private static let documentMarker = "BB_DOCUMENT_TASK"
 

@@ -48,6 +48,8 @@
 "connection.baseURL" = "API Base URL";
 "connection.baseURLDetail" = "Use the service’s base URL without /responses or /chat/completions.";
 "connection.deleteKey" = "Delete saved API key";
+"connection.deleteKeyDetail" = "This removes the API key from Keychain and clears the field. You’ll need to re-enter the key to use it again.";
+"connection.deleteKeyTitle" = "Delete the saved API key?";
 "connection.enterKey" = "Enter API key";
 "connection.key" = "API Key";
 "connection.keyDetail" = "Keys are stored in Keychain. Leave blank if the service doesn’t require a key.";
@@ -238,11 +240,23 @@
 "selection.wholeLine" = "No text is selected. A whole line copied by the editor will not be read.";
 
 /* service */
+"service.advanced" = "Generation and Cache Options";
+"service.cost" = "Sends a short test message and any saved key to the service above using the global model. Your provider may charge for this request.";
 "service.detail" = "Manage connections, generation, caching and usage.";
+"service.examples" = "Configuration Examples";
+"service.examplesDetail" = "OpenAI · Responses · https://api.openai.com/v1\nLocal · Chat Completions · http://127.0.0.1:11434/v1\nUse a model installed on the local service. Delete the saved key before testing a service without authentication.";
+"service.inherit" = "Use global model (%@)";
+"service.keyChanged" = "The saved API key differs from the one entered. Re-enter the key before testing.";
+"service.presetHelp" = "Enter a model ID from the same service. Clear it to use the global model.";
+"service.presetModel" = "Model for %@";
+"service.success" = "Model responded successfully";
+"service.test" = "Test Connection";
+"service.testing" = "Testing connection…";
 "service.title" = "Model Service";
 
 /* settings */
 "settings.title" = "Big Bang Settings";
+"settings.unsaved" = "Changes not saved. %@";
 
 /* status */
 "status.cached" = "Cached";

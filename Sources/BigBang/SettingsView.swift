@@ -215,6 +215,17 @@ private final class RecorderTitleLabel: NSTextField {
     @Environment(\.colorScheme) private var colorScheme
     @State private var trusted = SelectionReader.isTrusted
     @State private var section = Section.connection
+    @State private var advancedExpanded = false
+    private enum ConnectionTest {
+        case idle, running(ModelStream), succeeded, failed(AppError)
+        var stream: ModelStream? {
+            guard case .running(let stream) = self else { return nil }
+            return stream
+        }
+    }
+    @State private var test = ConnectionTest.idle
+    private let readTestKey: (() throws -> String)?
+    @State private var confirmingKeyDeletion = false
     @State private var confirmingClear = false
     @State private var newPresetID: UUID?
     @State private var presetRevealRequest = UUID()
@@ -223,8 +234,8 @@ private final class RecorderTitleLabel: NSTextField {
     let demo: () -> Void
     let onRecordingChange: (Bool) -> Void
     let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
-    private enum Field: Hashable { case key, model, endpoint, presetName(UUID), prompt(UUID) }
-    private enum Action: Hashable { case preview, add, restore, clear, undoDelete, dismissDeleted, permission, loginSettings, languageChinese, languageEnglish, deleteKey, deletePreset(UUID), movePresetUp(UUID), movePresetDown(UUID), apiResponses, apiChatCompletions }
+    private enum Field: Hashable { case key, model, endpoint, presetName(UUID), presetModel(UUID), prompt(UUID) }
+    private enum Action: Hashable { case preview, add, restore, clear, undoDelete, dismissDeleted, permission, loginSettings, languageChinese, languageEnglish, deleteKey, testConnection, deletePreset(UUID), movePresetUp(UUID), movePresetDown(UUID), apiResponses, apiChatCompletions }
     enum Section: CaseIterable, Identifiable {
         case general, connection, presets, selection
         var title: L10n.Key {
@@ -260,7 +271,10 @@ private final class RecorderTitleLabel: NSTextField {
     private func tr(_ value: L10n.Key) -> String { L10n.string(value, language: editor.draft.language) }
     private func trFormat(_ value: L10n.Key, _ argument: String) -> String { L10n.format(value, argument, language: editor.draft.language) }
 
-    init(editor: SettingsEditor, demo: @escaping () -> Void, onRecordingChange: @escaping (Bool) -> Void, initialSection: Section = .connection, loginItems: LoginItemController? = nil) {
+    init(editor: SettingsEditor, demo: @escaping () -> Void, onRecordingChange: @escaping (Bool) -> Void,
+         initialSection: Section = .connection, loginItems: LoginItemController? = nil,
+         readTestKey: (() throws -> String)? = nil) {
+        self.readTestKey = readTestKey
         self.editor = editor
         self.loginItems = loginItems ?? LoginItemController.preview()
         self.demo = demo
@@ -276,7 +290,8 @@ private final class RecorderTitleLabel: NSTextField {
                 header
                 Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
                 if let error = editor.error {
-                    Label(error, systemImage: "exclamationmark.circle")
+                    Label(editor.hasUnsavedChanges ? trFormat(.settingsUnsaved, error) : error,
+                          systemImage: "exclamationmark.circle")
                         .font(.system(size: 12))
                         .foregroundStyle(Color.red)
                         .fixedSize(horizontal: false, vertical: true)
@@ -360,13 +375,14 @@ private final class RecorderTitleLabel: NSTextField {
             VStack(spacing: 5) {
                 ForEach(Section.allCases) { item in
                     Button { section = item } label: {
-                        HStack(spacing: 9) {
+                        HStack(spacing: 7) {
                             Image(systemName: item.symbol).font(.system(size: 13)).frame(width: 17)
                             Text(tr(item.title)).font(.system(size: 12, weight: section == item ? .semibold : .regular))
+                                .lineLimit(1).minimumScaleFactor(0.9)
                             Spacer(minLength: 0)
                         }
                         .foregroundStyle(section == item ? palette.text : palette.secondary)
-                        .padding(.horizontal, 11).padding(.vertical, 10)
+                        .padding(.horizontal, 8).padding(.vertical, 10)
                         .background(section == item ? palette.selected : .clear, in: RoundedRectangle(cornerRadius: MacAppDesignTokens.controlRadius))
                         .contentShape(RoundedRectangle(cornerRadius: MacAppDesignTokens.controlRadius))
                     }.buttonStyle(.plain)
@@ -466,7 +482,7 @@ private final class RecorderTitleLabel: NSTextField {
     }
 
     private var connectionPane: some View {
-        VStack(alignment: .leading, spacing: 23) {
+        VStack(alignment: .leading, spacing: 16) {
             Text(tr(.connectionTitle)).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
             field(tr(.connectionBaseURL), detail: tr(.connectionBaseURLDetail)) {
                 TextField(tr(.connectionBaseURL), text: $editor.draft.apiBaseURL,
@@ -515,11 +531,22 @@ private final class RecorderTitleLabel: NSTextField {
                         .focused($focusedField, equals: .key).accessibilityLabel(tr(.connectionKey))
                         .accessibilityIdentifier("settings.key")
                     if editor.hasKey {
-                        Button { editor.deleteCredential() } label: {
+                        Button { confirmingKeyDeletion = true } label: {
                             Image(systemName: "trash").frame(width: 16)
                         }.buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .deleteKey))
                             .focused($focusedAction, equals: .deleteKey)
                             .help(tr(.connectionDeleteKey)).accessibilityLabel(tr(.connectionDeleteKey))
+                            .accessibilityIdentifier("settings.deleteKey")
+                            .alert(tr(.connectionDeleteKeyTitle), isPresented: $confirmingKeyDeletion) {
+                                Button(tr(.commonCancel), role: .cancel) {}
+                                Button(tr(.connectionDeleteKey), role: .destructive) {
+                                    resetTest()
+                                    editor.deleteCredential()
+                                    if !editor.hasKey { focusedField = .key }
+                                }
+                            } message: {
+                                Text(tr(.connectionDeleteKeyDetail))
+                            }
                     }
                 }
             }
@@ -529,12 +556,93 @@ private final class RecorderTitleLabel: NSTextField {
                     .fixedSize(horizontal: false, vertical: true)
             }.font(.system(size: 11)).foregroundStyle(palette.secondary).padding(.top, 1)
             Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
-            generationOptions
-            Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
-            cacheOptions
+            connectionTest
+            Button {
+                advancedExpanded.toggle()
+            } label: {
+                Label(tr(.serviceAdvanced), systemImage: advancedExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings.advanced")
+            if advancedExpanded {
+                generationOptions
+                Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
+                cacheOptions
+            }
             Rectangle().fill(palette.border).frame(height: 1).allowsHitTesting(false)
             CacheStatisticsView(language: editor.draft.language, palette: palette)
         }
+    }
+
+    private var connectionTest: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Button(tr(test.stream == nil ? .serviceTest : .commonCancel)) {
+                    if test.stream != nil { resetTest() } else { startTest() }
+                }
+                .buttonStyle(SettingsButtonStyle(palette: palette, focused: focusedAction == .testConnection))
+                .focused($focusedAction, equals: .testConnection)
+                .disabled(readTestKey == nil)
+                .accessibilityIdentifier("settings.testConnection")
+                if case .running = test {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text(tr(.serviceTesting)).foregroundStyle(palette.secondary)
+                        .accessibilityIdentifier("settings.testConnection.progress")
+                } else if case .succeeded = test {
+                    Label(tr(.serviceSuccess), systemImage: "checkmark.circle").foregroundStyle(.green)
+                        .accessibilityIdentifier("settings.testConnection.success")
+                }
+            }
+            if case .failed(let error) = test {
+                Text(error.message(language: editor.draft.language))
+                    .foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("settings.testConnection.error")
+            }
+            Text(tr(.serviceCost)).font(.system(size: 11)).foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            DisclosureGroup(tr(.serviceExamples)) {
+                Text(tr(.serviceExamplesDetail)).font(.system(size: 11)).foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+            }
+        }
+        // Invalidate on the edit itself, before a subsequent Test click, and
+        // avoid retaining another copy of the key for SwiftUI value comparison.
+        .onReceive(editor.$draft.removeDuplicates().dropFirst()) { _ in resetTest() }
+        .onReceive(editor.$apiKeyInput.dropFirst()) { _ in resetTest() }
+        .onReceive(editor.$hasKey.removeDuplicates().dropFirst()) { _ in resetTest() }
+        // Closing the retained settings window need not remove its hosting view.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
+            if notification.object is SettingsWindow { resetTest() }
+        }
+        .onDisappear { resetTest() }
+    }
+
+    private func resetTest() {
+        if case .idle = test { return }
+        let stream = test.stream
+        test = .idle
+        stream?.cancel()
+    }
+
+    private func startTest() {
+        guard let readTestKey else { return }
+        resetTest()
+        do {
+            guard let prepared = try editor.prepareConnectionTest(readKey: readTestKey) else { return }
+            let request = ModelRequest.connectionTest(configuration: prepared.configuration, apiKey: prepared.apiKey)
+            let stream = ModelStream()
+            test = .running(stream)
+            try stream.start(request) { [weak stream] event in
+                guard let stream, test.stream === stream else { return }
+                switch event {
+                case .delta: return
+                case .completed: test = .succeeded
+                case .failed(let error): test = .failed(error)
+                }
+            }
+        } catch { test = .failed(AppError(catching: error)) }
     }
 
     private var cacheScopeDetail: L10n.Key {
@@ -745,6 +853,24 @@ private final class RecorderTitleLabel: NSTextField {
                                 .accessibilityHint(tr(.presetCustomReasoningDetail))
                                 .accessibilityIdentifier("settings.preset.\(preset.id).customReasoning")
                         }
+                    }
+                    HStack(spacing: 10) {
+                        Text(tr(.connectionModel)).accessibilityHidden(true)
+                        let inherited = trFormat(.serviceInherit, editor.draft.model.trimmingCharacters(in: .whitespacesAndNewlines))
+                        TextField(tr(.connectionModel), text: presetBinding.modelOverride, prompt: Text(""))
+                            .overlay(alignment: .leading) {
+                                if preset.modelOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                   focusedField != .presetModel(preset.id) {
+                                    Text(inherited).foregroundStyle(palette.secondary).lineLimit(1).truncationMode(.middle)
+                                        .allowsHitTesting(false).accessibilityHidden(true)
+                                }
+                            }
+                            .modifier(SettingsInputSurface(palette: palette, focused: focusedField == .presetModel(preset.id)))
+                            .focused($focusedField, equals: .presetModel(preset.id))
+                            .accessibilityLabel(trFormat(.servicePresetModel, preset.name))
+                            .help(inherited + "\n" + tr(.servicePresetHelp))
+                            .accessibilityHint(inherited + "\n" + tr(.servicePresetHelp))
+                            .accessibilityIdentifier("settings.preset.\(preset.id).model")
                     }
                     if preset.customReasoning {
                         reasoningControls(presetBinding.reasoning, prefix: "settings.preset.\(preset.id)")

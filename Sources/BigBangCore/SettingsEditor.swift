@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CryptoKit
 
 /// Valid edits are persisted automatically; temporary invalid input keeps the last valid configuration.
 @MainActor public final class SettingsEditor: ObservableObject {
@@ -18,8 +19,20 @@ import Combine
             if immediate { flush() } else { scheduleSave() }
         }
     }
-    @Published public var apiKeyInput = "" { didSet { if oldValue != apiKeyInput { scheduleSave() } } }
-    @Published public var hasKey: Bool
+    @Published public var apiKeyInput = "" {
+        didSet {
+            guard !clearingKeyInput, oldValue != apiKeyInput else { return }
+            // Re-entering even the same key is an explicit replacement. The
+            // Keychain item may have been changed or removed by another app.
+            if oldValue.isEmpty { savedKeyDigest = nil }
+            scheduleSave()
+        }
+    }
+    @Published public var hasKey: Bool {
+        didSet {
+            if !hasKey && apiKeyInput.isEmpty { savedKeyDigest = nil }
+        }
+    }
     @Published public var failure: AppError?
     public var error: String? { failure?.message(language: draft.language) }
     @Published public private(set) var lastDeletedPreset: Preset?
@@ -28,8 +41,9 @@ import Combine
     private let saveDelay: Duration
     private var pending: Task<Void, Never>?
     private var saved: Configuration
-    private var savedKeyInput = ""
-    private var deletingKey = false
+    // Session-only comparison after the retained settings window clears its secure field.
+    private var savedKeyDigest: SHA256.Digest?
+    private var clearingKeyInput = false
     private var savingPresetTransaction = false
     @Published private var clearedPresets: [Preset] = []
     public var canUndoClear: Bool { !clearedPresets.isEmpty && draft.presets.isEmpty }
@@ -43,30 +57,68 @@ import Combine
         self.saveDelay = saveDelay; self.save = save; self.deleteKey = deleteKey
     }
     private func scheduleSave() {
-        guard !deletingKey else { return }
         pending?.cancel()
         pending = Task { @MainActor [weak self, saveDelay] in
             do { try await Task.sleep(for: saveDelay) } catch { return }
             self?.flush()
         }
     }
+    private func normalizedDraft() throws -> Configuration {
+        var candidate = draft
+        candidate.model = candidate.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        candidate.apiBaseURL = try APIEndpoint(candidate.apiBaseURL).normalizedURL
+        for index in candidate.presets.indices where !candidate.presets[index].modelOverride.isEmpty {
+            candidate.presets[index].modelOverride = candidate.presets[index].modelOverride
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return candidate
+    }
+    private var trimmedKey: String { apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private func keyDigest(_ key: String) -> SHA256.Digest { SHA256.hash(data: Data(key.utf8)) }
+    private var pendingKey: Bool {
+        !apiKeyInput.isEmpty && (trimmedKey.isEmpty || keyDigest(trimmedKey) != savedKeyDigest)
+    }
+    public var hasUnsavedChanges: Bool {
+        pendingKey || (try? normalizedDraft()) != saved
+    }
+    /// Only test a persisted configuration. An invalid replacement must never fall back to the previous key.
+    public func prepareConnectionTest(readKey: () throws -> String) throws -> (configuration: Configuration, apiKey: String)? {
+        flush()
+        guard failure == nil else { return nil }
+        let key = try readKey()
+        guard hasKey == !key.isEmpty, savedKeyDigest == nil || savedKeyDigest == keyDigest(key) else {
+            throw AppError(.serviceKeyChanged)
+        }
+        return (saved, key)
+    }
     public func flush() {
         pending?.cancel(); pending = nil
         do {
-            var candidate = draft
-            candidate.model = candidate.model.trimmingCharacters(in: .whitespacesAndNewlines)
-            candidate.apiBaseURL = try APIEndpoint(candidate.apiBaseURL).normalizedURL
+            let candidate = try normalizedDraft()
             try candidate.validate()
-            let key = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-            let keyChanged = !savingPresetTransaction && !key.isEmpty && key != savedKeyInput
+            let keyChanged = !savingPresetTransaction && pendingKey
+            let key = keyChanged ? trimmedKey : ""
+            if keyChanged {
+                guard !key.isEmpty else { throw AppError(.validationAPIKey) }
+                try ModelRequest.validateAPIKey(key)
+            }
             guard candidate != saved || keyChanged else { failure = nil; return }
-            try save(candidate, keyChanged ? key : "")
+            try save(candidate, key)
             saved = candidate
-            if keyChanged { savedKeyInput = key; hasKey = true }
+            if keyChanged { savedKeyDigest = keyDigest(key); hasKey = true }
             failure = nil
         } catch { failure = AppError(catching: error) }
     }
-    /// Adds a custom preset with a free shortcut, keeping an undoable shortcut free when possible.
+    public func finishEditing() {
+        flush()
+        if !pendingKey { clearKeyInput() }
+    }
+    private func clearKeyInput() {
+        guard !apiKeyInput.isEmpty else { return }
+        clearingKeyInput = true
+        apiKeyInput = ""
+        clearingKeyInput = false
+    }
     @discardableResult public func addPreset() -> UUID? {
         let preset = Preset(name: L10n.string(.presetNewName, language: draft.language),
                             prompt: L10n.string(.presetNewInstructions, language: draft.language), shortcut: .unbound)
@@ -137,8 +189,7 @@ import Combine
         defer {
             savingPresetTransaction = false
             // A preset save must leave credential text to its own debounce, including after rollback.
-            let pendingKey = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !pendingKey.isEmpty && pendingKey != savedKeyInput { scheduleSave() }
+            if pendingKey { scheduleSave() }
         }
         draft = candidate
         flush() // Content-only replacements also require one synchronous, rollback-capable save.
@@ -207,8 +258,8 @@ import Combine
         pending?.cancel(); pending = nil
         do {
             try deleteKey()
-            deletingKey = true; apiKeyInput = ""; deletingKey = false
-            savedKeyInput = ""; hasKey = false; failure = nil
+            clearKeyInput()
+            hasKey = false
             flush()
         } catch { failure = AppError(catching: error) }
     }
