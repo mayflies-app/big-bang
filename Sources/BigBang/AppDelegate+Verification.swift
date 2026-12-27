@@ -1476,14 +1476,15 @@ extension AppDelegate {
                 store.configuration = configuration
                 var modeChecks: [String: Bool] = [:]
                 var starts = 0
+                let captured = " \u{FEFF}suc\u{200B}cess \r\n"
                 guard let first = try? await prepareTriggeredSticky(configuration.presets[0], context: triggerContext,
-                    selection: { .automatic("success") }, readKey: { "local-test-key" },
+                    selection: { .automatic(captured) }, readKey: { "local-test-key" },
                     readAutomaticKey: { await Task.yield(); return "local-test-key" },
-                    sourceIsCurrent: { $0 == "success" }, start: { note, config, key in
+                    sourceIsCurrent: { $0.utf8.elementsEqual(captured.utf8) }, start: { note, config, key in
                         starts += 1
                         note.model.start(configuration: config, key: key)
                     }) else { checks[mode.rawValue + ".captureStarted"] = false; continue }
-                modeChecks["captureStarted"] = starts == 1 && first.model.source == "success"
+                modeChecks["captureStarted"] = starts == 1 && first.model.source.utf8.elementsEqual(captured.utf8)
                 let failure = createSticky(preset: .defaults[1], source: "unauthorized")
                 let cancelled = createSticky(preset: .defaults[2], source: "cancel")
                 let truncated = createSticky(preset: .defaults[2], source: "truncated")
@@ -1530,7 +1531,7 @@ extension AppDelegate {
                 let answer = stickies.values.first { $0.model.reading.isFollowUp }
                 let answered = await waitFor { answer?.model.state == .statusCompleted }
                 modeChecks["followUpUsesFreshNote"] = asking && answered && starts == 3 &&
-                    first.model.source == "success" && first.model.output == parentOutput
+                    first.model.source.utf8.elementsEqual(captured.utf8) && first.model.output == parentOutput
                 if let answer, answered {
                     let original = answer.model.source
                     answer.model.reading.showSource = true
@@ -1716,7 +1717,8 @@ extension AppDelegate {
             child.model.reading.question == oversized && child.model.reading.asking &&
             child.model.output == previous && Set(stickies.keys) == ids
         child.model.reading.dismissProblem()
-        child.model.reading.question = "fixture-B"
+        let repeatedQuestion = " \u{FEFF}fixture-\u{200B}B \n"
+        child.model.reading.question = repeatedQuestion
         let projected = try? child.model.nextQuestion()
         checks["forkFromClosedAncestor"] = child.model.reading.context == .branch(1) &&
             projected?.messages == sibling.model.reading.followUp?.messages &&
@@ -1742,6 +1744,7 @@ extension AppDelegate {
         let repeated = opened.values.first
         checks["branchCacheReusesMatchingPath"] = opened.count == 1 && repeated?.model.state == .statusCached &&
             repeated?.model.output == sibling.model.output && previous == child.model.output &&
+            repeated?.model.reading.followUp?.question.utf8.elementsEqual(repeatedQuestion.utf8) == true &&
             repeated?.model.reading.ancestors == sibling.model.reading.ancestors &&
             ModelCache.shared.statistics.localHits == hits + 1 &&
             ModelCache.shared.statistics.completedRequests == completed
@@ -1753,6 +1756,24 @@ extension AppDelegate {
         // A selection in the third answer is a new scope. Neither the original
         // material nor the siblings may be attached or appear in the new outline.
         if let view = child.outputView, await waitFor({ view.isShowing(documentID: child.model.reading.revision) }) {
+            // A range around the Markdown root has endpoints outside the text index.
+            let unmapped = """
+                (() => {
+                    const selection = window.getSelection(), range = document.createRange();
+                    range.selectNode(document.getElementById('markdown-root'));
+                    selection.removeAllRanges();
+                    selection.addRange(range);
+                    return !selection.isCollapsed && window.sticky.selection().text === '';
+                })()
+                """
+            for (name, script) in [("blank", "window.sticky.selectRange(2, 1).text === ' '"), ("unmapped", unmapped)] {
+                let selected = try? await view.evaluate(script) as? Bool
+                child.model.beginQuestion?()
+                let rejected = await waitFor { child.model.reading.asking || child.model.reading.problem != nil }
+                checks[name + "SelectionNeverWidensToBranch"] = selected == true && rejected &&
+                    !child.model.reading.asking && child.model.reading.problem?.key == .selectionNoteEmpty
+                child.model.reading.cancelQuestion()
+            }
             _ = try? await view.evaluate("window.sticky.selectRange(0, 2)")
             child.model.beginQuestion?()
             let asking = await waitFor { child.model.reading.asking || child.model.reading.problem != nil }

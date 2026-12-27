@@ -182,11 +182,12 @@ final class SelectionReaderTests: XCTestCase {
     }
 
     @MainActor func testUnusableSourceOrClipboardNeverPosts() async {
-        for scenario in ["empty", "whitespace", "permission", "incomplete", "changed", "lostDuringSnapshot", "reselected"] {
+        for scenario in ["empty", "whitespace", "invisible", "permission", "incomplete", "changed", "lostDuringSnapshot", "reselected"] {
             let f = SelectionFixture()
             switch scenario {
             case "empty": f.ax.content = .empty
             case "whitespace": f.ax.content = .text("  ")
+            case "invisible": f.ax.content = .text("\u{200B}\u{FEFF}\u{FFFC}\u{00AD}")
             case "permission": f.canPostCopy = false
             case "incomplete": f.onSnapshot = { throw CocoaError(.fileReadUnknown) }
             case "lostDuringSnapshot": f.onSnapshot = { [unowned f] in f.currentTarget = nil }

@@ -34,7 +34,7 @@ import BigBangSelection
         didSet { if awaitingInput != oldValue { conversation?.objectWillChange.send() } }
     }
     @Published private(set) var capturingSelection: Bool
-    var canSubmit: Bool { !capturingSelection && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSubmit: Bool { !capturingSelection && NoteInput.hasContent(draft) }
     @Published var output = ""
     lazy var outputPasteboard = NSPasteboard.general
     @Published var state: L10n.Key = .statusPreparing {
@@ -88,7 +88,7 @@ import BigBangSelection
     init(preset: Preset, source: String, capturingSelection: Bool = false) {
         self.preset = preset; self.source = source
         self.capturingSelection = capturingSelection
-        awaitingInput = !capturingSelection && source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        awaitingInput = !capturingSelection && !NoteInput.hasContent(source)
     }
     func finishCapture(needsInput: Bool = false) {
         awaitingInput = needsInput
@@ -758,7 +758,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
                 let current = input == nil ? model.resultSnapshot(position: sticky.readingPosition()) : nil
                 let editedQuestion: FollowUpInput?
                 if let input {
-                    guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                    guard NoteInput.hasContent(input) else { return }
                     guard input.utf8.count <= SelectionCapture.maximumInputBytes else {
                         throw AppError(.inputTooLarge)
                     }
@@ -989,7 +989,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         return try validateSelection(selected)
     }
     private func validateSelection(_ selected: String) throws -> String {
-        guard !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard NoteInput.hasContent(selected) else {
             throw AppError(.selectionNoteEmpty)
         }
         guard selected.utf8.count <= SelectionCapture.maximumInputBytes else {

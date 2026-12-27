@@ -31,21 +31,28 @@ final class FollowUpInputTests: XCTestCase {
                 for (name, value) in expected {
                     XCTAssertTrue(try XCTUnwrap(decoded[name]).utf8.elementsEqual(value.utf8))
                 }
+                var transmitted = expected
+                transmitted["question"] = "Why?"
+                if transmitted["source"] != nil { transmitted["source"] = "source ⛵ e\u{301} /path\\file" }
+                if transmitted["selection"] != nil { transmitted["selection"] = "quoted 🌐" }
+                let user = try XCTUnwrap(input.messages.first?["content"])
+                let sent = try JSONDecoder().decode([String: String].self, from: Data(user.utf8))
+                XCTAssertEqual(sent, transmitted)
                 let prompt = L10n.string(.followUpPrompt, language: language)
                 XCTAssertFalse(prompt.contains(result))
                 for mode in APIMode.allCases {
                     config.apiMode = mode
-                    let request = ModelRequest(text: input.text, preset: input.preset, configuration: config, apiKey: "")
+                    let request = ModelRequest(text: input.text, preset: input.preset, configuration: config, apiKey: "", followUp: input)
                     let data = try XCTUnwrap(request.urlRequest().httpBody)
                     let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
                     XCTAssertEqual(json["model"] as? String, config.model)
                     if mode == .responses {
                         XCTAssertEqual(json["instructions"] as? String, prompt)
-                        XCTAssertEqual(json["input"] as? String, input.text)
+                        XCTAssertEqual(json["input"] as? String, user)
                         XCTAssertEqual(json["store"] as? Bool, false)
                     } else {
                         XCTAssertEqual(json["messages"] as? [[String: String]],
-                                       [["role": "system", "content": prompt], ["role": "user", "content": input.text]])
+                                       [["role": "system", "content": prompt], ["role": "user", "content": user]])
                     }
                 }
             }
@@ -62,7 +69,7 @@ final class FollowUpInputTests: XCTestCase {
                               selection: selection, language: config.language)
         }
         func userText(_ input: FollowUpInput) throws -> String {
-            let request = ModelRequest(text: input.text, preset: input.preset, configuration: config, apiKey: "fixture")
+            let request = ModelRequest(text: input.text, preset: input.preset, configuration: config, apiKey: "fixture", followUp: input)
             let data = try XCTUnwrap(request.urlRequest().httpBody)
             let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             let messages = body["messages"] as? [[String: String]]
@@ -98,7 +105,7 @@ final class FollowUpInputTests: XCTestCase {
         XCTAssertFalse(fork.text.contains("A only"))
         XCTAssertFalse(fork.text.contains("private"))
         XCTAssertEqual(fork.messages.map { $0["role"] }, ["user", "assistant", "user"])
-        XCTAssertEqual(Data(try XCTUnwrap(fork.messages.first?["content"]).utf8), Data(first.text.utf8))
+        XCTAssertEqual(fork.messages.first?["content"], #"{"selection":"quoted 🌐","question":"Why?"}"#)
         XCTAssertEqual(fork.messages[1]["content"], result)
         XCTAssertEqual(fork.messages.last?["content"], #"{"question":"Why B?"}"#)
         XCTAssertEqual(third.messages.prefix(3), second.messages[...])
@@ -149,7 +156,7 @@ final class FollowUpInputTests: XCTestCase {
     }
 
     func testMissingMaterialDoesNotFallBackToOtherFields() throws {
-        for value in [nil, "", " \r\n"] as [String?] {
+        for value in [nil, "", " \r\n", "\u{FEFF}\u{FFFC}"] as [String?] {
             XCTAssertThrowsError(try FollowUpInput(context: .selection, question: question, source: source,
                                                    result: result, selection: value, language: .english)) {
                 XCTAssertEqual(($0 as? AppError)?.key, .selectionNoteEmpty)
@@ -185,6 +192,7 @@ final class FollowUpInputTests: XCTestCase {
             body["question"] = replacement
             XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(edited.text.utf8)), body)
             XCTAssertThrowsError(try edited.replacingQuestion(with: " \n"))
+            XCTAssertThrowsError(try edited.replacingQuestion(with: "\u{200B}\u{00AD}"))
             XCTAssertThrowsError(try edited.replacingQuestion(with: String(repeating: "a", count: 100_000)))
             XCTAssertEqual(try edited.replacingQuestion(with: question).text, input.text)
         }

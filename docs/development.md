@@ -60,7 +60,7 @@ Keep the keyboard and pointer idle during **settings** and **selection**. Only `
 
 **Selection** requires a signed build with Accessibility and event posting already authorized. The external text view receives a real copy shortcut and writes its selection to a disposable pasteboard shared with the test process. It deliberately stays busy for 105 ms. The test checks both items, their format order and bytes after restoration, and verifies the general pasteboard did not change. Note and Markdown copy checks use their own pasteboards too. Fixtures use synthetic credentials or no key, never a live service or real login item changes.
 
-`input` runs both manual submission and edit / return / retry against loopback. The runner verifies five requests per protocol, including the exact input, instructions and order. A full manual-input run requires the external fixture and a loopback URL. Use `acceptance.py input` to supply both.
+`input` runs both manual submission and edit / return / retry against loopback. The runner verifies five requests per protocol, including the cleaned UTF-8 bytes, instructions and order. The editor and retry checks compare the original bytes separately. A full manual-input run requires the external fixture and a loopback URL. Use `acceptance.py input` to supply both.
 
 ### Launch and settings isolation
 
@@ -107,6 +107,10 @@ The diagnostic requires a Developer ID Release app with the existing app identit
 ### Request and response handling
 
 Both protocols use Foundation to encode the request fields in `ModelRequest.urlRequest()`. The app and its Swift tests have no external package dependencies. Responses sends the preset as `instructions` and sets `store: false`. It uses string `input` for ordinary requests and a message array for conversations or explicit content blocks. Chat Completions puts the instructions first, using `system` for compatible services and `developer` for recognized modern OpenAI models on the official host. Both APIs keep user input out of those instructions.
+
+Keep the source unchanged through capture, revalidation, review and editing. Check the 100,000-byte raw limit even if cleanup would make the text shorter. `NoteInput.hasContent` rejects empty or invisible input before credential lookup. For a rendered result, only a collapsed DOM range can default to the whole result or branch. An unmapped or blank selection requires a new selection.
+
+`NoteInput.modelText` prepares user fields before request encoding. It preserves internal spacing, Unicode joiners in emoji and multilingual text, and literal whitespace in fenced code. Clean follow-up attachments and questions individually before escaping them. Keep the preset instructions and previous assistant messages byte-identical. Use the transmitted text for the local key, reserved marker detection, document threshold and cache block offsets. The `transport` fixture checks automatic capture and retry, rejects non-text ranges, and repeats a question with extra whitespace and invisible characters without another POST.
 
 For both APIs, optional prefix sharing builds the translation, explanation and summary table from the bundled localized rules. The single-turn instruction appears once. Only the final task selector changes. The default minimum of 4,096 UTF-8 bytes limits overhead. Shorter documents require a second opt-in. Edited prompts, custom presets, Assistant and case- or width-insensitive matches for the reserved marker use ordinary requests.
 

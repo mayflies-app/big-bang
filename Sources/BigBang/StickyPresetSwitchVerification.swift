@@ -1498,6 +1498,12 @@ extension StickyPresetSwitchVerification {
             _ = await waitFor { note.model.draft == " \n\t" }
             note.model.submit?()
             checks["whitespaceIsRejected"] = !note.model.canSubmit && keyReads == 0 && requests.isEmpty
+            let noise = " \u{200B}\u{FEFF}\n"
+            editor.insertText(noise, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            let noiseEntered = await waitFor { note.model.draft == noise }
+            note.model.submit?()
+            checks["invisibleOnlyInputIsRejected"] = noiseEntered && !note.model.canSubmit &&
+                note.model.draft == noise && keyReads == 0 && requests.isEmpty
             editor.insertText("", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
             editor.setMarkedText("中文", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: 0, length: 0))
             note.setLanguage(to: .english)
@@ -1688,19 +1694,24 @@ extension StickyPresetSwitchVerification {
                 notes.append(streamed)
                 streamed.configureProcessing(configuration: { localConfiguration }, readKey: { "fixture-key" })
                 streamed.showWindow(nil)
-                streamed.model.draft = "手动输入🙂\n loopback text "
+                let rawInput = " \n手动输\u{200B}入🙂\n \n\n loopback text \n"
+                streamed.model.draft = rawInput
                 streamed.model.submit?()
                 checks[mode.rawValue + ".manualInputCompletesRealStream"] = await waitFor {
-                    !streamed.model.running && streamed.model.output == "你好 🌍\n流式完成" && streamed.model.error == nil
+                    !streamed.model.running && streamed.model.output == "你好 🌍\n流式完成" && streamed.model.error == nil &&
+                        streamed.model.source.utf8.elementsEqual(rawInput.utf8)
                 }
                 streamed.model.retry?()
                 checks[mode.rawValue + ".retryKeepsManualSource"] = await waitFor {
                     !streamed.model.running && streamed.model.output == "你好 🌍\n流式完成" &&
-                        streamed.model.source == "手动输入🙂\n loopback text "
+                        streamed.model.source.utf8.elementsEqual(rawInput.utf8)
                 }
                 checks[mode.rawValue + ".completedStreamReturnsToEditor"] = await press(in: streamed.window, identifier: "sticky.arrow.uturn.backward")
                 guard await waitFor({ input(in: streamed.hostingView) != nil }), let returned = input(in: streamed.hostingView) else {
                     throw AppError.literal("Missing loopback input editor")
+                }
+                checks[mode.rawValue + ".editRestoresUncleanedInput"] = await waitFor {
+                    returned.string.utf8.elementsEqual(rawInput.utf8) && streamed.model.draft.utf8.elementsEqual(rawInput.utf8)
                 }
                 returned.insertText("cancel", replacementRange: NSRange(location: 0, length: returned.string.utf16.count))
                 _ = await waitFor { streamed.model.draft == "cancel" }
@@ -1715,13 +1726,15 @@ extension StickyPresetSwitchVerification {
                     !streamed.model.running && streamed.model.output.isEmpty && streamed.model.error == nil &&
                     streamed.model.source == "cancel" && streamed.model.draft == "cancel"
                 guard let replacement = input(in: streamed.hostingView) else { throw AppError.literal("Missing replacement editor") }
-                replacement.insertText("preset-switch-input", replacementRange: NSRange(location: 0, length: replacement.string.utf16.count))
-                _ = await waitFor { streamed.model.draft == "preset-switch-input" }
+                let rawReplacement = "  preset-\u{200B}switch-input \n"
+                replacement.insertText(rawReplacement, replacementRange: NSRange(location: 0, length: replacement.string.utf16.count))
+                _ = await waitFor { streamed.model.draft == rawReplacement }
                 localConfiguration.presets[0].prompt = "fixture-preset-B"
                 checks[mode.rawValue + ".editResubmitsThroughNativeKeyboard"] = sendInputKey(to: streamed.window)
                 checks[mode.rawValue + ".editReplacementStreamUsesNewInputAndPrompt"] = await waitFor {
                     !streamed.model.running && streamed.model.output == "B first\nB complete" &&
-                        streamed.model.source == "preset-switch-input" && streamed.model.preset.id == a.id && streamed.model.error == nil
+                        streamed.model.source.utf8.elementsEqual(rawReplacement.utf8) &&
+                        streamed.model.preset.id == a.id && streamed.model.error == nil
                 }
                 streamed.window?.close()
             }

@@ -282,7 +282,7 @@
 "selection.focusChanged" = "文本焦点已改变，请重新选中文本并运行预设。";
 "selection.invalidMetadata" = "编辑器提供的复制元数据无效或矛盾，请重新选择并复制。";
 "selection.notText" = "选择的内容不是文本，或复制尚未完成。";
-"selection.noteEmpty" = "当前便签没有选中的文本。";
+"selection.noteEmpty" = "选区里没有可用文字，请重新选择。";
 "selection.password" = "密码输入框中的文本不会被读取。";
 "selection.permission" = "请先在系统设置 → 隐私与安全性 → 辅助功能中允许大爆炸，然后重新运行预设。";
 "selection.releaseShortcut" = "请松开按键后重试，以便复制选中文本。";

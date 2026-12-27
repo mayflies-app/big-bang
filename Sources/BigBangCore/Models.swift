@@ -258,6 +258,8 @@ public struct ModelRequest {
     }
 
     public let text: String
+    /// The single user message for this request, also used to determine cache eligibility.
+    public let modelText: String
     public let instructions: String
     public let configuration: Configuration
     public let apiKey: String
@@ -269,11 +271,13 @@ public struct ModelRequest {
         var requestConfiguration = configuration
         requestConfiguration.model = preset.effectiveModel(in: configuration)
         if preset.customReasoning { requestConfiguration.reasoning = preset.reasoning }
-        self.init(text: text, instructions: preset.prompt, configuration: requestConfiguration, apiKey: apiKey)
-        // Only a verified snapshot may introduce assistant messages or cache boundaries.
-        if let followUp, followUp.preset.id == preset.id,
-           followUp.preset.prompt.utf8.elementsEqual(preset.prompt.utf8), followUp.text.utf8.elementsEqual(text.utf8) {
-            self.followUp = followUp
+        let snapshot = followUp.flatMap { $0.text.utf8.elementsEqual(text.utf8) ? $0 : nil }
+        self.init(text: text, instructions: preset.prompt, configuration: requestConfiguration,
+                  apiKey: apiKey, snapshot: snapshot)
+        // Only a verified snapshot with its original preset may introduce assistant messages.
+        if let snapshot, snapshot.preset.id == preset.id,
+           snapshot.preset.prompt.utf8.elementsEqual(preset.prompt.utf8) {
+            self.followUp = snapshot
         }
         if let kind = preset.builtIn,
            Preset.defaults(for: configuration.language).contains(where: {
@@ -284,7 +288,15 @@ public struct ModelRequest {
     }
 
     public init(text: String, instructions: String, configuration: Configuration, apiKey: String) {
-        self.text = text; self.instructions = instructions; self.configuration = configuration; self.apiKey = apiKey
+        self.init(text: text, instructions: instructions, configuration: configuration, apiKey: apiKey, snapshot: nil)
+    }
+
+    private init(text: String, instructions: String, configuration: Configuration, apiKey: String, snapshot: FollowUpInput?) {
+        self.text = text
+        modelText = snapshot?.modelText ?? (text.utf8.count <= NoteInput.maximumInputBytes ? NoteInput.modelText(text) : "")
+        self.instructions = instructions
+        self.configuration = configuration
+        self.apiKey = apiKey
     }
 }
 

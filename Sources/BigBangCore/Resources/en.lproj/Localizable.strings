@@ -282,7 +282,7 @@
 "selection.focusChanged" = "Text focus changed. Select the text and run the preset again.";
 "selection.invalidMetadata" = "The editor's copy metadata is invalid or inconsistent. Select and copy the text again.";
 "selection.notText" = "The selection is not text, or copying has not finished.";
-"selection.noteEmpty" = "No text is selected in this note.";
+"selection.noteEmpty" = "No usable text selected. Select another passage.";
 "selection.password" = "Text in password fields will not be read.";
 "selection.permission" = "Allow Big Bang in System Settings → Privacy & Security → Accessibility, then run the preset again.";
 "selection.releaseShortcut" = "Release any held keys, then try copying the selected text again.";

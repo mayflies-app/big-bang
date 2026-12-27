@@ -15,10 +15,10 @@ extension ModelRequest {
     private static let longTextBytes = 4096
 
     public var sharedDocumentTask: String? {
-        guard configuration.sharedDocumentPrefix,
+        guard configuration.sharedDocumentPrefix, !modelText.isEmpty,
               let task = defaultTask, Self.documentTasks.contains(where: { $0.kind == task }),
-              configuration.includeShortText || text.utf8.count >= Self.longTextBytes,
-              text.range(of: Self.documentMarker, options: [.caseInsensitive, .widthInsensitive]) == nil
+              configuration.includeShortText || modelText.utf8.count >= Self.longTextBytes,
+              modelText.range(of: Self.documentMarker, options: [.caseInsensitive, .widthInsensitive]) == nil
         else { return nil }
         return task.rawValue
     }
@@ -52,6 +52,7 @@ extension ModelRequest {
     /// The preset is privileged instruction text. Never substitute the selection into it.
     public func urlRequest() throws -> URLRequest {
         try Self.validateAPIKey(apiKey)
+        try validateInput()
         let endpoint = try APIEndpoint(configuration.apiBaseURL)
         guard let url = URL(string: endpoint.normalizedURL + configuration.apiMode.route) else {
             throw URLError(.badURL)
@@ -72,13 +73,13 @@ extension ModelRequest {
         let effort = configuration.reasoningEffort
         let task = sharedDocumentTask
         let rules = task == nil ? instructions : documentInstructions
-        let userText = task.map { text + "\n\(Self.documentMarker)=\($0)" } ?? text
+        let userText = task.map { modelText + "\n\(Self.documentMarker)=\($0)" } ?? modelText
         var body: [String: Any] = ["model": model, "stream": configuration.streaming]
         // Only a verified follow-up can introduce assistant messages. Its flat snapshot
         // remains ordinary user text if a different preset processes the same note.
         var messages: [[String: Any]] = followUp?.messages ?? [["role": "user", "content": userText]]
         if includeMetadata, configuration.sharedDocumentPrefix, configuration.usesOfficialOpenAIAPI,
-           let root = task == nil ? followUp?.materialPrefixBytes : text.utf8.count {
+           let root = task == nil ? followUp?.materialPrefixBytes : modelText.utf8.count {
             addCacheHints(to: &messages, body: &body, root: root, model: model)
         }
 

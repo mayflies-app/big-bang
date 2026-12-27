@@ -487,7 +487,7 @@ private struct FollowUpComposer: View {
                     }
                 }
                 .buttonStyle(.borderedProminent).fixedSize()
-                .disabled(model.reading.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!NoteInput.hasContent(model.reading.question))
                 .accessibilityLabel(tr(.readingSend)).help(tr(.inputSubmitHint))
                 .accessibilityIdentifier("reading.send")
             }

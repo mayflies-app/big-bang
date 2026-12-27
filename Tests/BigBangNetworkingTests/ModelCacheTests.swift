@@ -117,10 +117,13 @@ import BigBangTestSupport
         XCTAssertThrowsError(try cache.begin(request("  "), note: a))
     }
 
-    func testExactBytesAndGenerationSettings() async throws {
+    func testCleanedBytesAndGenerationSettings() async throws {
         let cache = ModelCache(), id = UUID()
         cache.complete(try cache.begin(request("é"), note: id), output: "ok")
-        for other in [request("e\u{301}"), request("é "), request("é", prompt: "Other"),
+        for same in ["é ", "\r\n\u{FEFF}é\u{200B} \n"] {
+            XCTAssertEqual(try cache.begin(request(same), note: id).result, "ok")
+        }
+        for other in [request("e\u{301}"), request("é", prompt: "Other"),
                       request("é", key: "changed"), request("é") { $0.model = "other" },
                       request("é") { $0.apiBaseURL = "https://example.org" },
                       request("é") { $0.apiMode = .chatCompletions },
@@ -128,6 +131,8 @@ import BigBangTestSupport
             XCTAssertNil(try cache.begin(other, note: id).result)
         }
         XCTAssertEqual(try cache.begin(request("é"), note: id).result, "ok")
+        cache.complete(try cache.begin(request("\tB\tC\n1\t2\t"), note: id), output: "three columns")
+        XCTAssertNil(try cache.begin(request("B\tC\n1\t2"), note: id).result)
     }
 
     func testSharedPrefixesDoNotMixTasksQuestionsOrEffectiveModels() async throws {

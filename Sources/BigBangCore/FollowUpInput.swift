@@ -23,6 +23,8 @@ public struct FollowUpInput {
     public let history: [Turn]
     /// A flat, bounded snapshot for exact retry, editing and other presets.
     public let text: String
+    /// The same fields encoded for a single user message when switching presets.
+    let modelText: String
     public let preset: Preset
     /// The initial user message contains the material once. Later turns append
     /// role-separated messages, reusing the previous strings byte for byte.
@@ -72,7 +74,25 @@ public struct FollowUpInput {
     private init(question: String, attachments: [Attachment], history: [Turn],
                  prefix: [[String: String]], preset: Preset) throws {
         guard question.utf8.count <= NoteInput.maximumInputBytes else { throw AppError(.inputTooLarge) }
-        guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.followUpEmpty) }
+        let cleaned = NoteInput.modelText(question)
+        guard !cleaned.isEmpty else { throw AppError(.followUpEmpty) }
+        text = try Self.encode(attachments, history, question).text
+        // Clean individual fields before JSON escaping. Never reinterpret pasted
+        // JSON, change assistant bytes or rebuild previously sent messages.
+        let material = attachments.map { Attachment(field: $0.field, text: NoteInput.modelText($0.text)) }
+        let turns = history.map { Turn(question: NoteInput.modelText($0.question), answer: $0.answer) }
+        let payload = try Self.encode(material, turns, cleaned)
+        modelText = payload.text
+        materialPrefixBytes = payload.prefixBytes
+        messages = prefix + [["role": "user", "content": payload.user]]
+        self.question = question
+        self.attachments = attachments
+        self.history = history
+        self.preset = preset
+    }
+
+    private static func encode(_ attachments: [Attachment], _ history: [Turn], _ question: String) throws
+        -> (text: String, prefixBytes: Int, user: String) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
         var data = Data("{".utf8)
@@ -81,7 +101,7 @@ public struct FollowUpInput {
             data.append(try encoder.encode(attachment.text))
             data.append(contentsOf: ",".utf8)
         }
-        materialPrefixBytes = data.count - 1
+        let prefixBytes = data.count - 1
         if !history.isEmpty {
             data.append(contentsOf: "\"history\":".utf8)
             data.append(try encoder.encode(history))
@@ -92,19 +112,15 @@ public struct FollowUpInput {
         data.append(try encoder.encode(question))
         data.append(contentsOf: "}".utf8)
         guard data.count <= NoteInput.maximumInputBytes else { throw AppError(.inputTooLarge) }
-        text = String(decoding: data, as: UTF8.self)
+        let text = String(decoding: data, as: UTF8.self)
         let user = history.isEmpty ? text : "{" + String(decoding: data[questionStart...], as: UTF8.self)
-        messages = prefix + [["role": "user", "content": user]]
-        self.question = question
-        self.attachments = attachments
-        self.history = history
-        self.preset = preset
+        return (text, prefixBytes, user)
     }
 
     public static func validatedMaterial(_ text: String?) throws -> String {
         guard let text else { throw AppError(.selectionNoteEmpty) }
         guard text.utf8.count <= NoteInput.maximumInputBytes else { throw AppError(.inputTooLarge) }
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.selectionNoteEmpty) }
+        guard NoteInput.hasContent(text) else { throw AppError(.selectionNoteEmpty) }
         return text
     }
 }

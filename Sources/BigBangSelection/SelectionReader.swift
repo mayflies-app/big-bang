@@ -179,7 +179,7 @@ typealias ClipboardSnapshot = [[ClipboardRepresentation]]
     }
 
     private static func checked(_ text: String) throws -> String {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.selectionEmpty) }
+        guard NoteInput.hasContent(text) else { throw AppError(.selectionEmpty) }
         guard text.utf8.count <= SelectionCapture.maximumInputBytes else { throw AppError(.selectionTooLarge) }
         return text
     }

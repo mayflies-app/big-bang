@@ -122,8 +122,12 @@ extension ModelRequest {
     public func validateForSending() throws {
         try configuration.validate()
         try ModelRequest.validateAPIKey(apiKey)
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.selectionEmpty) }
-        guard text.utf8.count <= NoteInput.maximumInputBytes else { throw AppError(.inputTooLarge) }
+        try validateInput()
         guard !configuration.requiresAPIKey || !apiKey.isEmpty else { throw AppError(.apiKeyRequired) }
+    }
+
+    func validateInput() throws {
+        guard text.utf8.count <= NoteInput.maximumInputBytes else { throw AppError(.inputTooLarge) }
+        guard !modelText.isEmpty else { throw AppError(.selectionEmpty) }
     }
 }

@@ -471,7 +471,7 @@ import UniformTypeIdentifiers
         case .success(.review(let text)):
             draft(text, hint: .inputReviewClipboard)
         case .success(.automatic(let text)):
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            guard NoteInput.hasContent(text) else {
                 draft()
                 return sticky
             }

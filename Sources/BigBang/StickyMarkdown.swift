@@ -282,12 +282,20 @@ struct StickyMarkdownView: NSViewRepresentable {
     }
     /// Read live DOM selection for hotkeys rather than relying on delayed IPC messages.
     func selectionSnapshot() async throws -> String {
+        try await documentSelection().text
+    }
+
+    /// An unmapped range (e.g. only an image) also yields an empty string.
+    /// Check the DOM range in the same evaluation before defaulting to all text.
+    func documentSelection() async throws -> (text: String, collapsed: Bool) {
         guard ready, !disposed else { throw AppError(.readingNotReady) }
-        guard let selection = try await evaluate("window.sticky.selection()") as? [String: Any],
+        let snapshot = "({...window.sticky.selection(), collapsed: window.getSelection().isCollapsed})"
+        guard let selection = try await evaluate(snapshot) as? [String: Any],
               !disposed, ready, let incoming = selection["revision"] as? Int,
               incoming >= firstSelectionRevision, incoming == renderedRevision || incoming == revision,
-              let text = selection["text"] as? String else { throw AppError(.readingNotReady) }
-        return text
+              let text = selection["text"] as? String,
+              let collapsed = selection["collapsed"] as? Bool else { throw AppError(.readingNotReady) }
+        return (text, collapsed)
     }
     fileprivate func receive(_ message: WKScriptMessage) {
         guard !disposed, message.frameInfo.isMainFrame,

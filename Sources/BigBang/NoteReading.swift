@@ -332,7 +332,7 @@ extension StickyWindow {
             guard let self else { return }
             defer { self.queryingResultSelection = false }
             guard let view, revision == self.model.reading.revision else { return }
-            let selection = try? await view.selectionSnapshot()
+            let selection = try? await view.documentSelection()
             guard self.window?.isVisible == true, view.window === self.window,
                   revision == self.model.reading.revision, self.model.hasCompleteResult,
                   !self.model.reading.asking, !self.model.awaitingInput else { return }
@@ -341,7 +341,12 @@ extension StickyWindow {
                 self.model.reading.problem = AppError(.readingNotReady)
                 return
             }
-            action(self, selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : selection)
+            // Only an absent range may default to the entire result or branch.
+            if !selection.collapsed && !NoteInput.hasContent(selection.text) {
+                self.model.reading.problem = AppError(.selectionNoteEmpty)
+                return
+            }
+            action(self, selection.collapsed ? nil : selection.text)
         }
     }
 }

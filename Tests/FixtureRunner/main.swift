@@ -102,8 +102,9 @@ do {
             }
             // The first request is stopped by editing, followed by submit, retry,
             // edit during streaming and a keyboard submission with a new prompt.
-            let text = "手动输入🙂\n loopback text "
-            let expected = ["preset-switch-input", text, text, "cancel", "preset-switch-input"]
+            // Assert wire bytes independently of the app's cleanup implementation.
+            let cleaned = "手动输入🙂\n\n loopback text"
+            let expected = ["preset-switch-input", cleaned, cleaned, "cancel", "preset-switch-input"]
             var recorded = ["manualInput.expectedHTTPCount": requests.count == modes.count * expected.count]
             for (name, route) in modes {
                 let posts = requests.filter { $0.path.hasSuffix(route) }
