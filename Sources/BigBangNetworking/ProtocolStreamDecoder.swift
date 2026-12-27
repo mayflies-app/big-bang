@@ -15,25 +15,38 @@ public struct ModelUsage: Sendable, Equatable {
 
 // Usage is optional. Ignore malformed counters without dropping a valid answer.
 // Bound provider-supplied counts before accumulating them across requests.
-private struct Usage: Decodable {
-    let value: ModelUsage?
+private extension ModelUsage {
     private enum Key: String, CodingKey {
         case input_tokens, input_tokens_details, output_tokens
-        case prompt_tokens, prompt_tokens_details, completion_tokens, prompt_cache_hit_tokens, cached_tokens
+        case prompt_tokens, prompt_tokens_details, completion_tokens, cached_tokens
+        case prompt_cache_hit_tokens, prompt_cache_miss_tokens
     }
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: Key.self)
-        let chat = fields.contains(.prompt_tokens)
-        guard let input = try? fields.decode(UInt32.self, forKey: chat ? .prompt_tokens : .input_tokens) else {
-            value = nil
-            return
-        }
+    static func decode<K>(in payload: KeyedDecodingContainer<K>, forKey key: K, mode: APIMode) -> ModelUsage? {
+        guard let fields = try? payload.nestedContainer(keyedBy: Key.self, forKey: key) else { return nil }
+        // Gateways can expose both field families. Keep the details and the total
+        // together, preferring the current protocol's valid input count.
+        let prompt = try? fields.decode(UInt32.self, forKey: .prompt_tokens)
+        let response = try? fields.decode(UInt32.self, forKey: .input_tokens)
+        let chat = prompt != nil && (mode == .chatCompletions || response == nil)
+        guard let input = chat ? prompt : response else { return nil }
         let details = try? fields.nestedContainer(keyedBy: Key.self, forKey: chat ? .prompt_tokens_details : .input_tokens_details)
-        let cached = (try? fields.decode(UInt32.self, forKey: .prompt_cache_hit_tokens))
-            ?? (try? details?.decode(UInt32.self, forKey: .cached_tokens))
         let output = try? fields.decode(UInt32.self, forKey: chat ? .completion_tokens : .output_tokens)
-        value = ModelUsage(inputTokens: Int(input), cachedTokens: cached.flatMap { $0 <= input ? Int($0) : nil },
-                           outputTokens: output.map { Int($0) })
+        var readings = Set<UInt32>()
+        if let nested = try? details?.decode(UInt32.self, forKey: .cached_tokens), nested <= input {
+            readings.insert(nested)
+        }
+        if chat {
+            // DeepSeek defines prompt_tokens as hits + misses. Ignore individual
+            // out-of-range counters. Conflicting valid readings are unmeasured.
+            if let hits = try? fields.decode(UInt32.self, forKey: .prompt_cache_hit_tokens), hits <= input {
+                readings.insert(hits)
+            }
+            if let misses = try? fields.decode(UInt32.self, forKey: .prompt_cache_miss_tokens), misses <= input {
+                readings.insert(input - misses)
+            }
+        }
+        return ModelUsage(inputTokens: Int(input), cachedTokens: readings.count == 1 ? readings.first.map(Int.init) : nil,
+                          outputTokens: output.map(Int.init))
     }
 }
 
@@ -103,7 +116,7 @@ enum ProtocolStreamDecoder {
                 if let status = try response.decodeIfPresent(String.self, forKey: .status), status != "completed" {
                     throw ModelProtocolFailure.failed
                 }
-                usage = try? response.decode(Usage.self, forKey: .usage).value
+                usage = ModelUsage.decode(in: response, forKey: .usage, mode: .responses)
                 events = [.completed]
             case "error": throw ProviderFailure(from: decoder)
             default: events = []
@@ -141,7 +154,7 @@ enum ProtocolStreamDecoder {
             guard !updates.isEmpty else { throw ModelProtocolFailure.failed }
             switch status {
             case "completed":
-                usage = try? body.decode(Usage.self, forKey: .usage).value
+                usage = ModelUsage.decode(in: body, forKey: .usage, mode: .responses)
                 updates.append(.completed)
             case "incomplete", "failed":
                 updates.append(.failed(AppError(failure?.key ?? .apiOutputLimit)))
@@ -185,7 +198,7 @@ enum ProtocolStreamDecoder {
         init(from decoder: Decoder) throws {
             let event = try decoder.container(keyedBy: Key.self)
             if let failure = try event.decodeIfPresent(ProviderFailure.self, forKey: .error) { throw failure }
-            usage = try? event.decodeIfPresent(Usage.self, forKey: .usage)?.value
+            usage = ModelUsage.decode(in: event, forKey: .usage, mode: .chatCompletions)
             choices = try event.decode([Choice].self, forKey: .choices)
         }
         struct Choice: Decodable {

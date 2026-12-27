@@ -286,6 +286,7 @@ extension L10n {
         case statusRestoringClipboard = "status.restoringClipboard"
         case statusStopped = "status.stopped"
 
+        case usageAllTime = "usage.allTime"
         case usageCachedTokens = "usage.cachedTokens"
         case usageCombined = "usage.combined"
         case usageDetail = "usage.detail"
@@ -294,10 +295,13 @@ extension L10n {
         case usageHitRate = "usage.hitRate"
         case usageInputTokens = "usage.inputTokens"
         case usageLocalHits = "usage.localHits"
+        case usageMeasuredInput = "usage.measuredInput"
         case usageMilliseconds = "usage.milliseconds"
         case usageOutputTokens = "usage.outputTokens"
+        case usagePeriod = "usage.period"
         case usageRequests = "usage.requests"
         case usageReset = "usage.reset"
+        case usageSession = "usage.session"
         case usageTitle = "usage.title"
 
         case validationAPIKey = "validation.apiKey"

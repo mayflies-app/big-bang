@@ -1024,6 +1024,7 @@ typealias SettingsPalette = MacAppSettingsPalette
     let palette: SettingsPalette
     @ObservedObject private var cache = ModelCache.shared
     @FocusState private var resetFocused: Bool
+    @State private var sessionOnly = false
 
     init(language: AppLanguage, palette: SettingsPalette) {
         self.language = language
@@ -1033,10 +1034,16 @@ typealias SettingsPalette = MacAppSettingsPalette
     private func tr(_ key: L10n.Key) -> String { L10n.string(key, language: language) }
 
     var body: some View {
-        let stats = cache.statistics
+        let stats = sessionOnly ? cache.sessionStatistics : cache.statistics
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(tr(.usageTitle)).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Picker(tr(.usagePeriod), selection: $sessionOnly) {
+                    Text(tr(.usageAllTime)).tag(false)
+                    Text(tr(.usageSession)).tag(true)
+                }
+                .labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
+                .accessibilityIdentifier("settings.cache.period")
                 Spacer()
                 Button(tr(.usageReset)) { cache.reset() }
                     .buttonStyle(SettingsButtonStyle(palette: palette, focused: resetFocused))
@@ -1050,15 +1057,15 @@ typealias SettingsPalette = MacAppSettingsPalette
                 }
                 GridRow {
                     metric(.usageRequests, stats.completedRequests.formatted(), "completedRequests")
-                        .gridCellColumns(2)
+                    metric(.usageHitRate, stats.hitRate?.formatted(.percent.precision(.fractionLength(1))), "hitRate")
                 }
                 GridRow {
                     metric(.usageInputTokens, stats.inputTokens?.formatted(), "inputTokens")
                     metric(.usageOutputTokens, stats.outputTokens?.formatted(), "outputTokens")
                 }
                 GridRow {
+                    metric(.usageMeasuredInput, stats.cachedTokens == nil ? nil : stats.measuredInput.formatted(), "measuredInput")
                     metric(.usageCachedTokens, stats.cachedTokens?.formatted(), "cachedTokens")
-                    metric(.usageHitRate, stats.hitRate?.formatted(.percent.precision(.fractionLength(1))), "hitRate")
                 }
                 GridRow {
                     metric(.usageFirstText, stats.averageFirstTextMS.map { L10n.format(.usageMilliseconds, $0.formatted(), language: language) }, "firstText")
@@ -1078,7 +1085,10 @@ typealias SettingsPalette = MacAppSettingsPalette
             Text(value ?? "—").monospacedDigit()
         }
         .font(.system(size: 12))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel(tr(label))
+        .accessibilityValue(value ?? "—")
         .accessibilityIdentifier("settings.cache." + identifier)
     }
 }

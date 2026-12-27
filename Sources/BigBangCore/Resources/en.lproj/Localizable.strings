@@ -309,18 +309,22 @@
 "status.stopped" = "Stopped";
 
 /* usage */
+"usage.allTime" = "All Time";
 "usage.cachedTokens" = "Cached input tokens";
 "usage.combined" = "Requests combined";
-"usage.detail" = "Totals are saved on this Mac across launches until you reset them. The server hit rate is the share of input tokens served from cache, for requests with cache data. A dash means no data.";
+"usage.detail" = "Totals stay on this Mac until reset. The server rate divides cached tokens by input tokens with cache data. A dash means no data.";
 "usage.duration" = "Avg. request time";
 "usage.firstText" = "Avg. time to first text";
 "usage.hitRate" = "Server cache hit rate";
 "usage.inputTokens" = "Input tokens";
 "usage.localHits" = "Local cache hits";
+"usage.measuredInput" = "Input with cache data";
 "usage.milliseconds" = "%@ ms";
 "usage.outputTokens" = "Output tokens";
+"usage.period" = "Statistics Period";
 "usage.requests" = "Successful API requests";
-"usage.reset" = "Clear Local Cache and Reset Stats";
+"usage.reset" = "Clear Cache and Reset All Stats";
+"usage.session" = "This Session";
 "usage.title" = "Usage Statistics";
 
 /* validation */

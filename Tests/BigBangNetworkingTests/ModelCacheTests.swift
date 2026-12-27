@@ -29,6 +29,9 @@ import BigBangCore
         XCTAssertEqual(restored.statistics.localHits, 1)
         XCTAssertEqual(restored.statistics.outputTokens, 7)
         XCTAssertEqual(restored.statistics.cachedTokens, 80)
+        XCTAssertEqual(restored.sessionStatistics.localHits, 0)
+        XCTAssertEqual(restored.sessionStatistics.completedRequests, 0)
+        XCTAssertNil(restored.sessionStatistics.hitRate)
         let next = try restored.begin(request(), note: note)
         XCTAssertNil(next.result)
         restored.invalidate()
@@ -40,6 +43,10 @@ import BigBangCore
         XCTAssertEqual(restored.statistics.hitRate, 0.2)
         XCTAssertEqual(restored.statistics.averageFirstTextMS, 60)
         XCTAssertEqual(restored.statistics.averageDurationMS, 200)
+        XCTAssertEqual(restored.sessionStatistics.completedRequests, 1)
+        XCTAssertEqual(restored.sessionStatistics.averageDurationMS, 300)
+        XCTAssertEqual(restored.sessionStatistics.measuredInput, 300)
+        XCTAssertEqual(restored.sessionStatistics.hitRate, 0)
 
         let domain = try XCTUnwrap(defaults.persistentDomain(forName: suite))
         XCTAssertEqual(domain.count, 1)
@@ -48,6 +55,8 @@ import BigBangCore
         let pending = try restored.begin(request(), note: note, refresh: true)
         restored.reset()
         restored.complete(pending, output: "late")
+        XCTAssertEqual(restored.sessionStatistics.completedRequests, 0)
+        XCTAssertNil(restored.sessionStatistics.hitRate)
         let afterReset = ModelCache()
         afterReset.enableStatisticsPersistence(in: defaults)
         XCTAssertEqual(afterReset.statistics.completedRequests, 0)
@@ -67,8 +76,11 @@ import BigBangCore
         let key = try XCTUnwrap(domain.keys.first)
         let data = try XCTUnwrap(defaults.data(forKey: key))
         var values = try JSONDecoder().decode([String: Int].self, from: data)
+        var unpaired = values
+        unpaired["inputTokens"] = 100
+        unpaired["measuredInput"] = 100
         values["completedRequests"] = Int.max
-        for invalid in [Data(), try JSONEncoder().encode(values)] {
+        for invalid in [Data(), try JSONEncoder().encode(values), try JSONEncoder().encode(unpaired)] {
             defaults.set(invalid, forKey: key)
             let restored = ModelCache()
             restored.enableStatisticsPersistence(in: defaults)
@@ -171,6 +183,9 @@ import BigBangCore
         XCTAssertEqual(cache.statistics.inputTokens, 200)
         XCTAssertEqual(cache.statistics.outputTokens, 10)
         XCTAssertEqual(cache.statistics.cachedTokens, 80)
+        XCTAssertEqual(cache.statistics.measuredInput, 100)
         XCTAssertEqual(cache.statistics.hitRate, 0.8)
+        XCTAssertEqual(cache.sessionStatistics.localHits, 1)
+        XCTAssertEqual(cache.sessionStatistics.hitRate, 0.8)
     }
 }

@@ -127,6 +127,12 @@ extension AppDelegate {
             rejectControl("Controlled localization checks require the common native test runner"); return
         }
         guard let defaults = UserDefaults(suiteName: suiteName) else { NSApp.terminate(nil); return }
+        // Exercise the period switch with saved aggregate counts, without a request or a real user domain.
+        let savedUsage = ["localHits": 6, "coalescedRequests": 4, "completedRequests": 42,
+                          "inputTokens": 25_000, "measuredInput": 20_000, "cachedTokens": 5_000,
+                          "outputTokens": 2_250, "firstText": 17_640, "firstTextCount": 42, "duration": 136_500]
+        defaults.set(try? JSONEncoder().encode(savedUsage), forKey: "usageStatistics.v1")
+        ModelCache.shared.enableStatisticsPersistence(in: defaults)
         let isolatedStore = SettingsStore(defaults: defaults)
         let firstLaunchLanguage = isolatedStore.configuration.language
         var recoveryChecks = ["firstLaunchNeedsNoRecovery": !isolatedStore.needsRecovery]
@@ -204,7 +210,7 @@ extension AppDelegate {
         }
         func staticText(_ identifier: String = "app.version") -> String? {
             guard let element = accessibilityElement(in: preview, identifier: identifier) else { return nil }
-            for attribute in ["accessibilityValue", "accessibilityLabel"] {
+            for attribute in ["accessibilityValue", "accessibilityValueDescription", "accessibilityLabel"] {
                 let selector = NSSelectorFromString(attribute)
                 if element.object.responds(to: selector),
                    let value = element.object.perform(selector)?.takeUnretainedValue() as? String, !value.isEmpty {
@@ -215,6 +221,15 @@ extension AppDelegate {
         }
         func press(_ identifier: String) -> Bool {
             accessibilityElement(in: preview, identifier: identifier)?.accessibilityPerformPress() == true
+        }
+        func chooseStatisticsPeriod(_ index: Int) {
+            let children = NSSelectorFromString("accessibilityChildren")
+            guard let group = accessibilityElement(in: preview, identifier: "settings.cache.period")?.object,
+                  group.responds(to: children),
+                  let segments = group.perform(children)?.takeUnretainedValue() as? [NSObject],
+                  segments.indices.contains(index) else { return }
+            // NSAccessibilitySegment can return false after switching. Check the displayed counters.
+            _ = NativeAccessibleElement(object: segments[index]).accessibilityPerformPress()
         }
         func finish(_ checks: [String: Bool], error: String? = nil, realStatus: String? = nil) {
             var report: [String: Any] = checks
@@ -439,6 +454,8 @@ extension AppDelegate {
             checks["cacheControlsAvailable"] = await waitFor {
                 accessibilityElement(in: preview, identifier: "settings.resultCache") != nil &&
                 accessibilityElement(in: preview, identifier: "settings.cache.hitRate") != nil &&
+                accessibilityElement(in: preview, identifier: "settings.cache.measuredInput") != nil &&
+                accessibilityElement(in: preview, identifier: "settings.cache.period") != nil &&
                 accessibilityElement(in: preview, identifier: "settings.cache.coalescedRequests") != nil &&
                 accessibilityElement(in: preview, identifier: "settings.sharedDocumentPrefix") != nil &&
                 accessibilityElement(in: preview, identifier: "settings.includeStreamUsage") == nil &&
@@ -471,6 +488,22 @@ extension AppDelegate {
             snapshot(preview, name: "settings-connection-en-dark.png", includeFrame: true)
             preview.appearance = NSAppearance(named: .aqua)
             await snapshotCacheSettings("en")
+            let rate = "settings.cache.hitRate"
+            let expectedRate = 0.25.formatted(.percent.precision(.fractionLength(1)))
+            checks["cumulativeRateUsesMeasuredInput"] = staticText(rate) == expectedRate
+            chooseStatisticsPeriod(1)
+            checks["sessionDoesNotInheritTotals"] = await waitFor {
+                staticText(rate) == "—" && staticText("settings.cache.completedRequests") == "0" &&
+                    ModelCache.shared.statistics.completedRequests == 42
+            }
+            chooseStatisticsPeriod(0)
+            checks["switchingPeriodPreservesTotals"] = await waitFor {
+                staticText(rate) == expectedRate && staticText("settings.cache.completedRequests") == "42"
+            }
+            let reset = press("settings.cache.reset")
+            checks["cacheResetAction"] = await waitFor {
+                reset && staticText(rate) == "—" && defaults.data(forKey: "usageStatistics.v1") == nil
+            }
             checks["streamingToggleSavesImmediately"] = press("settings.streaming") && !isolatedStore.configuration.streaming
             _ = press("settings.streaming")
             checks["streamingReenabled"] = isolatedStore.configuration.streaming

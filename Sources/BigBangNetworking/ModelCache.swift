@@ -10,7 +10,7 @@ public struct CacheStatistics: Codable {
     public private(set) var inputTokens: Int?
     public private(set) var outputTokens: Int?
     public private(set) var cachedTokens: Int?
-    private var measuredInput = 0
+    public private(set) var measuredInput = 0
     private var firstText = 0
     private var firstTextCount = 0
     private var duration = 0
@@ -21,11 +21,13 @@ public struct CacheStatistics: Codable {
         return counters.allSatisfy { (0...Int.max / 2).contains($0) } &&
             firstTextCount <= completedRequests && firstText <= duration &&
             (outputTokens ?? 0) >= 0 && (cachedTokens ?? 0) >= 0 &&
+            (measuredInput == 0 || cachedTokens != nil) &&
             (cachedTokens ?? 0) <= measuredInput && measuredInput <= (inputTokens ?? 0)
     }
 
     public var hitRate: Double? {
-        measuredInput > 0 ? Double(cachedTokens ?? 0) / Double(measuredInput) : nil
+        guard let cachedTokens, measuredInput > 0 else { return nil }
+        return Double(cachedTokens) / Double(measuredInput)
     }
     public var averageFirstTextMS: Int? { firstTextCount > 0 ? firstText / firstTextCount : nil }
     public var averageDurationMS: Int? { completedRequests > 0 ? duration / completedRequests : nil }
@@ -58,6 +60,8 @@ public struct CacheStatistics: Codable {
     public static let shared = ModelCache()
     private static let statisticsKey = "usageStatistics.v1"
     private var statisticsDefaults: UserDefaults?
+    /// Both periods update together. Only the cumulative counters go into preferences.
+    public private(set) var sessionStatistics = CacheStatistics()
     @Published public private(set) var statistics = CacheStatistics() {
         didSet {
             guard let defaults = statisticsDefaults else { return }
@@ -69,7 +73,12 @@ public struct CacheStatistics: Codable {
         }
     }
 
-    /// Only normal launches opt in. Native fixtures also use the shared cache and reset it.
+    private func record(_ change: (inout CacheStatistics) -> Void) {
+        change(&sessionStatistics)
+        change(&statistics)
+    }
+
+    /// Only normal launches use standard defaults. Native checks may seed a disposable suite.
     public func enableStatisticsPersistence(in defaults: UserDefaults) {
         guard statisticsDefaults == nil else { return }
         if let data = defaults.data(forKey: Self.statisticsKey),
@@ -140,7 +149,7 @@ public struct CacheStatistics: Codable {
             } else {
                 existing.receivers[note] = receive
                 active[note] = existing
-                statistics.coalescedRequests += 1
+                record { $0.coalescedRequests += 1 }
                 if let prefix = existing.replay, !prefix.isEmpty { receive(.delta(prefix)) }
                 return nil
             }
@@ -207,7 +216,7 @@ public struct CacheStatistics: Codable {
             if !refresh && entry.expires > start {
                 entries.append(entry)
                 result = entry.output
-                statistics.localHits += 1
+                record { $0.localHits += 1 }
             }
         }
         return Lookup(result: result, key: key, generation: generation, statisticsSession: statisticsSession, start: start)
@@ -218,8 +227,9 @@ public struct CacheStatistics: Codable {
                   firstText: ContinuousClock.Instant? = nil) {
         guard lookup.statisticsSession == statisticsSession, lookup.result == nil, output?.isEmpty != true else { return }
         let end = now()
-        statistics.record(usage: usage, first: firstText.map { lookup.start.duration(to: $0) },
-                          elapsed: lookup.start.duration(to: end))
+        let first = firstText.map { lookup.start.duration(to: $0) }
+        let elapsed = lookup.start.duration(to: end)
+        record { $0.record(usage: usage, first: first, elapsed: elapsed) }
         // A slow request from another note must not replace a more recent retry.
         guard lookup.generation == generation, let key = lookup.key, let output, output.utf8.count <= byteLimit,
               !entries.contains(where: { $0.key == key && $0.started > lookup.start }) else { return }
@@ -245,6 +255,7 @@ public struct CacheStatistics: Codable {
     public func reset() {
         invalidate()
         statisticsSession = UUID()
+        sessionStatistics = CacheStatistics()
         statistics = CacheStatistics()
     }
 

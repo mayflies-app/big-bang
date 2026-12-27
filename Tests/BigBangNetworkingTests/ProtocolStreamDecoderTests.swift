@@ -73,6 +73,58 @@ final class ProtocolStreamDecoderTests: XCTestCase {
         """), [])
     }
 
+    func testChatCacheCountersAreValidatedBeforeChoosingAReading() throws {
+        for (fields, expected): (String, Int?) in [
+            (#""prompt_cache_hit_tokens":129,"prompt_tokens_details":{"cached_tokens":64}"#, 64),
+            (#""prompt_cache_hit_tokens":0,"prompt_tokens_details":{"cached_tokens":-1}"#, 0),
+            (#""prompt_cache_miss_tokens":16"#, 112),
+            (#""prompt_cache_miss_tokens":128"#, 0),
+            (#""prompt_cache_miss_tokens":0"#, 128),
+            (#""prompt_cache_miss_tokens":129"#, nil),
+            (#""prompt_cache_hit_tokens":64,"prompt_cache_miss_tokens":129"#, 64),
+            (#""prompt_tokens_details":{"cached_tokens":64},"prompt_cache_miss_tokens":64"#, 64),
+            (#""prompt_cache_hit_tokens":64,"prompt_tokens_details":{"cached_tokens":0}"#, nil),
+            (#""prompt_cache_hit_tokens":64,"prompt_cache_miss_tokens":63"#, nil),
+            (#""prompt_tokens_details":{"cached_tokens":64},"prompt_cache_miss_tokens":0"#, nil),
+            (#""prompt_cache_hit_tokens":-1,"prompt_cache_miss_tokens":4294967296"#, nil),
+            (#""prompt_tokens_details":{"cached_tokens":null}"#, nil)
+        ] {
+            let usage = #"{"prompt_tokens":128,"completion_tokens":5,\#(fields)}"#
+            let sample = ModelUsage(inputTokens: 128, cachedTokens: expected, outputTokens: 5)
+            let body = #"{"choices":[{"index":0,"message":{"content":"ok"},"finish_reason":"stop"}],"usage":\#(usage)}"#
+            var reported: [ModelUsage] = []
+            let events = try ProtocolStreamDecoder.events(fromJSON: Data(body.utf8), mode: .chatCompletions) {
+                reported.append($0)
+            }
+            XCTAssertEqual(events, [.delta("ok"), .completed])
+            XCTAssertEqual(reported, [sample], fields)
+            let tail = #"{"choices":[],"usage":\#(usage)}"#
+            let event = SSEEvent(name: "message", data: Data(tail.utf8))
+            XCTAssertEqual(ProtocolStreamDecoder.trailingChatUsage(event), sample, fields)
+        }
+    }
+
+    func testUsagePrefersTheCurrentProtocolWithoutMixingDifferentTotals() throws {
+        let both = #""input_tokens":60,"input_tokens_details":{"cached_tokens":10},"output_tokens":3,"prompt_tokens":128,"prompt_cache_hit_tokens":64,"completion_tokens":5"#
+        for (fields, response, chat) in [
+            (both, ModelUsage(inputTokens: 60, cachedTokens: 10, outputTokens: 3),
+             ModelUsage(inputTokens: 128, cachedTokens: 64, outputTokens: 5)),
+            (#""prompt_tokens":null,"prompt_cache_miss_tokens":5,"input_tokens":60,"output_tokens":3"#,
+             ModelUsage(inputTokens: 60, cachedTokens: nil, outputTokens: 3),
+             ModelUsage(inputTokens: 60, cachedTokens: nil, outputTokens: 3))
+        ] {
+            let completed = #"{"type":"response.completed","response":{"status":"completed","usage":{\#(fields)}}}"#
+            let stopped = #"{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{\#(fields)}}"#
+            for (mode, json, expected) in [(APIMode.responses, completed, response), (.chatCompletions, stopped, chat)] {
+                var samples: [ModelUsage] = []
+                let event = SSEEvent(name: "message", data: Data(json.utf8))
+                let output = try ProtocolStreamDecoder.events(from: event, mode: mode) { samples.append($0) }
+                XCTAssertEqual(output, [.completed])
+                XCTAssertEqual(samples, [expected])
+            }
+        }
+    }
+
     func testChatOutputLimitPreservesTextInTheTerminalChunk() throws {
         let events = try decode("""
         {"choices":[{"index":0,"delta":{"content":"partial result"},"finish_reason":"length"}]}
