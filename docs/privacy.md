@@ -28,7 +28,7 @@ Markdown parsers, fonts, syntax highlighting, math and diagram rendering are bun
 
 **Follow-up** uses the configured service and global model. The first question sends only the fields you select. Continuing a branch sends that initial material, all questions and answers through the chosen turn, and your new question. Other branches and later turns are excluded. Open **View context** to check the history before sending. Choosing **Current answer only** or a selected passage starts over with that material. Editing a question keeps its earlier context. If the service, model or key changes, review the destination before resending existing context.
 
-**Test Connection** uses the global model, configured endpoint and saved key with a fixed test message. A full-result action sends Markdown to the chosen preset. The selected-result action in More opens a draft, as do Direct Input and Assistant destinations. The new note holds its own input even after the original note closes.
+**Test Connection** uses the global model, configured endpoint and saved key with a fixed test message. A full-result action uses the answer’s Markdown. If the destination has changed, processing that answer or its selected text opens a draft for review. This applies to shortcuts, search and the menu bar too. **More** always opens a draft for a selection, as do Direct Input and Assistant destinations. The new note holds its own input even after the original note closes.
 
 ## Permissions
 

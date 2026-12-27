@@ -144,11 +144,19 @@ import BigBangSelection
         note.model.continueResult?(b.id, false)
         checks["unchangedDestinationProcessesResult"] = child?.1 == first && child?.2 == false
         child = nil
+        note.model.openResult?(b.id)
+        config.presets[0].modelOverride = "edited-while-tab-was-inactive"
+        note.updateConfiguration(config)
+        note.model.openResult?(a.id)
         note.model.editInput?()
         _ = await waitFor { input(in: note.hostingView, identifier: "sticky.input") != nil }
+        checks["editRestoredTabShowsCurrentModel"] = note.model.preset == config.presets[0] &&
+            note.model.reading.modelName == a.modelOverride
         escape()
         checks["cancelKeepsTabs"] = note.window?.isVisible == true && !note.model.awaitingInput &&
-            note.model.reading.saved.count == 1 && note.model.output == first
+            note.model.reading.saved.count == 1 && note.model.output == first && note.model.preset == a
+        config.presets[0] = a
+        note.updateConfiguration(config)
         note.model.editInput?()
         note.model.draft = "Second source"
         note.model.submit?()

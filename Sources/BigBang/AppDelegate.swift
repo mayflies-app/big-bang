@@ -369,7 +369,7 @@ import UniformTypeIdentifiers
         if focusedSticky == nil, let workspacePID { reader.prepare(expectedWorkspacePID: workspacePID) }
         Task { @MainActor [self] in
             do {
-                _ = try await prepareTriggeredSticky(preset, context: context, selection: {
+                _ = try await prepareTriggeredSticky(preset, context: context, sourceNote: focusedSticky, selection: {
                     defer { self.reading = false }
                     if let focusedSticky {
                         guard focusedSticky.window?.isKeyWindow == true, focusedSticky.model.reading.revision == focusedResult else {
@@ -417,7 +417,7 @@ import UniformTypeIdentifiers
         return sticky
     }
     /// Show the note while the AX worker runs, preserving the source application's keyboard focus.
-    func prepareTriggeredSticky(_ preset: Preset, context: TriggerContext,
+    func prepareTriggeredSticky(_ preset: Preset, context: TriggerContext, sourceNote: StickyWindow? = nil,
                                         selection: @escaping @MainActor () async throws -> SelectionCapture,
                                         readKey: @escaping () throws -> String,
                                         readAutomaticKey: @escaping @MainActor () async throws -> String,
@@ -447,6 +447,15 @@ import UniformTypeIdentifiers
             }
             return true
         }
+        func reviewHint() -> L10n.Key? {
+            let current = triggerContext
+            let selected = sticky.model.preset
+            if let sourceNote {
+                let destination = NoteDestination(current.configuration, credentialRevision: current.credentialRevision)
+                if sourceNote.model.reading.needsReview(for: destination, preset: selected) { return .inputServiceChanged }
+            }
+            return context.reviewHint(invoked: preset, selected: selected, current: current)
+        }
         func draft(_ text: String = "", hint: L10n.Key? = nil) {
             sticky.model.draft = text
             sticky.model.captureHint = hint
@@ -475,7 +484,7 @@ import UniformTypeIdentifiers
                 draft()
                 return sticky
             }
-            if let hint = context.reviewHint(invoked: preset, selected: sticky.model.preset, current: triggerContext) {
+            if let hint = reviewHint() {
                 draft(text, hint: hint)
                 return sticky
             }
@@ -491,7 +500,7 @@ import UniformTypeIdentifiers
                 return sticky
             }
             do {
-                if let hint = context.reviewHint(invoked: preset, selected: sticky.model.preset, current: triggerContext) {
+                if let hint = reviewHint() {
                     draft(text, hint: hint)
                     return sticky
                 }

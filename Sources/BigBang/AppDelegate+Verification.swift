@@ -839,6 +839,7 @@ extension AppDelegate {
             var credentialReads = 0
             var probe = Preset.defaults[1]
             probe.shortcut = .init(keyCode: 25, modifiers: UInt32(cmdKey | controlKey | optionKey | shiftKey), label: "Test ⌃⌥⇧⌘9")
+            sticky.model.reading.sentTo = NoteDestination(store.configuration, credentialRevision: credentialRevision)
             hotKeys.onInvoke = { invocation in
                 eventCount += 1
                 guard window.isKeyWindow, textView.isOutputFocused else {
@@ -895,6 +896,23 @@ extension AppDelegate {
                 snapshot(child?.window, name: "nonactivating-chained-note.png")
                 child?.window?.close(); child = nil; failure = nil
                 window.makeKeyAndOrderFront(nil); window.makeFirstResponder(textView)
+                let readsBeforeChange = credentialReads
+                credentialDidChange()
+                beginTrigger(PresetInvocation(id: probe.id), readKey: {
+                    credentialReads += 1
+                    return "local-fixture-key"
+                }, start: { note, _, _ in child = note }, failure: { failure = $0 })
+                _ = await waitFor { child != nil || failure != nil || self.stickies.values.contains { $0.model.awaitingInput } }
+                let review = stickies.values.first { $0.model.awaitingInput }
+                checks["oldNoteSelectionNeedsReviewBeforeKeyRead"] = review?.model.draft == selected &&
+                    review?.model.captureHint == .inputServiceChanged && credentialReads == readsBeforeChange &&
+                    failure == nil && child == nil
+                review?.window?.close()
+                child?.window?.close(); child = nil; failure = nil
+                sticky.model.reading.sentTo = NoteDestination(store.configuration, credentialRevision: credentialRevision)
+                window.makeKeyAndOrderFront(nil); window.makeFirstResponder(textView)
+                textView.setSelectedRange((textView.renderedText as NSString).range(of: selected))
+                _ = await waitFor { textView.selectedText == selected && textView.isOutputFocused }
                 // Reproduce a different selection in the same key window during
                 // an asynchronous credential lookup, without touching Keychain.
                 var changedWhileReading = false

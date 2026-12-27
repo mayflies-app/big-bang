@@ -117,6 +117,8 @@ import BigBangSelection
         resultBeforeEditing = ResultSnapshot(preset: preset, source: source, output: output,
                                             state: state, error: error, autoScroll: autoScroll,
                                             readingPosition: readingPosition)
+        // Keep the historical preset for Back to Result, but preview what Submit will use.
+        if let current = availablePresets.first(where: { $0.id == preset.id }) { preset = current }
         clearReadingRestoration()
         reading.dismissProblem()
         draft = reading.followUp?.question ?? source
