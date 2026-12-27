@@ -71,6 +71,27 @@ final class AXSelectionTests: XCTestCase {
         XCTAssertEqual(attempts([.success], deadline: .now), 0)
     }
 
+    func testOnlyPostedCopyMayWaitForBusySystemFocus() {
+        func attempts(_ errors: [AXError], posted: Bool = true, deadline: ContinuousClock.Instant = .now + .seconds(1)) -> Int {
+            var count = 0
+            let (status, value) = SystemSelectionEnvironment.readSystemFocus(afterCopy: posted, deadline: deadline) { value in
+                let error = errors[count]
+                count += 1
+                value = "ignore failed replies" as NSString
+                return error
+            }
+            XCTAssertEqual(status, count == 0 ? .cannotComplete : errors[count - 1])
+            XCTAssertEqual(value != nil, status == .success)
+            return count
+        }
+        XCTAssertEqual(attempts([.cannotComplete, .success], posted: false), 1)
+        XCTAssertEqual(attempts([.cannotComplete, .cannotComplete, .success]), 3)
+        XCTAssertEqual(attempts([.cannotComplete, .invalidUIElement, .success]), 2)
+        XCTAssertEqual(attempts([.noValue, .success]), 1)
+        XCTAssertEqual(attempts(Array(repeating: .cannotComplete, count: 6)), 5)
+        XCTAssertEqual(attempts([.success], deadline: .now), 0)
+    }
+
     func testFocusTimeoutWithoutCompositionIsUnknownUntilTheTargetIsChecked() {
         for key in [kAXWindowAttribute, kAXFocusedAttribute] {
             func identity(_ error: AXError, marked: AnyObject = NSNull()) -> AXFocusIdentity {
@@ -234,9 +255,9 @@ final class AXSelectionTests: XCTestCase {
         XCTAssertFalse(empty())
         values[kAXDOMClassListAttribute] = nil
         values[kAXSelectedTextAttribute] = nil
-        XCTAssertFalse(empty())
+        XCTAssertEqual(AXSelection.decode(values) { _, _ in nil }.0.content, .copy(editor: false))
         values[kAXSelectedTextRangeAttribute] = range(NSNotFound, 0)
-        XCTAssertFalse(empty())
+        XCTAssertEqual(AXSelection.decode(values) { _, _ in nil }.0.content, .unavailable)
     }
 
     func testMissingTextUsesRangeAndAmbiguousCaretAllowsOnlyCopy() {

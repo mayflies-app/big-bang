@@ -2,9 +2,22 @@ import AppKit
 import ApplicationServices
 import BigBangCore
 
+/// A missing element is an explicit failure to establish keyboard focus.
+/// Only compare these immutable AX handles on the AX worker.
+public struct SearchFocus: @unchecked Sendable {
+    let workspacePID: Int32
+    let element: AXUIElement?
+
+    func matches(workspacePID: Int32, systemElement: AXUIElement?) -> Bool {
+        guard self.workspacePID == workspacePID, let element, let systemElement else { return false }
+        return CFEqual(element, systemElement)
+    }
+}
+
 @MainActor final class SystemSelectionEnvironment: SelectionEnvironment {
     private lazy var pasteboard = NSPasteboard.general
     private let expectedTargetPID: Int32?
+    private let searchFocus: SearchFocus?
     private var pending: (pid: Int32, task: Task<AXRead, Never>)?
     private var captured: AXRead?
 
@@ -14,6 +27,7 @@ import BigBangCore
         var identity: AXFocusIdentity?
         var evidence = AXSelection.Evidence.unavailable
         var observation: AXSelectionObservation?
+        var copyPosted = false
     }
 
     // Immutable AX handles are used only by bounded background AX requests.
@@ -24,7 +38,8 @@ import BigBangCore
         let origin: Origin
         let element: AXUIElement
     }
-    init(pasteboard: NSPasteboard? = nil, expectedTargetPID: Int32? = nil) {
+    init(pasteboard: NSPasteboard? = nil, expectedTargetPID: Int32? = nil, searchFocus: SearchFocus? = nil) {
+        self.searchFocus = searchFocus
         self.expectedTargetPID = expectedTargetPID
         if let pasteboard { self.pasteboard = pasteboard }
     }
@@ -50,15 +65,27 @@ import BigBangCore
         workspaceObservation = nil
     }
 
+    /// Before the picker takes focus, request only the system's focused element.
+    /// The underlying app’s own focus cannot prove which panel owns the keyboard.
+    nonisolated static func searchFocus(pid: Int32) -> SearchFocus {
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(40))
+        guard AXIsProcessTrusted(), let focus = resolveFocus(workspacePID: pid, deadline: deadline),
+              focus.origin == .system, focus.target.pid != ProcessInfo.processInfo.processIdentifier else {
+            return SearchFocus(workspacePID: pid, element: nil)
+        }
+        return SearchFocus(workspacePID: pid, element: focus.element)
+    }
+
     func prepare(pid: Int32) {
         guard pending == nil else { return }
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(120))
         workspaceObservation = WorkspaceSelectionObservation(pid: pid, center: NSWorkspace.shared.notificationCenter)
         let own = ownPID, expectedTargetPID = self.expectedTargetPID
-        pending = (pid, Task.detached(priority: .userInitiated) {
+        pending = (pid, Task.detached(priority: .userInitiated) { [searchFocus] in
             guard let focus = Self.resolveFocus(workspacePID: pid, deadline: deadline),
                   expectedTargetPID == nil || focus.target.pid == expectedTargetPID,
-                  focus.target.pid != own else {
+                  focus.target.pid != own,
+                  searchFocus?.matches(workspacePID: pid, systemElement: focus.origin == .system ? focus.element : nil) != false else {
                 return AXRead(selection: AccessibilitySelection(focusState: .unknown))
             }
             let element = focus.element
@@ -92,14 +119,24 @@ import BigBangCore
         guard !focusChanged, let capture = captured, let focus = capture.focus, focus.target == target,
               frontmostPID == focus.workspacePID else { return false }
         let matches = await Task.detached(priority: .userInitiated) {
+            func sameFocus(afterCopy: Bool = false) -> Bool {
+                let deadline = ContinuousClock.now.advanced(by: .milliseconds(afterCopy ? 200 : 40))
+                guard let current = Self.resolveFocus(workspacePID: focus.workspacePID, deadline: deadline, afterCopy: afterCopy),
+                      current.target.pid == target.pid, current.origin == focus.origin else { return false }
+                return CFEqual(focus.element, current.element)
+            }
+            // A source may still be serializing rich clipboard formats. Give it
+            // time to answer before the normal identity and selection checks.
+            // Never retry a mismatched reply or a latched change notification.
+            if capture.copyPosted {
+                guard sameFocus(afterCopy: true) else { return false }
+                if check == .target { return true }
+            }
             if check == .selection {
                 guard let identity = capture.identity,
                       Self.matchesSelection(focus, identity: identity, evidence: capture.evidence) else { return false }
             }
-            let deadline = ContinuousClock.now.advanced(by: .milliseconds(40))
-            guard let current = Self.resolveFocus(workspacePID: focus.workspacePID, deadline: deadline),
-                  current.target.pid == target.pid, current.origin == focus.origin else { return false }
-            return CFEqual(focus.element, current.element)
+            return sameFocus()
         }.value
         return matches && captured?.focus?.target == target && !focusChanged && frontmostPID == focus.workspacePID
     }
@@ -116,12 +153,25 @@ import BigBangCore
         }
     }
 
-    private nonisolated static func resolveFocus(workspacePID: Int32,
-                                                 deadline: ContinuousClock.Instant) -> FocusSnapshot? {
+    nonisolated static func readSystemFocus(afterCopy: Bool, deadline: ContinuousClock.Instant,
+                                             operation: (inout CFTypeRef?) -> AXError) -> (AXError, CFTypeRef?) {
+        // The system-wide timeout is process-wide. Keep its 40 ms ceiling
+        // intact for other notes, search and normal hotkey capture.
+        for _ in 0..<(afterCopy ? 5 : 1) {
+            guard ContinuousClock.now < deadline else { break }
+            var focused: CFTypeRef?
+            let status = operation(&focused)
+            if status != .cannotComplete { return (status, status == .success ? focused : nil) }
+        }
+        return (.cannotComplete, nil)
+    }
+
+    private nonisolated static func resolveFocus(workspacePID: Int32, deadline: ContinuousClock.Instant,
+                                                 afterCopy: Bool = false) -> FocusSnapshot? {
         guard systemTimeoutReady, ContinuousClock.now < deadline else { return nil }
-        var focused: CFTypeRef?
-        let status = AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(),
-                                                    kAXFocusedUIElementAttribute as CFString, &focused)
+        let (status, focused) = readSystemFocus(afterCopy: afterCopy, deadline: deadline) {
+            AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &$0)
+        }
         if status == .success {
             return snapshot(focused, workspacePID: workspacePID, origin: .system)
         }
@@ -307,6 +357,7 @@ import BigBangCore
             throw AppError(.selectionCopyUnavailable)
         }
         down.flags = .maskCommand; up.flags = .maskCommand
+        captured?.copyPosted = true
         down.postToPid(pid); up.postToPid(pid)
     }
     func pause(milliseconds: Int) async throws { try await Task.sleep(for: .milliseconds(milliseconds)) }

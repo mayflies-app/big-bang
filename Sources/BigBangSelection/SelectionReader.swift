@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import BigBangCore
 
 /// Identifies one captured keyboard focus, independently of the active application.
@@ -21,16 +21,10 @@ struct AccessibilitySelection: Sendable {
 }
 
 public enum SelectionCapture: Equatable, Sendable {
-    public static let maximumInputBytes = 100_000
+    public static let maximumInputBytes = NoteInput.maximumInputBytes
 
     case automatic(String)
     case review(String)
-
-    var text: String {
-        switch self {
-        case .automatic(let text), .review(let text): return text
-        }
-    }
 }
 
 public enum SelectionCaptureError: LocalizedError {
@@ -97,8 +91,20 @@ typealias ClipboardSnapshot = [[ClipboardRepresentation]]
 
     /// A caller that owns a fixture can constrain AX discovery to that process.
     /// Normal hotkeys must also support panels owned by a different process.
-    public init(expectedTargetPID: Int32? = nil) {
-        environment = SystemSelectionEnvironment(expectedTargetPID: expectedTargetPID)
+    public init(expectedTargetPID: Int32? = nil, searchFocus: SearchFocus? = nil) {
+        environment = SystemSelectionEnvironment(expectedTargetPID: expectedTargetPID, searchFocus: searchFocus)
+    }
+
+    /// An owned external fixture can receive the real key event while exchanging
+    /// its synthetic selection on a separate pasteboard, even if capture fails.
+    public init(expectedTargetPID: Int32, fixturePasteboard: NSPasteboard) {
+        environment = SystemSelectionEnvironment(pasteboard: fixturePasteboard, expectedTargetPID: expectedTargetPID)
+    }
+
+    public static func searchFocus(workspacePID: Int32) async -> SearchFocus {
+        await Task.detached(priority: .userInitiated) {
+            SystemSelectionEnvironment.searchFocus(pid: workspacePID)
+        }.value
     }
 
     /// Start the read on the hotkey press, before constructing a nonactivating note.
@@ -124,22 +130,6 @@ typealias ClipboardSnapshot = [[ClipboardRepresentation]]
         try await Self.capture(copyFallback: copyFallback, triggerKeyCode: triggerKeyCode,
                                expectedWorkspacePID: expectedWorkspacePID, environment: environment,
                                waitForKeyRelease: waitForKeyRelease, onClipboardPhase: onClipboardPhase, onCopiedClipboard: onCopiedClipboard)
-    }
-
-    /// Diagnostics only. Automatic submission must retain the capture disposition.
-    public static func read(copyFallback: Bool, triggerKeyCode: UInt16? = nil,
-                            onClipboardPhase: (@MainActor (SelectionClipboardPhase) -> Void)? = nil,
-                            onCopiedClipboard: ((SelectionCopyObservation) -> Void)? = nil) async throws -> String {
-        try await read(copyFallback: copyFallback, triggerKeyCode: triggerKeyCode,
-                       environment: SystemSelectionEnvironment(), onClipboardPhase: onClipboardPhase,
-                       onCopiedClipboard: onCopiedClipboard)
-    }
-
-    static func read(copyFallback: Bool, triggerKeyCode: UInt16? = nil, environment: any SelectionEnvironment,
-                     onClipboardPhase: (@MainActor (SelectionClipboardPhase) -> Void)? = nil,
-                     onCopiedClipboard: ((SelectionCopyObservation) -> Void)? = nil) async throws -> String {
-        try await capture(copyFallback: copyFallback, triggerKeyCode: triggerKeyCode, environment: environment,
-                          onClipboardPhase: onClipboardPhase, onCopiedClipboard: onCopiedClipboard).text
     }
 
     static func capture(copyFallback: Bool, triggerKeyCode: UInt16? = nil, expectedWorkspacePID: Int32? = nil,

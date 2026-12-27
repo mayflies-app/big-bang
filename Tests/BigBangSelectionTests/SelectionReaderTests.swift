@@ -1,6 +1,19 @@
 import XCTest
+import ApplicationServices
 import BigBangCore
 @testable import BigBangSelection
+
+// Text-only assertions are confined to tests. Production must handle review explicitly.
+private extension SelectionReader {
+    static func read(copyFallback: Bool, triggerKeyCode: UInt16? = nil, environment: any SelectionEnvironment,
+                     onClipboardPhase: (@MainActor (SelectionClipboardPhase) -> Void)? = nil,
+                     onCopiedClipboard: ((SelectionCopyObservation) -> Void)? = nil) async throws -> String {
+        switch try await capture(copyFallback: copyFallback, triggerKeyCode: triggerKeyCode, environment: environment,
+                                 onClipboardPhase: onClipboardPhase, onCopiedClipboard: onCopiedClipboard) {
+        case .automatic(let text), .review(let text): return text
+        }
+    }
+}
 
 @MainActor private final class SelectionFixture: SelectionEnvironment {
     var isTrusted = true
@@ -92,6 +105,29 @@ import BigBangCore
 }
 
 final class SelectionReaderTests: XCTestCase {
+    func testSearchRequiresSameSystemElementNotJustForegroundProcess() {
+        let first = AXUIElementCreateApplication(42)
+        let other = AXUIElementCreateApplication(43)
+        let focus = SearchFocus(workspacePID: 42, element: first)
+        XCTAssertTrue(focus.matches(workspacePID: 42, systemElement: first))
+        XCTAssertFalse(focus.matches(workspacePID: 42, systemElement: other))
+        XCTAssertFalse(focus.matches(workspacePID: 44, systemElement: first))
+        XCTAssertFalse(focus.matches(workspacePID: 42, systemElement: nil))
+        XCTAssertFalse(SearchFocus(workspacePID: 42, element: nil).matches(workspacePID: 42, systemElement: first))
+    }
+
+    @MainActor func testUnverifiedSearchOpensManualInputWithoutClipboardFallback() async {
+        let fixture = SelectionFixture()
+        fixture.ax = AccessibilitySelection(focusState: .unknown)
+        do {
+            _ = try await SelectionReader.capture(copyFallback: true, environment: fixture)
+            XCTFail("Unverified search must not return text")
+        } catch { XCTAssertEqual((error as? AppError)?.key, .selectionUnknownFocus) }
+        XCTAssertEqual(fixture.snapshots, 0)
+        XCTAssertEqual(fixture.clipboardReads, 0)
+        XCTAssertFalse(fixture.copySent)
+    }
+
     private var savedLanguage: AppLanguage?
 
     override func setUp() {

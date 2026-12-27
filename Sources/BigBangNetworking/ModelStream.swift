@@ -123,6 +123,7 @@ extension ModelRequest {
         try configuration.validate()
         try ModelRequest.validateAPIKey(apiKey)
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppError(.selectionEmpty) }
+        guard text.utf8.count <= NoteInput.maximumInputBytes else { throw AppError(.inputTooLarge) }
         guard !configuration.requiresAPIKey || !apiKey.isEmpty else { throw AppError(.apiKeyRequired) }
     }
 }
