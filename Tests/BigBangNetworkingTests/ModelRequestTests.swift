@@ -17,23 +17,23 @@ final class ModelRequestTests: XCTestCase {
         return json
     }
 
-    func testLegacySettingsOmitOptionalParametersAndKeepVerbatimInputs() throws {
+    func testDefaultPayloadUsesOnlyRequiredFieldsAndKeepsVerbatimInputs() throws {
         var config = try JSONDecoder().decode(Configuration.self, from: Data("{}".utf8))
         XCTAssertTrue(config.streaming)
         config.apiBaseURL = "https://gateway.example/v1"
         for mode in APIMode.allCases {
             config.apiMode = mode
             let json = try body(config)
-            for key in ["reasoning", "reasoning_effort", "thinking", "temperature", "stream_options"] { XCTAssertNil(json[key]) }
             if mode == .responses {
+                XCTAssertEqual(Set(json.keys), ["model", "stream", "store", "instructions", "input", "max_output_tokens"])
+                XCTAssertEqual(json["store"] as? Bool, false)
+                XCTAssertEqual(json["max_output_tokens"] as? Int, 4096)
                 XCTAssertEqual(json["instructions"] as? String, prompt)
                 XCTAssertEqual(json["input"] as? String, source)
-                XCTAssertNil(json["messages"])
             } else {
+                XCTAssertEqual(Set(json.keys), ["model", "stream", "messages"])
                 XCTAssertEqual(json["messages"] as? [[String: String]],
                                [["role":"system", "content":prompt], ["role":"user", "content":source]])
-                XCTAssertNil(json["instructions"])
-                XCTAssertNil(json["input"])
             }
         }
     }

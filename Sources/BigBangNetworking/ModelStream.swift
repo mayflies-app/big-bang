@@ -1,5 +1,4 @@
 import Foundation
-import OpenAI
 import BigBangCore
 
 // Mutated only by the per-request serial URLSession delegate queue, including onFailure.
@@ -93,27 +92,17 @@ private final class ChatUsageTail: @unchecked Sendable {
             switch failure {
             case .invalidEvent: key = .apiDecoding
             case .interrupted: key = .apiInterrupted
-            case .http(let status, let code):
-                guard let known = code.flatMap(providerErrorKey) ?? httpErrorKey(status) else {
+            case .http(let status, let provider):
+                guard let known = provider?.key ?? httpErrorKey(status) else {
                     return AppError(.apiStatus, String(status))
                 }
                 key = known
             }
-        case let response as APIErrorResponse:
-            key = providerErrorKey(response.error.code ?? response.error.type) ?? .apiConfiguration
+        case let provider as ProviderFailure: key = provider.key ?? .apiConfiguration
         case is DecodingError: key = .apiDecoding
         default: key = .apiConnection
         }
         return AppError(key)
-    }
-
-    nonisolated private static func providerErrorKey(_ code: String) -> L10n.Key? {
-        switch code {
-        case "invalid_api_key", "authentication_error": .apiKeyInvalid
-        case "insufficient_quota", "rate_limit_exceeded": .apiRateLimit
-        case "model_not_found": .apiModelUnavailable
-        default: nil
-        }
     }
 
     nonisolated private static func httpErrorKey(_ status: Int) -> L10n.Key? {

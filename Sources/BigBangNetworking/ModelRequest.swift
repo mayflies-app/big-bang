@@ -1,6 +1,5 @@
 import Foundation
 import BigBangCore
-import OpenAI
 
 extension ModelRequest {
     private static let documentTasks: [Preset.BuiltIn] = [.translate, .explain, .summarize]
@@ -51,33 +50,27 @@ extension ModelRequest {
         let rules = task == nil ? instructions : documentInstructions
         let userText = task.map { text + "\n\(Self.documentMarker)=\($0)" } ?? text
         // Group the common instruction set across tasks. Never derive this routing hint from user data.
-        let cacheKey = task != nil && configuration.usesOfficialOpenAIAPI
-            ? "bigbang-document-v1-" + configuration.language.rawValue : nil
+        var body: [String: Any] = ["model": model, "stream": streams]
+        if task != nil && configuration.usesOfficialOpenAIAPI {
+            body["prompt_cache_key"] = "bigbang-document-v1-" + configuration.language.rawValue
+        }
         switch configuration.apiMode {
         case .responses:
-            var body: [String: Any] = [
-                "model": model, "instructions": rules, "input": userText, "store": false, "stream": streams
-            ]
-            if let cacheKey { body["prompt_cache_key"] = cacheKey }
+            body["instructions"] = rules
+            body["input"] = userText
+            body["store"] = false
             if effort != .automatic { body["reasoning"] = ["effort": effort.rawValue] }
-            // Reasoning tokens share this limit with visible output. Retain the previous
-            // budget for standard requests and let the provider size explicit reasoning.
+            // Reasoning consumes the same budget as visible text. Let the
+            // provider size explicit reasoning requests.
             if !waitsForReasoning { body["max_output_tokens"] = 4096 }
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
         case .chatCompletions:
-            let instruction: ChatQuery.ChatCompletionMessageParam
-            if configuration.isOpenAIEndpoint && Self.usesDeveloperRole(model) {
-                instruction = .developer(.init(content: .textContent(rules)))
-            } else {
-                instruction = .system(.init(content: .textContent(rules)))
-            }
-            let query = ChatQuery(
-                messages: [instruction, .user(.init(content: .string(userText)))], model: model,
-                reasoningEffort: effort == .automatic || thinking == .disabled ? nil : .customValue(effort.rawValue),
-                stream: streams, streamOptions: configuration.requestsStreamUsage ? .init(includeUsage: true) : nil
-            )
-            request.httpBody = try JSONEncoder().encode(ChatBody(query: query, thinking: thinking, cacheKey: cacheKey))
+            let role = configuration.isOpenAIEndpoint && Self.usesDeveloperRole(model) ? "developer" : "system"
+            body["messages"] = [["role": role, "content": rules], ["role": "user", "content": userText]]
+            if effort != .automatic && thinking != .disabled { body["reasoning_effort"] = effort.rawValue }
+            if thinking != .automatic { body["thinking"] = ["type": thinking.rawValue] }
+            if configuration.requestsStreamUsage { body["stream_options"] = ["include_usage": true] }
         }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
 
@@ -85,25 +78,5 @@ extension ModelRequest {
         let family = model.split(separator: "-").first
         return family == "o1" || family == "o3" || family == "o4" ||
             ["gpt-4.1", "gpt-5", "gpt-6"].contains { model.hasPrefix($0) }
-    }
-
-    /// Encode the extension alongside SDK fields without round-tripping user text through JSON.
-    private struct ChatBody: Encodable {
-        let query: ChatQuery
-        let thinking: ThinkingMode
-        let cacheKey: String?
-        private enum Key: String, CodingKey {
-            case thinking
-            case cacheKey = "prompt_cache_key"
-        }
-
-        func encode(to encoder: Encoder) throws {
-            try query.encode(to: encoder)
-            var fields = encoder.container(keyedBy: Key.self)
-            try fields.encodeIfPresent(cacheKey, forKey: .cacheKey)
-            if thinking != .automatic {
-                try fields.encode(["type": thinking.rawValue], forKey: .thinking)
-            }
-        }
     }
 }

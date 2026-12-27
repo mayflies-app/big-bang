@@ -7,7 +7,7 @@ public struct RecordedRequest {
     public let body: [String: Any]
 }
 
-/// Real, numerically bound loopback HTTP/SSE server for SDK and packaged UI tests.
+/// Real, numerically bound loopback HTTP/SSE server for protocol and packaged UI tests.
 public final class SSEFixture: @unchecked Sendable {
     private let queue = DispatchQueue(label: "BigBang.fixture")
     private let listener: NWListener
@@ -294,7 +294,7 @@ public final class SSEFixture: @unchecked Sendable {
         })
     }
 
-    /// Deliberately thin provider events: text consumers must not require unrelated SDK fields.
+    /// Deliberately thin provider events omit optional fields unrelated to displayed text.
     private func respondCompatibleResponses(_ connection: NWConnection, scenario: String) {
         func response(_ status: String, output: [[String: Any]] = []) -> [String: Any] {
             var body: [String: Any] = ["id": "resp_gateway", "object": "response", "created_at": 1,
@@ -304,7 +304,6 @@ public final class SSEFixture: @unchecked Sendable {
                 body["tool_choice"] = "auto"
                 body["tools"] = []
                 // Observed Vercel lifecycle shape: cached_tokens is present but cache_write_tokens is absent.
-                // The SDK requires the latter, so even response.created fails before any text is consumed.
                 body["usage"] = ["input_tokens": 10, "output_tokens": 2, "total_tokens": 12,
                                  "input_tokens_details": ["cached_tokens": 0],
                                  "output_tokens_details": ["reasoning_tokens": 0]] as [String: Any]

@@ -277,7 +277,6 @@
 				AD56B727180B4C781F5F9448 /* Sources */,
 				719F247DA6BCDCB160ECDA3F /* Resources */,
 				2CE73919D37DF854C227A611 /* Frameworks */,
-				ABDD3C5FD174548F7A8FB3F9 /* Bundle dependency licenses */,
 			);
 			buildRules = (
 			);
@@ -374,34 +373,6 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "set -eu\nversion=$(python3 -B -c 'import runpy, sys; from pathlib import Path; validate_version = runpy.run_path(sys.argv[1])[\"validate_version\"]; print(validate_version(Path(sys.argv[2]).read_text().strip()).split(\"-\")[0])' \"$SCRIPT_INPUT_FILE_1\" \"$SCRIPT_INPUT_FILE_0\")\nprintf '#define MAYFLIES_APP_VERSION %s\\n' \"$version\" > \"$SCRIPT_OUTPUT_FILE_0\"\n";
-		};
-		ABDD3C5FD174548F7A8FB3F9 /* Bundle dependency licenses */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"$(SDK_STAT_CACHE_DIR)/SourcePackages/checkouts/OpenAI/LICENSE",
-				"$(SDK_STAT_CACHE_DIR)/SourcePackages/checkouts/swift-openapi-runtime/LICENSE.txt",
-				"$(SDK_STAT_CACHE_DIR)/SourcePackages/checkouts/swift-http-types/LICENSE.txt",
-				"$(SDK_STAT_CACHE_DIR)/SourcePackages/checkouts/swift-openapi-runtime/NOTICE.txt",
-				"$(SDK_STAT_CACHE_DIR)/SourcePackages/checkouts/swift-http-types/NOTICE.txt",
-			);
-			name = "Bundle dependency licenses";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses/OpenAI.txt",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses/swift-openapi-runtime.txt",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses/swift-http-types.txt",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses/swift-openapi-runtime-NOTICE.txt",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses/swift-http-types-NOTICE.txt",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "set -eu\nmkdir -p \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Licenses\"\ncp \"$SDK_STAT_CACHE_DIR/SourcePackages/checkouts/OpenAI/LICENSE\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Licenses/OpenAI.txt\"\ncp \"$SDK_STAT_CACHE_DIR/SourcePackages/checkouts/swift-openapi-runtime/LICENSE.txt\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Licenses/swift-openapi-runtime.txt\"\ncp \"$SDK_STAT_CACHE_DIR/SourcePackages/checkouts/swift-http-types/LICENSE.txt\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Licenses/swift-http-types.txt\"\ncp \"$SDK_STAT_CACHE_DIR/SourcePackages/checkouts/swift-openapi-runtime/NOTICE.txt\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Licenses/swift-openapi-runtime-NOTICE.txt\"\ncp \"$SDK_STAT_CACHE_DIR/SourcePackages/checkouts/swift-http-types/NOTICE.txt\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Licenses/swift-http-types-NOTICE.txt\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

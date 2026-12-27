@@ -17,7 +17,7 @@ final class ModelStreamTests: XCTestCase {
         stream.cancel()
         return events
     }
-    @MainActor func testBothSDKProtocolsStreamFragmentedUnicodeAndCustomPath() async throws {
+    @MainActor func testBothProtocolsStreamFragmentedUnicodeAndCustomPath() async throws {
         let fixture = try SSEFixture(); defer { fixture.stop() }
         for mode in APIMode.allCases {
             let events = try await collect("success", mode: mode, fixture: fixture)

@@ -32,11 +32,7 @@
     "resourceBundles": [
       "BigBang_BigBangCore.bundle"
     ],
-    "dependencyLicenses": [
-      "OpenAI",
-      "swift-openapi-runtime",
-      "swift-http-types"
-    ]
+    "dependencyLicenses": []
   },
   "xcode": {
     "scheme": "BigBang"

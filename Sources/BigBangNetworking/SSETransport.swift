@@ -7,7 +7,7 @@ struct SSEEvent: Sendable {
 
 enum SSETransportFailure: Error {
     case invalidEvent, interrupted
-    case http(status: Int, code: String?)
+    case http(status: Int, provider: ProviderFailure?)
 }
 
 /// Both API protocols share request isolation, bounded framing, and cancellation semantics.
@@ -77,7 +77,7 @@ private final class SSETransportDelegate: NSObject, URLSessionDataDelegate, @unc
         guard (200..<300).contains(status) else {
             guard data.count <= SSETransport.maxErrorBodyBytes - bufferedBody.count else {
                 // A truncated error body cannot be trusted for classification; keep only HTTP status.
-                fail(SSETransportFailure.http(status: status, code: nil), cancelling: dataTask)
+                fail(SSETransportFailure.http(status: status, provider: nil), cancelling: dataTask)
                 return
             }
             bufferedBody.append(data)
@@ -103,7 +103,8 @@ private final class SSETransportDelegate: NSObject, URLSessionDataDelegate, @unc
         defer { session.finishTasksAndInvalidate() }
         guard !terminal else { return }
         if let status, !(200..<300).contains(status) {
-            fail(SSETransportFailure.http(status: status, code: Self.safeErrorCode(bufferedBody)))
+            let provider = try? JSONDecoder().decode(ErrorBody.self, from: bufferedBody).error
+            fail(SSETransportFailure.http(status: status, provider: provider))
         } else if let onJSON, error == nil, status != nil {
             do {
                 try onJSON(bufferedBody)
@@ -122,16 +123,7 @@ private final class SSETransportDelegate: NSObject, URLSessionDataDelegate, @unc
         onFailure(error)
     }
 
-    private static func safeErrorCode(_ data: Data) -> String? {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let error = object["error"] as? [String: Any] else { return nil }
-        let allowed = ["invalid_api_key", "authentication_error", "insufficient_quota",
-                       "rate_limit_exceeded", "model_not_found"]
-        for field in ["code", "type"] {
-            if let code = error[field] as? String, allowed.contains(code) { return code }
-        }
-        return nil
-    }
+    private struct ErrorBody: Decodable { let error: ProviderFailure }
 }
 
 private struct SSEFrameParser {

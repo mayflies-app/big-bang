@@ -35,7 +35,7 @@ final class ResponsesCompatibilityTests: XCTestCase {
         XCTAssertEqual(fixture.recordedRequests.last?.path, "/proxy/openai/v1/responses")
     }
 
-    @MainActor func testThinTextAndCompletedEventsNeedNoSDKMetadata() async throws {
+    @MainActor func testThinTextAndCompletedEventsNeedNoOptionalMetadata() async throws {
         let fixture = try SSEFixture(); defer { fixture.stop() }
         let events = try await collect("responses-thin-completed", fixture: fixture)
         XCTAssertEqual(events, [.delta("你好 🌍"), .delta("\n流式完成"), .completed])

@@ -105,6 +105,53 @@ final class ProtocolStreamDecoderTests: XCTestCase {
         XCTAssertThrowsError(try decode(#"{"error":{"type":"api_error","message":"private"},"choices":[]}"#))
     }
 
+    func testResponsesErrorCannotCompleteOrReportUsage() {
+        let json = #"{"type":"response.completed","error":{"code":"model_not_found"},"response":{"status":"completed","usage":{"input_tokens":9}}}"#
+        let event = SSEEvent(name: "message", data: Data(json.utf8))
+        XCTAssertThrowsError(try ProtocolStreamDecoder.events(from: event, mode: .responses) { _ in
+            XCTFail("A provider error must not count as successful usage")
+        })
+    }
+
+    func testMissingResponseFieldsAreProtocolErrorsNotOutputLimits() {
+        for body in [#"{"status":"completed"}"#, #"{"output":[]}"#] {
+            XCTAssertThrowsError(try ProtocolStreamDecoder.events(fromJSON: Data(body.utf8), mode: .responses)) {
+                XCTAssertTrue($0 is SSETransportFailure || $0 is DecodingError)
+            }
+        }
+        XCTAssertThrowsError(try decode(#"{"type":"response.completed"}"#, mode: .responses)) {
+            XCTAssertTrue($0 is SSETransportFailure || $0 is DecodingError)
+        }
+    }
+
+    func testFailedResponseClassifiesProviderCodeWhileKeepingPartialText() throws {
+        let body = """
+        {"status":"failed","error":{"code":"insufficient_quota","message":"private"},
+         "output":[{"type":"message","content":[{"type":"output_text","text":"partial"}]}]}
+        """
+        XCTAssertEqual(try ProtocolStreamDecoder.events(fromJSON: Data(body.utf8), mode: .responses),
+                       [.delta("partial"), .failed(AppError(.apiRateLimit))])
+    }
+
+    func testInBandErrorsKeepOnlyRecognizedCodesAcrossBothProtocols() {
+        let envelope = #"{"error":{"code":"private","type":"authentication_error","message":"private"}}"#
+        for mode in APIMode.allCases {
+            XCTAssertThrowsError(try decode(envelope, mode: mode)) { error in
+                XCTAssertEqual((error as? ProviderFailure)?.key, .apiKeyInvalid)
+                XCTAssertFalse(String(describing: error).contains("private"))
+            }
+            XCTAssertThrowsError(try ProtocolStreamDecoder.events(fromJSON: Data(envelope.utf8), mode: mode)) {
+                XCTAssertEqual(($0 as? ProviderFailure)?.key, .apiKeyInvalid)
+            }
+        }
+        for event in [#"{"type":"error","code":"model_not_found"}"#,
+                      #"{"type":"response.failed","response":{"error":{"code":"model_not_found"}}}"#] {
+            XCTAssertThrowsError(try decode(event, mode: .responses)) {
+                XCTAssertEqual(($0 as? ProviderFailure)?.key, .apiModelUnavailable)
+            }
+        }
+    }
+
     func testEmptyKeepalivesAndDoneAreNeverSuccessfulTerminals() throws {
         for mode in APIMode.allCases {
             XCTAssertEqual(try decode("", mode: mode), [])

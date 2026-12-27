@@ -1,5 +1,4 @@
 import Foundation
-import OpenAI
 import BigBangCore
 
 public struct ModelUsage: Sendable, Equatable {
@@ -40,6 +39,27 @@ private struct Usage: Decodable {
 
 enum ModelProtocolFailure: Error { case failed }
 
+/// HTTP bodies and in-band errors can omit the message or carry private text.
+/// Retain only a recognized classification, never the payload or an arbitrary code.
+struct ProviderFailure: Decodable, Error {
+    let key: L10n.Key?
+    private enum Field: CodingKey { case code, type }
+
+    init(from decoder: Decoder) {
+        let fields = try? decoder.container(keyedBy: Field.self)
+        for field in [Field.code, .type] {
+            switch try? fields?.decode(String.self, forKey: field) {
+            case "invalid_api_key", "authentication_error": key = .apiKeyInvalid
+            case "insufficient_quota", "rate_limit_exceeded": key = .apiRateLimit
+            case "model_not_found": key = .apiModelUnavailable
+            default: continue
+            }
+            return
+        }
+        key = nil
+    }
+}
+
 /// Only protocol semantics live here; framing, HTTP, cancellation and byte budgets are shared.
 enum ProtocolStreamDecoder {
     static func events(from event: SSEEvent, mode: APIMode,
@@ -67,19 +87,25 @@ enum ProtocolStreamDecoder {
         private enum Key: CodingKey { case type, delta, response, status, error, usage }
         init(from decoder: Decoder) throws {
             let event = try decoder.container(keyedBy: Key.self)
-            switch try event.decode(String.self, forKey: .type) {
+            if let failure = try event.decodeIfPresent(ProviderFailure.self, forKey: .error) { throw failure }
+            let type = try event.decode(String.self, forKey: .type)
+            switch type {
             case "response.output_text.delta", "response.refusal.delta":
                 let text = try event.decode(String.self, forKey: .delta)
                 events = text.isEmpty ? [] : [.delta(text)]
-            case "response.completed":
-                let response = try event.nestedContainer(keyedBy: Key.self, forKey: .response)
+            case "response.completed", "response.failed", "response.incomplete":
+                guard let response = try? event.nestedContainer(keyedBy: Key.self, forKey: .response) else {
+                    if type == "response.completed" { throw SSETransportFailure.invalidEvent }
+                    throw ModelProtocolFailure.failed
+                }
+                if let failure = try response.decodeIfPresent(ProviderFailure.self, forKey: .error) { throw failure }
+                guard type == "response.completed" else { throw ModelProtocolFailure.failed }
                 if let status = try response.decodeIfPresent(String.self, forKey: .status), status != "completed" {
                     throw ModelProtocolFailure.failed
                 }
-                if response.contains(.error), try !response.decodeNil(forKey: .error) { throw ModelProtocolFailure.failed }
                 usage = try? response.decode(Usage.self, forKey: .usage).value
                 events = [.completed]
-            case "response.failed", "response.incomplete", "error": throw ModelProtocolFailure.failed
+            case "error": throw ProviderFailure(from: decoder)
             default: events = []
             }
         }
@@ -91,34 +117,37 @@ enum ProtocolStreamDecoder {
         case .chatCompletions: return try chat(data, streaming: false, onUsage: onUsage)
         case .responses:
             let response = try JSONDecoder().decode(FullResponse.self, from: data)
-            var events = response.output.flatMap(\.events)
-            guard !events.isEmpty else { throw ModelProtocolFailure.failed }
-            switch response.status {
-            case "completed":
-                if let usage = response.usage { onUsage(usage) }
-                events.append(.completed)
-            case "incomplete", "failed":
-                events.append(.failed(AppError(.apiOutputLimit)))
-            default: throw ModelProtocolFailure.failed
-            }
-            return events
+            if let usage = response.usage { onUsage(usage) }
+            return response.events
         }
     }
 
     private struct FullResponse: Decodable {
-        let status: String
-        let output: [Item]
-        let usage: ModelUsage?
+        let events: [StreamEvent]
+        var usage: ModelUsage?
         private enum Key: CodingKey { case error, status, output, usage }
         init(from decoder: Decoder) throws {
             let body = try decoder.container(keyedBy: Key.self)
-            status = try body.decode(String.self, forKey: .status)
-            // A failure can still include usable output. Never accept an error as success.
-            if status == "completed", body.contains(.error), try !body.decodeNil(forKey: .error) {
-                throw ModelProtocolFailure.failed
+            let failure = try body.decodeIfPresent(ProviderFailure.self, forKey: .error)
+            let status = try body.decodeIfPresent(String.self, forKey: .status)
+            // Even an error envelope with no status or output can carry an actionable code.
+            if let failure, status != "failed" && status != "incomplete" { throw failure }
+            guard let status, let output = try body.decodeIfPresent([Item].self, forKey: .output) else {
+                if let failure { throw failure }
+                throw SSETransportFailure.invalidEvent
             }
-            usage = try? body.decode(Usage.self, forKey: .usage).value
-            output = try body.decode([Item].self, forKey: .output)
+            var updates = output.flatMap(\.events)
+            if let failure, updates.isEmpty { throw failure }
+            guard !updates.isEmpty else { throw ModelProtocolFailure.failed }
+            switch status {
+            case "completed":
+                usage = try? body.decode(Usage.self, forKey: .usage).value
+                updates.append(.completed)
+            case "incomplete", "failed":
+                updates.append(.failed(AppError(failure?.key ?? .apiOutputLimit)))
+            default: throw ModelProtocolFailure.failed
+            }
+            events = updates
         }
 
         // Reasoning and tool items may have their own content schemas.
@@ -155,10 +184,7 @@ enum ProtocolStreamDecoder {
         private enum Key: CodingKey { case error, choices, usage }
         init(from decoder: Decoder) throws {
             let event = try decoder.container(keyedBy: Key.self)
-            if event.contains(.error), try !event.decodeNil(forKey: .error) {
-                if let error = try? APIErrorResponse(from: decoder) { throw error }
-                throw ModelProtocolFailure.failed
-            }
+            if let failure = try event.decodeIfPresent(ProviderFailure.self, forKey: .error) { throw failure }
             usage = try? event.decodeIfPresent(Usage.self, forKey: .usage)?.value
             choices = try event.decode([Choice].self, forKey: .choices)
         }
@@ -197,7 +223,7 @@ enum ProtocolStreamDecoder {
                     if let usage = chunk.usage { onUsage(usage) }
                     events.append(.completed)
                 } else {
-                    // Keep the former SDK's known reasons, without rendering arbitrary provider strings.
+                    // Never render arbitrary provider strings as finish reasons.
                     guard ["length", "content_filter", "tool_calls", "function_call"].contains(reason) else {
                         throw SSETransportFailure.invalidEvent
                     }
