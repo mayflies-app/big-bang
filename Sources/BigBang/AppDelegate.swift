@@ -207,7 +207,8 @@ import UniformTypeIdentifiers
         }
         if !configuration.presets.isEmpty {
             let shortcut = configuration.searchShortcut
-            let title = L10n.string(.presetSearch) + (shortcut == .unbound ? "" : "    " + shortcut.label)
+            let suffix = shortcut == .unbound ? "" : "    " + shortcut.displayLabel(language: configuration.language)
+            let title = L10n.string(.presetSearch, language: configuration.language) + suffix
             menu.addItem(withTitle: title, action: #selector(searchPresets), keyEquivalent: "").target = self
             menu.addItem(.separator())
         }

@@ -299,6 +299,9 @@ extension L10n {
         case settingsTitle = "settings.title"
         case settingsUnsaved = "settings.unsaved"
 
+        case shortcutHelp = "shortcut.help"
+        case shortcutKeyCode = "shortcut.keyCode"
+
         case statusCached = "status.cached"
         case statusCompleted = "status.completed"
         case statusConnecting = "status.connecting"

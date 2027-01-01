@@ -96,13 +96,15 @@ import BigBangCore
             var ref: EventHotKeyRef?
             nextID &+= 1
             if nextID == 0 { nextID = 1 }
-            guard handlerStatus == noErr else { throw AppError(.errorShortcut, binding.shortcut.label, String(handlerStatus)) }
+            guard handlerStatus == noErr else {
+                throw AppError.shortcutRegistration(binding.shortcut, handlerStatus)
+            }
             let id = EventHotKeyID(signature: Self.signature, id: nextID)
             let status = RegisterEventHotKey(binding.shortcut.keyCode, binding.shortcut.modifiers, id, GetApplicationEventTarget(), 0, &ref)
             guard status == noErr, let ref else {
                 // Rollback and resume can fail halfway through just like a new registration.
                 unregister()
-                throw AppError(.errorShortcut, binding.shortcut.label, String(status))
+                throw AppError.shortcutRegistration(binding.shortcut, status)
             }
             registrations.append((id.id, ref))
         }

@@ -19,9 +19,8 @@ struct ShortcutRecorder: NSViewRepresentable {
         return button
     }
     func updateNSView(_ button: RecorderButton, context: Context) {
-        button.updateShortcutTitle(shortcut == .unbound ? L10n.string(.presetShortcutUnbound, language: language) : shortcut.label)
+        button.updateShortcut(shortcut, language: language)
         button.palette = palette
-        button.language = language
         button.onRecord = { shortcut = $0 }
         button.onRecordingChange = onRecordingChange
     }
@@ -76,8 +75,12 @@ final class RecorderButton: NSButton {
     }
     override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
     override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
-    func updateShortcutTitle(_ value: String) {
-        if !recording { title = value }
+    func updateShortcut(_ shortcut: Shortcut, language: AppLanguage) {
+        self.language = language
+        let value = shortcut == .unbound ? L10n.string(.presetShortcutUnbound, language: language)
+                                         : shortcut.displayLabel(language: language)
+        if recording { previousTitle = value }
+        else { title = value }
     }
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -138,15 +141,15 @@ final class RecorderButton: NSButton {
         }
         guard !flags.intersection([.command, .control, .option]).isEmpty else { NSSound.beep(); return }
         var modifiers: UInt32 = 0
-        var label = ""
-        if flags.contains(.control) { modifiers |= UInt32(controlKey); label += "⌃" }
-        if flags.contains(.option) { modifiers |= UInt32(optionKey); label += "⌥" }
-        if flags.contains(.shift) { modifiers |= UInt32(shiftKey); label += "⇧" }
-        if flags.contains(.command) { modifiers |= UInt32(cmdKey); label += "⌘" }
-        label += Self.keyLabel(for: event)
+        if flags.contains(.control) { modifiers |= UInt32(controlKey) }
+        if flags.contains(.option) { modifiers |= UInt32(optionKey) }
+        if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
+        if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
+        let shortcut = Shortcut(keyCode: UInt32(event.keyCode), modifiers: modifiers,
+                                label: Shortcut.modifierLabel(modifiers) + Self.keyLabel(for: event))
         endRecording()
-        onRecord?(.init(keyCode: UInt32(event.keyCode), modifiers: modifiers, label: label))
-        title = label; window?.makeFirstResponder(nil)
+        onRecord?(shortcut)
+        title = shortcut.displayLabel(language: language); window?.makeFirstResponder(nil)
     }
     private static func keyLabel(for event: NSEvent) -> String {
         // Special keys produce control or private-use characters, not visible key names.

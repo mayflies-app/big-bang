@@ -320,6 +320,10 @@
 "settings.title" = "大爆炸设置";
 "settings.unsaved" = "更改未保存。%@";
 
+/* shortcut */
+"shortcut.help" = "帮助";
+"shortcut.keyCode" = "按键 %@";
+
 /* status */
 "status.cached" = "已复用";
 "status.completed" = "已完成";

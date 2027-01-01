@@ -1,6 +1,7 @@
+import Carbon.HIToolbox
 import Foundation
 
-public struct Shortcut: Codable, Equatable, Hashable {
+public struct Shortcut: Codable, Equatable, Hashable, Sendable {
     public var keyCode: UInt32
     public var modifiers: UInt32
     public var label: String
@@ -12,6 +13,29 @@ public struct Shortcut: Codable, Equatable, Hashable {
     public var identity: String { "\(keyCode):\(modifiers)" }
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.keyCode == rhs.keyCode && lhs.modifiers == rhs.modifiers && lhs.label.utf8.elementsEqual(rhs.label.utf8)
+    }
+}
+
+public extension Shortcut {
+    static func modifierLabel(_ modifiers: UInt32) -> String {
+        var prefix = ""
+        if modifiers & UInt32(controlKey) != 0 { prefix += "⌃" }
+        if modifiers & UInt32(optionKey) != 0 { prefix += "⌥" }
+        if modifiers & UInt32(shiftKey) != 0 { prefix += "⇧" }
+        if modifiers & UInt32(cmdKey) != 0 { prefix += "⌘" }
+        return prefix
+    }
+
+    // Only translate the recorder's exact saved labels. Preserve custom keyboard layouts.
+    func displayLabel(language: AppLanguage) -> String {
+        let prefix = Self.modifierLabel(modifiers)
+        if keyCode == UInt32(kVK_Help), label == prefix + "Help" {
+            return prefix + L10n.string(.shortcutHelp, language: language)
+        }
+        if label == prefix + "Key \(keyCode)" {
+            return prefix + L10n.format(.shortcutKeyCode, String(keyCode), language: language)
+        }
+        return label
     }
 }
 

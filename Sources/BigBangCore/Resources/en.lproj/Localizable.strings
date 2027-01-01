@@ -320,6 +320,10 @@
 "settings.title" = "Big Bang Settings";
 "settings.unsaved" = "Changes not saved. %@";
 
+/* shortcut */
+"shortcut.help" = "Help";
+"shortcut.keyCode" = "Key %@";
+
 /* status */
 "status.cached" = "Cached";
 "status.completed" = "Completed";

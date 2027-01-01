@@ -136,6 +136,23 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(error.localizedDescription, "钥匙串操作失败（100% 中文）。请检查系统钥匙串授权。")
     }
 
+    func testShortcutErrorsResolveSpecialKeysAtDisplayTime() {
+        for (code, stored, chinese): (UInt32, String, String) in [
+            (114, "⌃⌥Help", "⌃⌥帮助"), (10, "⌃⌥Key 10", "⌃⌥按键 10"),
+            (10, "⌃⌥Help", "⌃⌥Help"), (10, "⌃⌥Key 11", "⌃⌥Key 11"), (114, "⌃⌥Aide", "⌃⌥Aide")
+        ] {
+            let shortcut = Shortcut(keyCode: code, modifiers: 0x1800, label: stored)
+            let error = AppError.shortcutRegistration(shortcut, -1)
+            XCTAssertEqual(error.key, .errorShortcut)
+            XCTAssertEqual(shortcut.displayLabel(language: .simplifiedChinese), chinese)
+            XCTAssertEqual(error.message(language: .simplifiedChinese),
+                           L10n.format(.errorShortcut, chinese, "-1", language: .simplifiedChinese))
+            XCTAssertEqual(error.message(language: .english),
+                           L10n.format(.errorShortcut, stored, "-1", language: .english))
+            XCTAssertEqual(shortcut.label, stored)
+        }
+    }
+
     func testLanguageNamesAndReasoningLevelsUseDisplayText() {
         XCTAssertEqual(AppLanguage.english.title, "English")
         XCTAssertEqual(AppLanguage.simplifiedChinese.title, "简体中文")

@@ -54,20 +54,26 @@ public enum L10n {
 /// Keep application failures translatable while leaving external messages untouched.
 public enum AppError: LocalizedError, Equatable, Sendable {
     case localized(L10n.Key, [String])
+    case shortcutRegistration(Shortcut, Int32)
     case literal(String)
 
     public init(_ key: L10n.Key, _ arguments: String...) { self = .localized(key, arguments) }
     public init(catching error: Error) { self = error as? AppError ?? .literal(error.localizedDescription) }
 
     public var key: L10n.Key? {
-        guard case let .localized(key, _) = self else { return nil }
-        return key
+        switch self {
+        case let .localized(key, _): key
+        case .shortcutRegistration: .errorShortcut
+        case .literal: nil
+        }
     }
 
     public func message(language: AppLanguage) -> String {
         switch self {
         case let .localized(key, arguments):
             arguments.isEmpty ? L10n.string(key, language: language) : L10n.formatted(key, arguments: arguments, language: language)
+        case let .shortcutRegistration(shortcut, status):
+            L10n.format(.errorShortcut, shortcut.displayLabel(language: language), String(status), language: language)
         case let .literal(text): text
         }
     }

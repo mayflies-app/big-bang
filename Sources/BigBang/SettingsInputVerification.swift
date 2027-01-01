@@ -74,6 +74,7 @@ import BigBangCore
             ("f1", 122, "\u{f704}", "F1"), ("f20", 90, "\u{f717}", "F20"),
             ("keypadEnter", 76, "\u{3}", "⌅"), ("forwardDelete", 117, "\u{f728}", "⌦"),
             ("ordinaryLetter", 40, "k", "K"), ("ordinaryDigit", 18, "1", "1"),
+            ("help", 114, "\u{f746}", "Help"),
             ("emptyCharacterFallback", 10, "", "Key 10")
         ]
         for language in [AppLanguage.simplifiedChinese, .english] {
@@ -101,9 +102,14 @@ import BigBangCore
                 recorder.beginRecording()
                 let began = window.firstResponder === recorder && changes == [true]
                 let sent = send(item.characters, keyCode: item.keyCode)
-                let expected = "⌃⌥" + item.expected
+                let stored = "⌃⌥" + item.expected
+                let expected: String = switch (language, item.name) {
+                case (.simplifiedChinese, "help"): "⌃⌥帮助"
+                case (.simplifiedChinese, "emptyCharacterFallback"): "⌃⌥按键 10"
+                default: stored
+                }
                 checks[prefix + item.name + ".readableLabel"] = began && sent && recorded.count == 1 &&
-                    recorded.first?.label == expected && recorder.title == expected
+                    recorded.first?.label == stored && recorder.title == expected
                 checks[prefix + item.name + ".preservesKeyAndModifiers"] = recorded.first?.keyCode == UInt32(item.keyCode) &&
                     recorded.first?.modifiers == 6144 && changes == [true, false]
                 observations.append(["phase": prefix + item.name, "expected": expected,
@@ -111,6 +117,18 @@ import BigBangCore
                     "keyCode": Int(recorded.first?.keyCode ?? 0), "modifiers": Int(recorded.first?.modifiers ?? 0)])
                 recorder.endRecording()
             }
+            let fallback = Shortcut(keyCode: 10, modifiers: 6144, label: "⌃⌥Key 10")
+            let custom = Shortcut(keyCode: 10, modifiers: 6144, label: "Custom Key 10")
+            let expectedFallback = language == .english ? "⌃⌥Key 10" : "⌃⌥按键 10"
+            let choices = PresetChoice.choices([Preset(name: "Fallback", prompt: "Test", shortcut: fallback),
+                                               Preset(name: "Custom", prompt: "Test", shortcut: custom)], language: language)
+            checks[prefix + "menuAndSearchPreserveCustomLabels"] = choices.map(\.shortcut) == [expectedFallback, custom.label]
+            recorder.updateShortcut(fallback, language: language == .english ? .simplifiedChinese : .english)
+            recorder.beginRecording()
+            recorder.updateShortcut(fallback, language: language)
+            checks[prefix + "cancelRestoresTranslatedTitle"] =
+                recorder.title == L10n.string(.presetRecordShortcut, language: language) &&
+                send("\u{1b}", keyCode: 53, modifiers: []) && recorder.title == expectedFallback
             var recorded: [Shortcut] = []
             var changes: [Bool] = []
             recorder.title = "⌃⌥K"

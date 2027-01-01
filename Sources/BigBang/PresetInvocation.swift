@@ -283,14 +283,14 @@ struct PresetChoice: Identifiable {
     let shortcut: String
     var title: String { shortcut.isEmpty ? displayName : displayName + "    " + shortcut }
 
-    static func choices(_ presets: [Preset], showShortcuts: Bool = true) -> [Self] {
+    static func choices(_ presets: [Preset], showShortcuts: Bool = true, language: AppLanguage = L10n.currentLanguage) -> [Self] {
         let counts = Dictionary(grouping: presets, by: \.name).mapValues(\.count)
         var positions: [String: Int] = [:]
         return presets.map { preset in
             let name = preset.name
             positions[name, default: 0] += 1
             let prefix = counts[name] == 1 ? "" : "\(positions[name, default: 0]) · "
-            let shortcut = showShortcuts && preset.shortcut != .unbound ? preset.shortcut.label : ""
+            let shortcut = showShortcuts && preset.shortcut != .unbound ? preset.shortcut.displayLabel(language: language) : ""
             return Self(id: preset.id, name: name, displayName: prefix + name, shortcut: shortcut)
         }
     }
