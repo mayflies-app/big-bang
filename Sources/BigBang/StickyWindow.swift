@@ -67,6 +67,10 @@ import BigBangSelection
     func name(for preset: Preset) -> String {
         if preset.id == reading.followUp?.preset.id { return L10n.string(.followUpTitle, language: language) }
         guard let builtIn = preset.builtIn else { return preset.name }
+        // Saved names already follow the interface language. A name in another language may be an edit.
+        if availablePresets.contains(where: { $0.id == preset.id && $0.name.utf8.elementsEqual(preset.name.utf8) }) {
+            return preset.name
+        }
         guard AppLanguage.allCases.contains(where: { language in
             Preset.defaults(for: language).contains { $0.builtIn == builtIn && $0.name.utf8.elementsEqual(preset.name.utf8) }
         }) else { return preset.name }
@@ -245,7 +249,7 @@ struct StickyView: View {
                 }
                 Spacer(minLength: 4)
                 if !showsReadingBar || model.reading.asking { JumpToLatest(model: model) }
-                icon(copied ? "checkmark" : "doc.on.doc", help: copied ? .noteCopied : .menuCopy) {
+                icon(copied ? "checkmark" : "doc.on.doc", help: copied ? .noteCopied : .noteCopyResult) {
                     guard !clipboardAccess.isBusy else { return }
                     model.outputPasteboard.clearContents()
                     guard model.outputPasteboard.setString(model.output, forType: .string) else {

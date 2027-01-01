@@ -116,7 +116,7 @@ final class PresetTransactionTests: XCTestCase {
         form.draft.presets[0].shortcut = deleted.shortcut
         let beforeUndo = form.draft; let writes = sink.writes
         XCTAssertNil(form.undoDeletePreset())
-        XCTAssertEqual(form.error, "无法撤销删除：原快捷键已被其他预设使用，请先更改该快捷键。")
+        XCTAssertEqual(form.error, "原快捷键已被占用。请先更改冲突的快捷键，再撤销删除。")
         XCTAssertEqual(form.draft, beforeUndo)
         XCTAssertEqual(sink.writes, writes)
         XCTAssertEqual(form.lastDeletedPreset, deleted)
@@ -367,7 +367,7 @@ final class PresetTransactionTests: XCTestCase {
         XCTAssertNil(form.undoDeletePreset())
         XCTAssertEqual(form.draft, conflicted)
         XCTAssertEqual(form.lastDeletedPreset, deleted)
-        XCTAssertEqual(form.error, "无法撤销删除：原快捷键已被其他预设使用，请先更改该快捷键。")
+        XCTAssertEqual(form.error, "原快捷键已被占用。请先更改冲突的快捷键，再撤销删除。")
         form.draft.presets[0].shortcut = previousShortcut
         XCTAssertEqual(form.undoDeletePreset(), deleted.id)
     }

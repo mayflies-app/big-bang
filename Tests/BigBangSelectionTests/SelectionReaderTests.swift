@@ -730,7 +730,7 @@ final class SelectionReaderTests: XCTestCase {
                 })
                 XCTFail("Invalid metadata must not be ignored")
             }
-            catch { XCTAssertTrue(error.localizedDescription.contains("元数据无效")) }
+            catch { XCTAssertEqual((error as? AppError)?.key, .selectionInvalidMetadata) }
             XCTAssertEqual(fixture.restores, 1)
             XCTAssertEqual(phases, [.began, .ended])
         }

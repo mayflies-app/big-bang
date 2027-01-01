@@ -277,6 +277,12 @@ extension AppDelegate {
             checks["firstLaunchMatchesSystemLanguage"] = firstLaunchLanguage == AppLanguage.preferred(in: Locale.preferredLanguages)
             checks.merge(recoveryChecks) { $0 && $1 }
             checks["chineseApplicationTitleRendered"] = preview.title == "大爆炸设置" && note.window?.title == "大爆炸 · 📝 总结"
+            var renamed = Preset.defaults[0]
+            renamed.name = "🌐 Translate"
+            let renamedNote = StickyModel(preset: renamed, source: "Fixture")
+            renamedNote.language = .simplifiedChinese
+            renamedNote.updatePresets([renamed])
+            checks["notePreservesNameMatchingAnotherLanguage"] = renamedNote.displayedPresetName == renamed.name
             let loginEvent = NSAppleEventDescriptor.appleEvent(withEventClass: AEEventClass(kCoreEventClass),
                 eventID: AEEventID(kAEOpenApplication), targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
             loginEvent.setParam(NSAppleEventDescriptor(enumCode: keyAELaunchedAsLogInItem), forKeyword: keyAEPropData)
@@ -326,7 +332,7 @@ extension AppDelegate {
             checks["existingNoteLanguageUpdatesWithoutChangingOutput"] = note.model.language == .english &&
                 note.model.displayedPresetName == "📝 Summarize" && note.model.output == "Existing output stays unchanged."
             if let window = note.window {
-                checks["noteAccessibilityIsEnglish"] = await waitFor { label(window, "sticky.copy") == "Copy" }
+                checks["noteAccessibilityIsEnglish"] = await waitFor { label(window, "sticky.copy") == "Copy Full Result (Markdown)" }
                 snapshot(window, name: "sticky-en.png")
                 checks["noteWindow"] = window.canBecomeKey && !window.isOpaque && window.level == .floating &&
                     window.collectionBehavior.contains(.canJoinAllSpaces) && note.hostingView.window === window
@@ -594,6 +600,9 @@ extension AppDelegate {
                 statusItem.button?.accessibilityLabel() == "大爆炸"
             checks["menuAndExistingNoteSwitchBack"] = statusItem.menu?.items.contains(where: { $0.title == "设置…" }) == true &&
                 note.model.displayedPresetName == "📝 总结" && note.model.displayedState == "已完成"
+            if let window = note.window {
+                checks["noteCopyLabelSwitchesBack"] = await waitFor { label(window, "sticky.copy") == "复制完整结果（Markdown）" }
+            }
             _ = press("settings.section.presets")
             checks["chineseDirectInputSwitchesPreserveSavedValues"] = await waitFor {
                 label(preview, translationDirectInput) == "🌐 翻译的直接输入" &&

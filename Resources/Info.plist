@@ -37,6 +37,6 @@
 		<true/>
 	</dict>
 	<key>NSAccessibilityUsageDescription</key>
-	<string>Big Bang needs access to read selected text in the current app when you run a preset from the menu bar or with a shortcut.</string>
+	<string>Big Bang uses Accessibility to read text you select in other apps when you run a preset.</string>
 </dict>
 </plist>

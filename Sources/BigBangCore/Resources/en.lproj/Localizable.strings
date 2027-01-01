@@ -31,15 +31,15 @@
 
 /* cache */
 "cache.note" = "This Note Only";
-"cache.noteDetail" = "Result tabs stay until you close the note. The request cache lasts up to 10 minutes or until closing. Retry sends a new request.";
-"cache.offDetail" = "Turning this off immediately removes inactive tabs. Only the current result remains. Each submission sends a new request.";
+"cache.noteDetail" = "Requests are cached for up to 10 minutes. Tabs have no time limit. Closing the note clears both. Retry always sends a new request.";
+"cache.offDetail" = "Only the current result stays visible. Other tabs close immediately. Each submission sends a new request.";
 "cache.scope" = "Local Result Cache";
 "cache.shared" = "All Notes";
-"cache.sharedDetail" = "Tabs stay until you close the note. Notes can share requests and stop independently. The request cache lasts up to 10 minutes, even after closing.";
+"cache.sharedDetail" = "Notes can share a request and stop independently. Closing a note removes its tabs. Answers remain reusable for up to 10 minutes after generation.";
 "cache.sharedPrefix" = "Optimize Prompt Caching";
-"cache.sharedPrefixDetail" = "Share the prefix across default Translate, Explain and Summarize tasks from 4,096 bytes. Some models can also cache follow-up material. Output and costs may change.";
+"cache.sharedPrefixDetail" = "Default Translate, Explain and Summarize can share a prompt prefix for text of 4,096 bytes or more. Some models also cache follow-up context. Results and costs may vary.";
 "cache.shortText" = "Include short text";
-"cache.shortTextDetail" = "Adds instructions to every eligible short request. Even with hits, occasional use can cost more. Check usage before keeping this on.";
+"cache.shortTextDetail" = "Extra instructions can make short requests cost more, even on a cache hit. Compare usage before leaving this on.";
 "cache.title" = "Caching";
 
 /* common */
@@ -50,26 +50,26 @@
 
 /* connection */
 "connection.baseURL" = "API Base URL";
-"connection.baseURLDetail" = "Use the service’s base URL without /responses or /chat/completions.";
+"connection.baseURLDetail" = "Omit /responses or /chat/completions. Big Bang adds the route for you.";
 "connection.deleteKey" = "Delete saved API key";
-"connection.deleteKeyDetail" = "This removes the API key from Keychain and clears the field. You’ll need to re-enter the key to use it again.";
+"connection.deleteKeyDetail" = "This clears the field and removes the key from Keychain. You’ll need to enter it again to use it.";
 "connection.deleteKeyTitle" = "Delete the saved API key?";
 "connection.enterKey" = "Enter API key";
 "connection.key" = "API Key";
-"connection.keyDetail" = "Keys are stored in Keychain. Leave blank if the service doesn’t require a key.";
+"connection.keyDetail" = "Big Bang saves your key in Keychain. Leave this blank if no key is required.";
 "connection.model" = "Model Name";
 "connection.modelDetail" = "Enter the model ID from your provider.";
-"connection.replaceKeyDetail" = "Leave blank to keep the saved key or enter a new one to replace it. Delete the saved key if this service needs none.";
-"connection.requestDetail" = "Requests send preset instructions, your text and any saved key to the URL above.";
+"connection.replaceKeyDetail" = "Leave blank to keep the saved key. Enter a new key to replace it, or delete it if this service needs none.";
+"connection.requestDetail" = "The service above receives your text, preset instructions and any saved API key.";
 "connection.savedKey" = "Saved in Keychain";
 "connection.title" = "Connection";
 "connection.type" = "API Type";
 
 /* Local preview. Keep Markdown and paragraph breaks. */
-"demo.completed" = "Demo Complete";
-"demo.output" = "**Process selected text**\n\nSelect text in another app. Click the Big Bang icon in the menu bar and choose Translate, Explain or Summarize. You can also press the preset’s shortcut.\n\nThe result appears in a desktop note as it arrives.\n\nThis preview runs locally. No request was sent to the model service.";
-"demo.running" = "Demo · Local Simulation";
-"demo.source" = "Select text, run a preset and read the result in a note.";
+"demo.completed" = "Preview Complete";
+"demo.output" = "**Try a preset**\n\nSelect a paragraph in another app. From the Big Bang menu, choose Translate, Explain or Summarize. You can also use a preset’s shortcut.\n\nThe answer appears here as it arrives.\n\nThis preview runs on your Mac without contacting a model service.";
+"demo.running" = "Local Preview";
+"demo.source" = "How do I use a preset?";
 
 /* effort */
 "effort.detail" = "If unsure, choose Service Default. Higher reasoning effort can take longer and cost more.";
@@ -95,10 +95,10 @@
 "followUp.continue" = "Continue this branch (%@ turns)";
 "followUp.continueFirst" = "Continue this branch (1 turn)";
 "followUp.edit" = "Edit Question";
-"followUp.editHint" = "Edit only the question. Its earlier turns and material stay the same.";
+"followUp.editHint" = "Edit this question and keep the earlier turns and attached material.";
 "followUp.empty" = "Enter a question.";
 "followUp.fork" = "Ask from here";
-"followUp.forkOnly" = "No open note. Ask from here to start a new branch.";
+"followUp.forkOnly" = "This answer isn’t open. Choose Ask from here to start a new branch.";
 "followUp.forkUnavailable" = "You can’t ask from here right now.";
 "followUp.history" = "View context";
 "followUp.initial" = "Initial material";
@@ -114,9 +114,9 @@
 "followUp.turn" = "Turn %@";
 
 /* general */
-"general.detail" = "Choose your language and startup preferences.";
+"general.detail" = "Choose your language and whether Big Bang opens at login.";
 "general.language" = "Interface Language";
-"general.languageDetail" = "Changes apply immediately to the interface and default presets. Your edits are preserved.";
+"general.languageDetail" = "The interface and default presets update immediately. Your edits stay intact.";
 "general.title" = "General";
 
 /* generation */
@@ -131,19 +131,19 @@
 "input.choosePreset" = "Choose a preset for this text";
 "input.discardHint" = "Discard these edits and return to the previous result.";
 "input.placeholder" = "Type or paste text";
-"input.presetChanged" = "The preset changed. Review before submitting.";
-"input.reviewClipboard" = "Review the copied text before submitting.";
-"input.serviceChanged" = "The service, model or API key changed. Review before submitting.";
+"input.presetChanged" = "The preset changed. Check it before submitting.";
+"input.reviewClipboard" = "Check the copied text before submitting.";
+"input.serviceChanged" = "The service, model or API key changed. Check where you’re sending this text.";
 "input.submit" = "Submit";
 "input.submitHint" = "Press ⌘Enter to submit";
-"input.tooLarge" = "Input exceeds 100 KB. Shorten it and try again.";
+"input.tooLarge" = "Input exceeds 100 KB. Shorten the text and try again.";
 
 /* login */
 "login.approvalRequired" = "Allow Big Bang in System Settings → General → Login Items.";
 "login.detail" = "Open Big Bang when you log in to your Mac.";
 "login.disabled" = "Launch at login is disabled.";
 "login.enabled" = "Launch at login is enabled.";
-"login.installRequired" = "Run the installed Big Bang app from Applications to configure launch at login.";
+"login.installRequired" = "Open Big Bang from Applications to set up Launch at Login.";
 "login.openSettings" = "Open Login Items";
 "login.title" = "Launch at Login";
 "login.unavailable" = "Launch at login is unavailable. Move Big Bang to Applications and check Login Items in System Settings.";
@@ -172,11 +172,12 @@
 "note.backToResult" = "Back to Result";
 "note.close" = "Close (Esc)";
 "note.copied" = "Copied";
+"note.copyResult" = "Copy Full Result (Markdown)";
 "note.editInput" = "Edit Input";
 "note.failureLabel" = "Request Failed: %@";
 "note.followOutput" = "Follow Output";
 "note.jumpToLatest" = "Jump to Latest";
-"note.limit" = "You can open up to 8 notes at once. Close some notes first.";
+"note.limit" = "You can have up to 8 notes open. Close a note to open another.";
 "note.output" = "Output";
 "note.pin" = "Pin";
 "note.retry" = "Retry";
@@ -193,14 +194,14 @@
 "preset.clearTitle" = "Clear all presets?";
 "preset.cleared" = "All presets cleared";
 "preset.customReasoning" = "Custom Reasoning";
-"preset.customReasoningDetail" = "Turn off to use global reasoning settings. This preset’s choices are saved.";
+"preset.customReasoningDetail" = "Turn off to use global reasoning settings. This preset keeps its own settings for later.";
 "preset.customReasoningLabel" = "Custom Reasoning for %@";
 "preset.delete" = "Delete preset";
 "preset.deleteLabel" = "Delete %@ preset";
 "preset.deleted" = "Deleted “%@”";
-"preset.detail" = "Set instructions and shortcuts for each preset.";
+"preset.detail" = "Choose instructions, models and shortcuts for each preset.";
 "preset.directInput" = "Direct Input";
-"preset.directInputDetail" = "Open a blank input field instead of reading the selection.";
+"preset.directInputDetail" = "Open a blank editor and skip reading the selection.";
 "preset.directInputLabel" = "Direct Input for %@";
 "preset.dismissUndo" = "Dismiss undo notification";
 "preset.empty" = "No presets";
@@ -216,14 +217,14 @@
 "preset.newName" = "New Preset";
 "preset.recordShortcut" = "Press shortcut…";
 "preset.restore" = "Restore Defaults";
-"preset.restoreDetail" = "Restore Defaults adds missing presets and keeps your edits.";
+"preset.restoreDetail" = "Restore missing defaults without replacing your edits.";
 "preset.search" = "Search Presets…";
 "preset.searchEmpty" = "No matching presets";
 "preset.searchLabel" = "Search Presets Shortcut";
 "preset.shortcutClear" = "Clear shortcut";
 "preset.shortcutDetail" = "Click a shortcut, then press a combination with ⌃, ⌥ or ⌘. Delete clears it. Esc cancels.";
 "preset.shortcutLabel" = "Shortcut for %@";
-"preset.shortcutTaken" = "Cannot undo deletion: another preset uses its original shortcut. Change that shortcut first.";
+"preset.shortcutTaken" = "The original shortcut is in use. Change the conflicting shortcut before undoing the deletion.";
 "preset.shortcutUnbound" = "Not Set";
 "preset.title" = "Presets";
 "preset.undoDelete" = "Undo Delete";
@@ -240,7 +241,7 @@
 "reading.actions" = "More";
 "reading.both" = "Source and result";
 "reading.clipboard" = "Read via Clipboard";
-"reading.clipboardDetail" = "If direct reading fails, Big Bang uses ⌘C and tries to restore the clipboard. Review and submit the copied text.";
+"reading.clipboardDetail" = "If direct reading fails, Big Bang tries ⌘C and restores the clipboard when possible. You review the text before sending.";
 "reading.detail" = "Choose how to read text selected in other apps.";
 "reading.discard" = "Discard and Switch";
 "reading.dismiss" = "Dismiss";
@@ -248,21 +249,21 @@
 "reading.granted" = "Granted";
 "reading.images" = "Allow Remote Images in This Note";
 "reading.include" = "Include";
-"reading.limit" = "This note can keep 7 previous results totaling 4 MiB. Remove one in More or discard this result.";
+"reading.limit" = "Each note holds up to 7 previous results totaling at most 4 MiB. Remove one in More or discard the current result.";
 "reading.notReady" = "The result is still updating. Try again when it’s ready.";
 "reading.openSettings" = "Open System Settings";
 "reading.permission" = "Accessibility Permission";
 "reading.permissionDetail" = "Allow Big Bang to read text you select in other apps.";
 "reading.permissionRequired" = "Permission Required";
 "reading.recover" = "Restore Previous Result";
-"reading.remoteWarning" = "Loading images may contact their hosts. Applies only to this note.";
+"reading.remoteWarning" = "Loading images can contact other websites. This setting applies only to this note.";
 "reading.remove" = "Remove Previous Result";
 "reading.removeOne" = "Remove %@";
 "reading.replace" = "Discard and Retry";
 "reading.result" = "Current result";
 "reading.resultLabel" = "Result";
 "reading.selected" = "Selected text";
-"reading.selection" = "Review Selected Result in Draft";
+"reading.selection" = "Review Selection in Draft";
 "reading.send" = "Ask in New Note";
 "reading.source" = "Source";
 "reading.switchResult" = "Open %@";
@@ -272,44 +273,44 @@
 "recovery.backup" = "Back Up and Reset…";
 "recovery.changed" = "The original settings changed. Restart Big Bang to load them.";
 "recovery.confirm" = "Use This Address";
-"recovery.detail" = "Requests and shortcuts are paused. Cancel to keep your settings unchanged, or enter the API base URL and save a backup to restore the default presets and options. Any API key already in Keychain will be used with this address.";
+"recovery.detail" = "Requests and shortcuts are paused. Enter a trusted API base URL and save a backup to reset presets and options. Any key in Keychain will be sent to this address. Cancel to keep your settings.";
 "recovery.failed" = "Couldn’t save the backup. Your settings are unchanged. Choose a new file in a writable folder.";
 "recovery.menu" = "Recover Settings…";
-"recovery.missingDetail" = "There’s no saved service address, but an API key may still be in Keychain. Requests and shortcuts are paused. Enter the API base URL you trust with that key to continue.";
+"recovery.missingDetail" = "Requests and shortcuts are paused. Your service address is missing, but a key may remain in Keychain. Enter an API base URL you trust with that key.";
 "recovery.missingTitle" = "Confirm the service address";
 
 /* selection */
 "selection.clipboardChanged" = "The clipboard changed. Select the text and try again.";
 "selection.composing" = "Finish composing text before running the preset.";
-"selection.copyFailed" = "Could not copy the selected text. Make sure this app supports ⌘C and text is selected.";
-"selection.copyUnavailable" = "Could not send the copy shortcut.";
+"selection.copyFailed" = "Couldn’t copy the selection. Select text in an app that supports ⌘C and try again.";
+"selection.copyUnavailable" = "Couldn’t send ⌘C. Paste the text into the note.";
 "selection.empty" = "No text is selected.";
 "selection.focusChanged" = "Text focus changed. Select the text and run the preset again.";
-"selection.invalidMetadata" = "The editor's copy metadata is invalid or inconsistent. Select and copy the text again.";
+"selection.invalidMetadata" = "The editor returned inconsistent copy data. Select the text again or paste it manually.";
 "selection.notText" = "The selection is not text, or copying has not finished.";
 "selection.noteEmpty" = "No usable text selected. Select another passage.";
 "selection.password" = "Text in password fields will not be read.";
 "selection.permission" = "Allow Big Bang in System Settings → Privacy & Security → Accessibility, then run the preset again.";
-"selection.releaseShortcut" = "Release any held keys, then try copying the selected text again.";
-"selection.restoreFailed" = "Could not restore all clipboard formats. Check the clipboard contents.";
+"selection.releaseShortcut" = "Release the keys and run the preset again.";
+"selection.restoreFailed" = "Couldn’t restore all clipboard formats. Check the clipboard contents.";
 "selection.selectInApp" = "Select text in another app, then run the preset.";
 "selection.selectInNote" = "Select text in the note's output, then run the preset.";
-"selection.snapshotFailed" = "Unable to save all clipboard formats. Paste the text manually.";
+"selection.snapshotFailed" = "Couldn’t save every clipboard format. Copy skipped. Paste the text manually.";
 "selection.tooLarge" = "The selected text exceeds 100 KB. Select a smaller amount of text.";
-"selection.unavailable" = "Can’t read the selection. Check Text Reading in Settings or paste the text directly.";
+"selection.unavailable" = "Can’t read the selection. Check Settings → Text Reading or paste the text into the note.";
 "selection.unknownFocus" = "Couldn’t identify the focused control. Select the text again or paste it manually.";
-"selection.unknownSecurity" = "Couldn’t rule out a password field. Reading was skipped. Try again in a regular text field.";
-"selection.wholeLine" = "No text is selected. A whole line copied by the editor will not be read.";
+"selection.unknownSecurity" = "This may be a password field. Select text in a regular text field and try again.";
+"selection.wholeLine" = "No text is selected. Big Bang skipped the whole line copied by the editor.";
 
 /* service */
 "service.advanced" = "Generation and Cache Options";
-"service.cost" = "Sends a short test message and any saved key to the service above using the global model. Your provider may charge for this request.";
+"service.cost" = "Sends a fixed message using the global model and any saved key. Your provider may charge for this test.";
 "service.detail" = "Manage connections, generation, caching and usage.";
 "service.examples" = "Configuration Examples";
 "service.examplesDetail" = "OpenAI · Responses · https://api.openai.com/v1\nLocal · Chat Completions · http://127.0.0.1:11434/v1\nUse a model installed on the local service. Delete the saved key before testing a service without authentication.";
 "service.inherit" = "Use global model (%@)";
 "service.keyChanged" = "The saved API key differs from the one entered. Re-enter the key before testing.";
-"service.presetHelp" = "Enter a model ID from the same service. Clear it to use the global model.";
+"service.presetHelp" = "Use a model ID from this service. Leave blank to use the global model.";
 "service.presetModel" = "Model for %@";
 "service.success" = "Model responded successfully";
 "service.test" = "Test Connection";
@@ -339,13 +340,13 @@
 "usage.allTime" = "All Time";
 "usage.cachedTokens" = "Cached input tokens";
 "usage.combined" = "Requests combined";
-"usage.detail" = "Totals stay on this Mac until reset. The server rate divides cached tokens by input tokens with cache data. A dash means no data.";
+"usage.detail" = "Totals stay on this Mac until reset. The server cache hit rate counts only input tokens with cache data. A dash means no data.";
 "usage.duration" = "Avg. request time";
 "usage.firstText" = "Avg. time to first text";
 "usage.hitRate" = "Server cache hit rate";
 "usage.inputTokens" = "Input tokens";
 "usage.localHits" = "Local cache hits";
-"usage.measuredInput" = "Input with cache data";
+"usage.measuredInput" = "Input tokens with cache data";
 "usage.milliseconds" = "%@ ms";
 "usage.outputTokens" = "Output tokens";
 "usage.period" = "Statistics Period";
@@ -356,11 +357,11 @@
 
 /* validation */
 "validation.apiKey" = "Enter an API key without spaces or line breaks, or clear the field to keep the saved key.";
-"validation.baseRoute" = "Enter the API base URL (usually ending in /v1), without the /responses or /chat/completions route.";
+"validation.baseRoute" = "Enter the API base URL without /responses or /chat/completions. It usually ends in /v1.";
 "validation.baseURL" = "Enter a complete HTTP(S) API base URL, such as https://api.openai.com/v1, without credentials, query parameters, or fragments.";
 "validation.duplicatePreset" = "Preset IDs must be unique.";
-"validation.duplicateShortcut" = "Duplicate shortcuts. Choose a different shortcut for each preset.";
+"validation.duplicateShortcut" = "Shortcut already in use. Choose a different shortcut for each preset and for search.";
 "validation.modelRequired" = "Enter a model name.";
 "validation.port" = "The port in the API base URL is invalid.";
-"validation.presetRequired" = "Preset names and prompts cannot be empty.";
+"validation.presetRequired" = "Enter a name and instructions for each preset.";
 "validation.shortcutModifier" = "Shortcuts require at least one Command, Option, or Control modifier.";

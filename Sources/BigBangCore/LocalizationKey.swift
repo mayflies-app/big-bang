@@ -159,6 +159,7 @@ extension L10n {
         case noteBackToResult = "note.backToResult"
         case noteClose = "note.close"
         case noteCopied = "note.copied"
+        case noteCopyResult = "note.copyResult"
         case noteEditInput = "note.editInput"
         case noteFailureLabel = "note.failureLabel"
         case noteFollowOutput = "note.followOutput"

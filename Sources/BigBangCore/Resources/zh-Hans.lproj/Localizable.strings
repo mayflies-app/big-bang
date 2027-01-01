@@ -31,15 +31,15 @@
 
 /* cache */
 "cache.note" = "仅此便签";
-"cache.noteDetail" = "便签打开期间可回看结果标签。请求缓存最多保留 10 分钟，关窗即清除。重试会重新请求。";
-"cache.offDetail" = "关闭后立即移除其他结果标签，只保留当前结果。每次提交都重新请求。";
+"cache.noteDetail" = "请求缓存最多保留 10 分钟，结果标签不受此限制。关闭便签会清除两者。重试总会发起新请求。";
+"cache.offDetail" = "立即移除其他结果标签，只保留当前结果。每次提交都会发起新请求。";
 "cache.scope" = "本地结果缓存";
 "cache.shared" = "所有便签";
-"cache.sharedDetail" = "结果标签保留到关窗。多个便签可共用请求并独立停止。请求缓存最多保留 10 分钟，关窗后仍可复用。";
+"cache.sharedDetail" = "多张便签可共用请求，也可单独停止。关闭便签会移除标签，回答在生成后 10 分钟内仍可复用。";
 "cache.sharedPrefix" = "优化提示词缓存";
-"cache.sharedPrefixDetail" = "用默认指令翻译、解释和总结同一篇原文时，共用请求前缀。适用于至少 4,096 字节的原文。部分模型还可复用追问材料。费用和生成结果可能变化。";
+"cache.sharedPrefixDetail" = "原文达到 4,096 字节时，默认的翻译、解释和总结可共用提示词前缀。部分模型也能缓存追问上下文。结果和费用可能变化。";
 "cache.shortText" = "短文本也共用指令";
-"cache.shortTextDetail" = "每次处理短文都会额外发送指令。偶尔切换任务，即使命中也可能更贵。建议对照用量决定是否保留。";
+"cache.shortTextDetail" = "短文本也会附加指令，即使命中缓存，费用也可能更高。建议对比用量后再决定是否保留。";
 "cache.title" = "缓存设置";
 
 /* common */
@@ -50,29 +50,29 @@
 
 /* connection */
 "connection.baseURL" = "API 基础地址";
-"connection.baseURLDetail" = "填写服务提供的基础地址，省略 /responses 或 /chat/completions。";
+"connection.baseURLDetail" = "无需填写 /responses 或 /chat/completions，大爆炸会自动补上。";
 "connection.deleteKey" = "删除已保存的密钥";
-"connection.deleteKeyDetail" = "将从钥匙串删除密钥并清空输入框。下次使用时需要重新输入。";
+"connection.deleteKeyDetail" = "将清空输入框并从钥匙串删除密钥。再次使用时需要重新输入。";
 "connection.deleteKeyTitle" = "删除已保存的 API 密钥？";
 "connection.enterKey" = "输入密钥";
 "connection.key" = "API 密钥";
 "connection.keyDetail" = "密钥保存在系统钥匙串中。服务无需密钥时可留空。";
 "connection.model" = "模型名称";
 "connection.modelDetail" = "填写服务提供的模型 ID。";
-"connection.replaceKeyDetail" = "留空沿用已保存的密钥，输入新密钥即可替换。无需密钥时，请删除已保存的密钥。";
-"connection.requestDetail" = "请求会将预设指令、原文和已保存的密钥发送到上述地址。";
+"connection.replaceKeyDetail" = "留空会沿用已保存的密钥。输入新密钥可替换旧密钥。服务无需密钥时，请删除旧密钥。";
+"connection.requestDetail" = "原文、预设指令和已保存的 API 密钥会发送到上方的服务地址。";
 "connection.savedKey" = "已保存在钥匙串";
 "connection.title" = "服务连接";
 "connection.type" = "API 类型";
 
 /* Local preview. Keep Markdown and paragraph breaks. */
-"demo.completed" = "演示已完成";
-"demo.output" = "**处理选中文本**\n\n在其他应用中选中文本，点按菜单栏中的大爆炸图标，选择翻译、解释或总结。也可以直接按对应的快捷键。\n\n结果会逐步显示在桌面便签中。\n\n这是本地预览，未向模型服务发送请求。";
-"demo.running" = "演示 · 本地模拟";
-"demo.source" = "选中文本，运行预设，在便签中查看结果。";
+"demo.completed" = "预览完成";
+"demo.output" = "**试用预设**\n\n在其他应用中选中一段文字，从菜单栏的大爆炸菜单中选择「翻译」「解释」或「总结」。也可以按预设的快捷键。\n\n回答会逐步显示在这里。\n\n本次预览在你的 Mac 上运行，没有向模型服务发送请求。";
+"demo.running" = "本地预览";
+"demo.source" = "如何使用预设？";
 
 /* effort */
-"effort.detail" = "不确定时选“服务默认”。提高推理等级可能增加等待时间和费用。";
+"effort.detail" = "不确定时请选择「服务默认」。提高推理等级可能增加等待时间和费用。";
 "effort.extraHigh" = "极高";
 "effort.high" = "高";
 "effort.low" = "低";
@@ -98,7 +98,7 @@
 "followUp.editHint" = "只修改当前问题，保留此前问答和附带材料。";
 "followUp.empty" = "请输入问题。";
 "followUp.fork" = "从这里问";
-"followUp.forkOnly" = "没有打开的便签，只能从这里追问。";
+"followUp.forkOnly" = "当前未显示这份回答。选择「从这里问」可新建分支。";
 "followUp.forkUnavailable" = "暂时无法从这里追问。";
 "followUp.history" = "查看附带内容";
 "followUp.initial" = "起始材料";
@@ -114,9 +114,9 @@
 "followUp.turn" = "第 %@ 轮";
 
 /* general */
-"general.detail" = "选择显示语言和启动方式。";
+"general.detail" = "选择界面语言和是否在登录时启动。";
 "general.language" = "界面语言";
-"general.languageDetail" = "立即更新界面和默认预设，保留自定义内容。";
+"general.languageDetail" = "界面和默认预设会立即更新，已修改的内容保持不变。";
 "general.title" = "常规";
 
 /* generation */
@@ -131,19 +131,19 @@
 "input.choosePreset" = "选择处理原文的预设";
 "input.discardHint" = "放弃本次编辑，返回上次结果。";
 "input.placeholder" = "输入或粘贴文本";
-"input.presetChanged" = "预设已更改，请确认后提交。";
-"input.reviewClipboard" = "请核对复制的文本后提交。";
-"input.serviceChanged" = "服务、模型或 API 密钥已更改，请确认后提交。";
+"input.presetChanged" = "预设已更改，请核对后再提交。";
+"input.reviewClipboard" = "提交前请核对复制的文字。";
+"input.serviceChanged" = "服务、模型或 API 密钥已更改。请核对发送目标后再提交。";
 "input.submit" = "提交";
 "input.submitHint" = "按 ⌘Enter 提交";
-"input.tooLarge" = "输入文本超过 100 KB，请缩小内容后重试。";
+"input.tooLarge" = "输入超过 100 KB，请缩短文本后重试。";
 
 /* login */
-"login.approvalRequired" = "请在系统设置的登录项中允许大爆炸启动。";
+"login.approvalRequired" = "请在「系统设置 → 通用 → 登录项」中允许大爆炸启动。";
 "login.detail" = "登录 Mac 时自动打开大爆炸。";
 "login.disabled" = "登录时启动已关闭。";
 "login.enabled" = "已启用登录时启动。";
-"login.installRequired" = "请从应用程序文件夹运行已安装的大爆炸，以设置登录时启动。";
+"login.installRequired" = "请从「应用程序」文件夹打开大爆炸，再设置「登录时启动」。";
 "login.openSettings" = "打开登录项设置";
 "login.title" = "登录时启动";
 "login.unavailable" = "登录时启动不可用。请将大爆炸放入应用程序文件夹，并检查系统登录项。";
@@ -172,11 +172,12 @@
 "note.backToResult" = "返回结果";
 "note.close" = "关闭（Esc）";
 "note.copied" = "已复制";
+"note.copyResult" = "复制完整结果（Markdown）";
 "note.editInput" = "编辑原文";
 "note.failureLabel" = "请求失败：%@";
 "note.followOutput" = "跟随输出";
 "note.jumpToLatest" = "回到最新内容";
-"note.limit" = "最多同时打开 8 个便签，请先关闭部分便签。";
+"note.limit" = "最多可同时打开 8 张便签。请先关闭一张再试。";
 "note.output" = "输出内容";
 "note.pin" = "置顶";
 "note.retry" = "重试";
@@ -193,14 +194,14 @@
 "preset.clearTitle" = "清空所有预设？";
 "preset.cleared" = "已清空预设";
 "preset.customReasoning" = "单独设置推理";
-"preset.customReasoningDetail" = "关闭后使用全局推理设置，并保留此预设的选择。";
+"preset.customReasoningDetail" = "关闭后跟随全局推理设置，再次开启时会沿用此预设的选择。";
 "preset.customReasoningLabel" = "%@的独立推理设置";
 "preset.delete" = "删除预设";
 "preset.deleteLabel" = "删除%@预设";
 "preset.deleted" = "已删除“%@”";
-"preset.detail" = "为每个预设设置指令和快捷键。";
+"preset.detail" = "为各个预设设置指令、模型和快捷键。";
 "preset.directInput" = "直接输入";
-"preset.directInputDetail" = "直接打开输入框，不读取选中文本。";
+"preset.directInputDetail" = "打开空白编辑框，不读取选中文本。";
 "preset.directInputLabel" = "%@的直接输入";
 "preset.dismissUndo" = "关闭撤销提示";
 "preset.empty" = "暂无预设";
@@ -216,14 +217,14 @@
 "preset.newName" = "新预设";
 "preset.recordShortcut" = "按下快捷键…";
 "preset.restore" = "恢复默认预设";
-"preset.restoreDetail" = "恢复默认预设只会补回缺失项，保留已有修改。";
+"preset.restoreDetail" = "只补回缺失的默认预设，保留已有修改。";
 "preset.search" = "搜索预设…";
 "preset.searchEmpty" = "没有匹配的预设";
 "preset.searchLabel" = "搜索预设快捷键";
 "preset.shortcutClear" = "清除快捷键";
 "preset.shortcutDetail" = "点按快捷键，再按包含 ⌃、⌥ 或 ⌘ 的组合键。按 Delete 清除，按 Esc 取消。";
 "preset.shortcutLabel" = "%@的快捷键";
-"preset.shortcutTaken" = "无法撤销删除：原快捷键已被其他预设使用，请先更改该快捷键。";
+"preset.shortcutTaken" = "原快捷键已被占用。请先更改冲突的快捷键，再撤销删除。";
 "preset.shortcutUnbound" = "未设置";
 "preset.title" = "处理预设";
 "preset.undoDelete" = "撤销删除";
@@ -240,7 +241,7 @@
 "reading.actions" = "更多";
 "reading.both" = "原文和结果";
 "reading.clipboard" = "使用剪贴板读取";
-"reading.clipboardDetail" = "无法直接读取时，使用 ⌘C 复制并尝试恢复剪贴板。复制的文本需核对后提交。";
+"reading.clipboardDetail" = "无法直接读取时，大爆炸会尝试用 ⌘C 复制并恢复剪贴板。复制的文字需经你确认后才会发送。";
 "reading.detail" = "选择如何读取其他应用中的选中文本。";
 "reading.discard" = "放弃当前结果并切换";
 "reading.dismiss" = "关闭提示";
@@ -248,21 +249,21 @@
 "reading.granted" = "已授权";
 "reading.images" = "允许这张便签加载远程图片";
 "reading.include" = "附带";
-"reading.limit" = "每张便签最多保留 7 份旧结果，合计 4 MiB。可在「更多」中移除旧结果，或放弃当前结果。";
+"reading.limit" = "每张便签最多保留 7 份旧结果，合计不超过 4 MiB。请在「更多」中移除旧结果，或放弃当前结果。";
 "reading.notReady" = "结果仍在更新，请稍后再试。";
 "reading.openSettings" = "打开系统设置";
 "reading.permission" = "辅助功能权限";
 "reading.permissionDetail" = "允许大爆炸读取你在其他应用中选中的文本。";
 "reading.permissionRequired" = "需要授权";
 "reading.recover" = "恢复上次结果";
-"reading.remoteWarning" = "加载图片会访问图片所在的网站，仅对这张便签生效。";
+"reading.remoteWarning" = "加载图片可能访问外部网站。此设置仅对当前便签生效。";
 "reading.remove" = "移除旧结果";
 "reading.removeOne" = "移除「%@」";
 "reading.replace" = "放弃当前结果并重试";
 "reading.result" = "当前结果";
 "reading.resultLabel" = "结果";
 "reading.selected" = "选中片段";
-"reading.selection" = "在草稿中处理结果选区";
+"reading.selection" = "在草稿中核对选中片段";
 "reading.send" = "在新便签中提问";
 "reading.source" = "原文";
 "reading.switchResult" = "查看「%@」";
@@ -272,38 +273,38 @@
 "recovery.backup" = "备份并重置…";
 "recovery.changed" = "原设置已经更改，请重新启动大爆炸以载入新设置。";
 "recovery.confirm" = "使用此地址";
-"recovery.detail" = "请求和快捷键已暂停。取消可保留原设置。若要恢复默认预设和选项，请填写 API 基础地址并保存备份。钥匙串中已有的 API 密钥会用于该地址。";
+"recovery.detail" = "请求和快捷键已暂停。填写可信的 API 基础地址并保存备份后，将重置预设和选项。后续请求会将钥匙串中已有的密钥发往该地址。取消可保留原设置。";
 "recovery.failed" = "无法保存备份，原设置未更改。请在可写入的文件夹中选择新的文件名。";
 "recovery.menu" = "恢复设置…";
-"recovery.missingDetail" = "找不到已保存的服务地址，钥匙串中可能仍有 API 密钥。请求和快捷键已暂停。请填写你信任且可以接收此密钥的 API 基础地址。";
+"recovery.missingDetail" = "请求和快捷键已暂停。服务地址已丢失，但钥匙串中可能仍有密钥。请填写你信任且可接收该密钥的 API 基础地址。";
 "recovery.missingTitle" = "确认服务地址";
 
 /* selection */
 "selection.clipboardChanged" = "剪贴板已更改，请重新选择后重试。";
 "selection.composing" = "请先完成输入法组字，再运行预设。";
-"selection.copyFailed" = "未能复制选中文本。请确认当前应用支持 ⌘C 且已选中文本。";
-"selection.copyUnavailable" = "无法发送复制快捷键。";
+"selection.copyFailed" = "无法复制选中文本。请确认当前应用支持 ⌘C，重新选中文字后再试。";
+"selection.copyUnavailable" = "无法发送 ⌘C，请将文字粘贴到便签中。";
 "selection.empty" = "当前没有选中的文本。";
 "selection.focusChanged" = "文本焦点已改变，请重新选中文本并运行预设。";
-"selection.invalidMetadata" = "编辑器提供的复制元数据无效或矛盾，请重新选择并复制。";
+"selection.invalidMetadata" = "编辑器返回的复制信息不一致。请重新选中文字，或手动粘贴。";
 "selection.notText" = "选择的内容不是文本，或复制尚未完成。";
 "selection.noteEmpty" = "选区里没有可用文字，请重新选择。";
 "selection.password" = "密码输入框中的文本不会被读取。";
-"selection.permission" = "请先在系统设置 → 隐私与安全性 → 辅助功能中允许大爆炸，然后重新运行预设。";
-"selection.releaseShortcut" = "请松开按键后重试，以便复制选中文本。";
-"selection.restoreFailed" = "未能完整恢复剪贴板，请检查剪贴板内容。";
+"selection.permission" = "请在「系统设置 → 隐私与安全性 → 辅助功能」中允许大爆炸访问，再运行预设。";
+"selection.releaseShortcut" = "请松开按键，再运行预设。";
+"selection.restoreFailed" = "未能恢复剪贴板的全部格式，请检查剪贴板内容。";
 "selection.selectInApp" = "请先在其他应用中选中文本，再运行预设。";
 "selection.selectInNote" = "请先在便签正文中选中文字，再运行预设。";
-"selection.snapshotFailed" = "无法完整保存剪贴板，请手动粘贴文本。";
+"selection.snapshotFailed" = "无法保存剪贴板的全部格式，已跳过复制。请手动粘贴文字。";
 "selection.tooLarge" = "选中文本超过 100 KB，请缩小选择范围。";
-"selection.unavailable" = "当前应用没有提供可读取的选中文本。请检查“文本读取”设置，或将文本粘贴到便签中。";
+"selection.unavailable" = "无法读取选中文本。请检查「设置 → 文本读取」，或将文字粘贴到便签中。";
 "selection.unknownFocus" = "无法确认当前焦点，请重新选择文本或手动粘贴。";
-"selection.unknownSecurity" = "无法确认是否为密码框，已跳过读取。请在普通文本框中重试。";
-"selection.wholeLine" = "当前没有选中的文本。编辑器复制的整行不会被读取。";
+"selection.unknownSecurity" = "这里可能是密码框，已跳过读取。请在普通文本框中重试。";
+"selection.wholeLine" = "没有选中文字，已跳过编辑器自动复制的整行内容。";
 
 /* service */
 "service.advanced" = "生成与缓存选项";
-"service.cost" = "使用全局模型，向上方服务发送一条简短的测试消息和已保存的密钥。服务商可能收取费用。";
+"service.cost" = "使用全局模型和已保存的密钥发送一条固定消息。服务商可能会为本次测试收费。";
 "service.detail" = "设置模型连接、生成选项和缓存，查看用量。";
 "service.examples" = "配置示例";
 "service.examplesDetail" = "OpenAI · Responses · https://api.openai.com/v1\n本地服务 · Chat Completions · http://127.0.0.1:11434/v1\n请填写本地已安装的模型名。测试无需认证的本地服务前，请删除已保存的密钥。";
@@ -339,13 +340,13 @@
 "usage.allTime" = "累计";
 "usage.cachedTokens" = "已缓存的输入 Token";
 "usage.combined" = "合并请求次数";
-"usage.detail" = "统计在本机累计，直到手动重置。服务端命中率为已缓存的输入 Token 占可统计输入的比例。未返回缓存数据的请求不计入该比例。“—”表示暂无数据。";
+"usage.detail" = "统计保存在本机，重置后清除。服务端缓存命中率只统计有缓存数据的输入 Token。「—」表示暂无数据。";
 "usage.duration" = "平均请求耗时";
 "usage.firstText" = "平均首字等待时间";
 "usage.hitRate" = "服务端缓存命中率";
 "usage.inputTokens" = "输入 Token";
 "usage.localHits" = "本地缓存命中次数";
-"usage.measuredInput" = "可统计的输入 Token";
+"usage.measuredInput" = "有缓存数据的输入 Token";
 "usage.milliseconds" = "%@ 毫秒";
 "usage.outputTokens" = "输出 Token";
 "usage.period" = "统计时段";
@@ -356,11 +357,11 @@
 
 /* validation */
 "validation.apiKey" = "密钥中不能包含空格或换行。如需保留已保存的密钥，请清空输入框。";
-"validation.baseRoute" = "请填写 API 基础地址（通常以 /v1 结尾），不要填写 /responses 或 /chat/completions 的完整地址。";
+"validation.baseRoute" = "请填写 API 基础地址，通常以 /v1 结尾。无需添加 /responses 或 /chat/completions。";
 "validation.baseURL" = "请输入完整的 HTTP 或 HTTPS 基础地址，例如 https://api.openai.com/v1。请移除账号、查询参数和片段。";
 "validation.duplicatePreset" = "预设 ID 重复。";
-"validation.duplicateShortcut" = "快捷键重复，请为每个预设设置不同的快捷键。";
+"validation.duplicateShortcut" = "快捷键已被占用。请为各个预设和预设搜索分配不同的快捷键。";
 "validation.modelRequired" = "请输入模型名称。";
 "validation.port" = "API 基础地址中的端口无效。";
-"validation.presetRequired" = "预设名称和提示词不能为空。";
+"validation.presetRequired" = "请为每个预设填写名称和处理指令。";
 "validation.shortcutModifier" = "快捷键至少需要 Command、Option 或 Control 中的一个修饰键。";

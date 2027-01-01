@@ -2333,12 +2333,12 @@ extension StickyPresetSwitchVerification {
             note.model.output += "\nLater streamed fragment"
             // Allow a normal SwiftUI update, while keeping the deadline well below feedback expiry.
             for _ in 0..<20 {
-                if element(in: note.window, identifier: "sticky.copy").flatMap(accessibilityLabel) == L10n.string(.menuCopy, language: language) { break }
+                if element(in: note.window, identifier: "sticky.copy").flatMap(accessibilityLabel) == L10n.string(.noteCopyResult, language: language) { break }
                 try? await Task.sleep(for: .milliseconds(20))
             }
             checks[prefix + "newStreamDeltaClearsCopyConfirmation"] =
                 ProcessInfo.processInfo.systemUptime - changedAt < 0.8 &&
-                element(in: note.window, identifier: "sticky.copy").flatMap(accessibilityLabel) == L10n.string(.menuCopy, language: language)
+                element(in: note.window, identifier: "sticky.copy").flatMap(accessibilityLabel) == L10n.string(.noteCopyResult, language: language)
             checks[prefix + "streamDeltaDoesNotRewriteClipboard"] = board.changeCount == ownedCount &&
                 board.string(forType: .string) == "First streamed fragment"
             let recopied = await press(in: note.window, identifier: "sticky.copy")
