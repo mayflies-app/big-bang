@@ -3,6 +3,9 @@ import footnote from 'markdown-it-footnote';
 import taskLists from 'markdown-it-task-lists';
 import libraries from './libraries.cjs';
 
+const english = {image: '[image]', diagramError: 'Couldn’t render the diagram. Showing the source.'};
+const chinese = {image: '[图片]', diagramError: '无法渲染图表，已显示源码。'};
+
 export function safeLink(value, image = false) {
   if (!value || /[\u0000-\u0020\u007f]/.test(value)) return false;
   if (image && /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,[A-Za-z0-9+/=]+$/i.test(value)) return true;
@@ -107,7 +110,9 @@ export function createRenderer() {
   };
   md.renderer.rules.image = (tokens, index, options, env, self) => {
     const token = tokens[index]; const alt = self.renderInlineAsText(token.children || [], options, env); const src = token.attrGet('src');
-    if (!safeLink(src, true) || (!env.allowsRemoteImages && !/^data:/i.test(src))) return `<span class="image-fallback">${md.utils.escapeHtml(alt || '[image]')}</span>`;
+    if (!safeLink(src, true) || (!env.allowsRemoteImages && !/^data:/i.test(src))) {
+      return `<span class="image-fallback">${md.utils.escapeHtml(alt || env.labels.image)}</span>`;
+    }
     return `<img src="${md.utils.escapeHtml(src)}" alt="${md.utils.escapeHtml(alt)}" loading="eager" referrerpolicy="no-referrer">`;
   };
   md.block.ruler.before('fence', 'sticky_fence_closure', (state, startLine, endLine) => {
@@ -179,8 +184,9 @@ export function createRenderer() {
     });
   });
   md.renderer.rules.blockquote_open = (tokens, index, options, env, self) => self.renderToken(tokens, index, options) + (tokens[index].meta?.alert ? `<p class="markdown-alert-title">${tokens[index].meta.alert}</p>` : '');
-  return (text, allowsRemoteImages = false) => {
-    const env = {source: String(text || ''), diagrams: [], allowsRemoteImages: allowsRemoteImages === true};
-    return {html: md.render(env.source, env), diagrams: env.diagrams};
+  return (text, allowsRemoteImages = false, language = 'zh-Hans') => {
+    const labels = language.startsWith('zh') ? chinese : english;
+    const env = {source: String(text || ''), diagrams: [], allowsRemoteImages: allowsRemoteImages === true, labels};
+    return {html: md.render(env.source, env), diagrams: env.diagrams, labels};
   };
 }

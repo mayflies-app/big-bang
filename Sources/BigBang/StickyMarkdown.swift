@@ -196,7 +196,7 @@ struct StickyMarkdownView: NSViewRepresentable {
         inFlight = (revision, source)
         let payload: [String: Any] = ["text": source, "dark": dark, "allowsRemoteImages": allowsRemoteImages,
                                      "documentID": documentID?.uuidString ?? "",
-                                     "language": language == .english ? "en" : "zh-CN", "revision": revision]
+                                     "language": language.rawValue, "revision": revision]
         callAsyncJavaScript("window.sticky.render(payload);", arguments: ["payload": payload], in: nil, in: .page) { [weak self, sent = revision] result in
             guard case .failure(let error) = result, let self, self.inFlight?.revision == sent else { return }
             self.inFlight = nil
@@ -464,6 +464,7 @@ struct StickyMarkdownView: NSViewRepresentable {
               // selectionchange events while replacing the text node.
               restoredSelection=selection();post({type:'selection',...restoredSelection,restored:true});};
             window.sticky={render:p=>{const saved=documentID===p.documentID?captureSelection():null;
+              document.documentElement.lang=p.language;
               documentID=p.documentID;revision=p.revision;root.textContent=p.text;
               root.style.color=p.dark?'#ededed':'#222';restoreSelection(saved);layout();},selection,selectRange};
             document.addEventListener('selectionchange',()=>{const current=selection();

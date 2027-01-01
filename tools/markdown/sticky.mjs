@@ -82,7 +82,7 @@ function layout() {
     post({type: 'layout', revision, settled: settledRevision === revision, height: Math.ceil(root.getBoundingClientRect().height) + 1, width: Math.ceil(document.documentElement.clientWidth), text: indexText().text});
   });
 }
-async function renderDiagrams(diagrams, expected, dark) {
+async function renderDiagrams(diagrams, expected, dark, errorTitle) {
   if (expected !== revision) return;
   // A classic local script works under WKWebView's file URL and existing CSP.
   if (!libraries.diagrams) {
@@ -92,20 +92,27 @@ async function renderDiagrams(diagrams, expected, dark) {
       script.onload = script.onerror = () => { script.remove(); resolve(); };
       document.head.append(script);
     });
-    if (expected !== revision || !libraries.diagrams) return;
+    if (expected !== revision) return;
   }
-  const {mermaid, cleanDiagram} = libraries.diagrams;
-  mermaid.initialize({startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default', suppressErrorRendering: true, htmlLabels: false, maxTextSize: 100000, maxEdges: 1000, secure: ['securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'htmlLabels', 'themeCSS', 'fontFamily', 'dompurifyConfig', 'secure'], flowchart: {htmlLabels: false}});
+  const {mermaid, cleanDiagram} = libraries.diagrams || {};
+  mermaid?.initialize({startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default', suppressErrorRendering: true, htmlLabels: false, maxTextSize: 100000, maxEdges: 1000, secure: ['securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'htmlLabels', 'themeCSS', 'fontFamily', 'dompurifyConfig', 'secure'], flowchart: {htmlLabels: false}});
+  function showSource(element) {
+    element.classList.add('diagram-error');
+    element.title = errorTitle;
+  }
   for (let index = 0; index < diagrams.length; index++) {
     if (expected !== revision) return;
     const diagram = diagrams[index]; if (!diagram.closed) continue;
     const element = root.querySelector(`[data-diagram="${index}"]`); if (!element) continue;
+    if (!mermaid) { showSource(element); continue; }
     const scratch = document.createElement('div'); scratch.className = 'diagram-scratch'; scratch.style.width = `${root.clientWidth}px`; document.body.append(scratch);
     try {
       const {svg} = await mermaid.render(`sticky-diagram-${expected}-${index}`, diagram.source, scratch);
       if (expected !== revision || !element.isConnected) return;
       const saved = captureSelection(); element.replaceChildren(cleanDiagram(svg)); element.classList.add('diagram-rendered'); restoreSelection(saved); layout();
-    } catch { if (expected === revision) { element.classList.add('diagram-error'); element.setAttribute('title', document.documentElement.lang.startsWith('zh') ? '图表尚未完整或语法无效，显示源码' : 'Incomplete or invalid diagram; showing source'); } }
+    } catch {
+      if (expected === revision) showSource(element);
+    }
     finally { scratch.remove(); }
   }
   layout();
@@ -130,14 +137,20 @@ function render(input = {}) {
     policy.content = 'img-src data:';
     document.head.append(policy);
   }
-  const result = parse(source, allowsRemoteImages); root.innerHTML = result.html; restoreSelection(saved);
+  const result = parse(source, allowsRemoteImages, document.documentElement.lang);
+  root.innerHTML = result.html; restoreSelection(saved);
   // WebKit can coalesce selectionchange after a DOM replacement. Publish
   // moved or removed ranges before the new layout is considered ready.
   if (saved || reset) post({type: 'selection', ...(restoredSelection ?? selection()), restored: true});
   const pending = [...root.querySelectorAll('img')].map(image => new Promise(resolve => {
     const finish = () => {
       if (image.isConnected) {
-        if (!image.naturalWidth) { const alt = document.createElement('span'); alt.className = 'image-fallback'; alt.textContent = image.alt || '[image]'; image.replaceWith(alt); }
+        if (!image.naturalWidth) {
+          const alt = document.createElement('span');
+          alt.className = 'image-fallback';
+          alt.textContent = image.alt || result.labels.image;
+          image.replaceWith(alt);
+        }
         layout();
       }
       resolve();
@@ -148,7 +161,7 @@ function render(input = {}) {
   layout();
   const expected = revision; const dark = !!input.dark;
   if (result.diagrams.some(diagram => diagram.closed)) {
-    diagramQueue = diagramQueue.then(() => renderDiagrams(result.diagrams, expected, dark)).catch(() => {});
+    diagramQueue = diagramQueue.then(() => renderDiagrams(result.diagrams, expected, dark, result.labels.diagramError)).catch(() => {});
     pending.push(diagramQueue);
   }
   Promise.all(pending).then(async () => {

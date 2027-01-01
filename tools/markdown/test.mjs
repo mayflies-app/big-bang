@@ -263,6 +263,18 @@ check('Remote image policy is applied before updating the live Markdown document
   assert.equal(document.head.querySelectorAll('#sticky-local-images').length, 1);
   assert.equal(document.head.querySelector('#sticky-local-images').content, 'img-src data:');
 });
+check('Blocked and failed images follow the note language and preserve literal alt text', () => {
+  const text = '![](https://external.test/a.png) ![<em>alt</em>](https://external.test/b.png)';
+  for (const allowsRemoteImages of [false, true]) {
+    for (const [language, fallback] of [['en', '[image]'], ['zh-CN', '[图片]'], ['zh-Hans', '[图片]'], ['en', '[image]'], [undefined, '[图片]']]) {
+      sticky.render({text, language, allowsRemoteImages});
+      assert.equal(document.images.length, allowsRemoteImages ? 2 : 0);
+      for (const image of [...document.images]) image.dispatchEvent(new window.Event('error'));
+      assert.equal(sticky.inspect().text.trim(), fallback + ' <em>alt</em>');
+      assert.equal(document.querySelector('em'), null);
+    }
+  }
+});
 check('Selection follows the same result only, even if another result has identical text', () => {
   const text = 'same words in two tabs';
   sticky.render({text, documentID: 'one'});
@@ -291,12 +303,29 @@ sticky.render({text: 'Newer **text**'});
 document.scripts[0].onerror();
 await tick();
 assert.equal(sticky.inspect().text.trim(), 'Newer text');
-sticky.render({text: fence + '\n~~~'});
-await tick();
-document.scripts[0].onerror();
-await tick();
-assert.equal(sticky.inspect().diagramSources, 1);
-assert.match(sticky.inspect().text, /A --> B/);
+const diagramTitles = [['en', 'Couldn’t render the diagram. Showing the source.'], ['zh-Hans', '无法渲染图表，已显示源码。']];
+for (const [language, title] of diagramTitles) {
+  sticky.render({text: fence + '\n~~~\n\n' + fence, language});
+  await tick();
+  document.scripts[0].onerror();
+  await tick();
+  check('Missing diagram script marks only closed fences in ' + language, () => {
+    const diagrams = document.querySelectorAll('.diagram');
+    assert.equal(diagrams[0].title, title);
+    assert.equal(diagrams[1].title, '');
+    assert.equal(sticky.inspect().diagramSources, 2);
+    assert.match(sticky.inspect().text, /A --> B/);
+  });
+}
+window.stickyLibraries.diagrams = {mermaid: {initialize() {}, render() { throw new Error('invalid'); }}};
+for (const [language, title] of diagramTitles) {
+  sticky.render({text: fence + '\n~~~', language});
+  await tick();
+  check('Diagram errors keep source text and use the note language ' + language, () => {
+    assert.equal(document.querySelector('.diagram-error').title, title);
+    assert.match(sticky.inspect().text, /A --> B/);
+  });
+}
 check('Each visible line break contributes one newline to the native selection index', () => {
   sticky.render({text: '一\n二  \n三\\\n四<br>五'});
   assert.equal(sticky.inspect().text.trim(), '一\n二\n三\n四\n五');

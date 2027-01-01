@@ -285,6 +285,7 @@ import BigBangCore
             let languageRevision = text.revision
             note.setLanguage(to: .english)
             checks["fallbackLanguageChangeRendered"] = await wait { text.revision > languageRevision && text.renderingComplete }
+            checks["fallbackDocumentLanguageUpdated"] = await waitJS(text, "document.documentElement.lang === 'en'")
             await pause(160)
             let languageSelectionIntact = await fallbackSelectionIsIntact()
             checks["fallbackLanguageChangePreservesSelection"] = languageSelectionReady && languageSelectionIntact
