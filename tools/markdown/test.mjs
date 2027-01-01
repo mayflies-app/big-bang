@@ -317,13 +317,38 @@ for (const [language, title] of diagramTitles) {
     assert.match(sticky.inspect().text, /A --> B/);
   });
 }
-window.stickyLibraries.diagrams = {mermaid: {initialize() {}, render() { throw new Error('invalid'); }}};
+const diagrams = await build({absWorkingDir: import.meta.dirname, entryPoints: ['diagrams.mjs'], bundle: true, write: false});
+sticky.render({text: '~~~mermaid\nsequenceDiagram\nA->>B: $$E=mc^2$$\n~~~\n\n~~~mermaid\nclassDiagram\nclass Energy["$$E=mc^2$$"]\n~~~'});
+await tick();
+window.eval(diagrams.outputFiles[0].text);
+document.scripts[0].onload();
+await tick();
+check('Bundled Mermaid draws accessible math paths in sequence and class diagrams offline', () => {
+  const svgs = document.querySelectorAll('.diagram-rendered svg');
+  assert.equal(svgs.length, 2);
+  for (const svg of svgs) {
+    assert.ok(svg.querySelector('[role="math"][aria-label="E=mc^2"] path[d]'));
+    assert.ok(!svg.textContent.includes('$$'));
+    assert.ok(!svg.querySelector('foreignObject, script, image, iframe'));
+  }
+});
+const colors = [];
+for (const dark of [false, true]) {
+  sticky.render({text: fence + '\n~~~', dark});
+  await tick();
+  const svg = document.querySelector('.diagram-rendered svg');
+  colors.push(svg?.querySelector('.node rect')?.getAttribute('fill'));
+}
+check('Sanitized flowcharts retain distinct light and dark fills without CSS variables', () => {
+  for (const color of colors) assert.match(color, /^#[a-f\d]{6}$/i);
+  assert.notEqual(colors[0], colors[1]);
+});
 for (const [language, title] of diagramTitles) {
-  sticky.render({text: fence + '\n~~~', language});
+  sticky.render({text: '~~~mermaid\nnot a diagram\n~~~', language});
   await tick();
   check('Diagram errors keep source text and use the note language ' + language, () => {
     assert.equal(document.querySelector('.diagram-error').title, title);
-    assert.match(sticky.inspect().text, /A --> B/);
+    assert.match(sticky.inspect().text, /not a diagram/);
   });
 }
 check('Each visible line break contributes one newline to the native selection index', () => {

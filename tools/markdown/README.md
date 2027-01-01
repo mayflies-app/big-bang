@@ -8,7 +8,8 @@ the renderer and its assets, so normal Swift builds need no Node.js installation
 
 ## Rebuild and verify
 
-Install Node.js and npm, then run these commands from the repository root.
+For the current test suite, use Node.js 22.22.2+ on 22.x, 24.15.0+ on 24.x, or 26+.
+Run these commands from the repository root.
 
 ```sh
 cd tools/markdown
@@ -36,6 +37,8 @@ from the repository root on a visible desktop. See [Product checks](../../docs/d
   `allowsRemoteImages: true`. The host reloads the page when enabling them to lift
   the previous content security policy. File URLs and SVG data images stay blocked.
 - The page loads the local diagram bundle only after a Mermaid fence closes.
+  Markdown formulas use KaTeX. Mermaid labels use [the math plugin](diagrams.mjs)
+  to draw SVG paths. Keep `cssVariables: false` so theme colors survive sanitization.
   Before inserting the SVG, [diagram-sanitizer.mjs](diagram-sanitizer.mjs) uses DOMPurify
   for markup and CSS Tree for stylesheets, inline styles and presentation attributes.
   Preserve local fragment references and math labels while blocking external resources.

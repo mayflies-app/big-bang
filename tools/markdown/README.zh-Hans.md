@@ -7,7 +7,8 @@
 
 ## 重新构建与验证
 
-安装 Node.js 和 npm 后，从仓库根目录运行以下命令。
+当前测试支持 Node.js 22.x（至少 22.22.2）、24.x（至少 24.15.0）或 26 及以上版本。
+从仓库根目录运行以下命令。
 
 ```sh
 cd tools/markdown
@@ -32,6 +33,8 @@ npm run build
   开启时，原生端会重新加载页面，解除原有内容安全策略对远程图片的限制。
   本地文件 URL 和以数据 URL 嵌入的 SVG 图片仍会被拦截。
 - 页面等到 Mermaid 代码块闭合后才加载本地图表脚本。
+  Markdown 公式使用 KaTeX，Mermaid 标签中的公式由[数学插件](diagrams.mjs)绘制为 SVG 路径。
+  保留 `cssVariables: false`，以免过滤样式时丢失主题颜色。
   插入 SVG 前，[diagram-sanitizer.mjs](diagram-sanitizer.mjs) 用 DOMPurify 过滤标记，用 CSS Tree 检查样式表、内联样式和外观属性。
   拦截外部资源时，应保留图内引用和数学公式标签。
 

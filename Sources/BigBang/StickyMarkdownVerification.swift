@@ -74,6 +74,14 @@ import BigBangCore
             checks["embeddedImageLoaded"] = await waitJS(text, "(() => { const i = document.querySelector('img[alt=\"Embedded pixel\"]'); return !!i && i.complete && i.naturalWidth > 0; })()")
             observations["renderedHTML"] = try await text.evaluate("document.querySelector('#markdown-root').innerHTML")
             checks["lightLayoutStableBeforeSnapshot"] = await stableDiagramLayout(text, matrix: true)
+            let diagramPaint = """
+                (() => {
+                  const node = document.querySelector('.diagram-rendered svg .node');
+                  const rect = node?.querySelector('rect'), label = node?.querySelector('text');
+                  return !!rect && !!label && getComputedStyle(rect).fill !== getComputedStyle(label).fill;
+                })()
+                """
+            checks["lightDiagramLabelDistinctFromFill"] = try await text.evaluate(diagramPaint) as? Bool == true
             if checks["lightLayoutStableBeforeSnapshot"] == true {
                 checks["lightScreenshotSaved"] = await snapshot(text, reportURL: reportURL, name: "markdown-light.png")
                 checks["lightWindowScreenshotSaved"] = nativeSnapshot(window, reportURL: reportURL, name: "markdown-light-window.png")
@@ -85,6 +93,7 @@ import BigBangCore
             window.appearance = NSAppearance(named: .darkAqua)
             checks["darkForegroundUpdated"] = await waitJS(text, "(() => { const c=getComputedStyle(document.querySelector('#markdown-root')).color; return Number(c.match(/\\d+/)?.[0]) > 200; })()")
             checks["darkLayoutStableBeforeSnapshot"] = await stableDiagramLayout(text, matrix: true)
+            checks["darkDiagramLabelDistinctFromFill"] = try await text.evaluate(diagramPaint) as? Bool == true
             if checks["darkLayoutStableBeforeSnapshot"] == true {
                 checks["darkScreenshotSaved"] = await snapshot(text, reportURL: reportURL, name: "markdown-dark.png")
                 checks["darkWindowScreenshotSaved"] = nativeSnapshot(window, reportURL: reportURL, name: "markdown-dark-window.png")
@@ -565,10 +574,10 @@ import BigBangCore
                 (() => { const r=document.querySelector('#markdown-root'),svg=r.querySelector('.diagram-rendered svg');
                 if(!svg)return {svgAvailable:false,source:r.textContent};
                 const box=n=>{const b=n.getBoundingClientRect();return {width:b.width,height:b.height};};
-                const math=[...svg.querySelectorAll('.katex')].map(box);
-                return {svgAvailable:true,labels:svg.textContent,foreignObjects:svg.querySelectorAll('foreignObject').length,
+                const math=[...svg.querySelectorAll('[role="math"][aria-label="E=mc^2"] path[d]')].map(box);
+                return {svgAvailable:true,labels:svg.textContent,
                 mathBoxes:math,mathVisible:math.some(b=>b.width>0 && b.height>0),
-                inert:!svg.querySelector('script,iframe,object,embed,image,img') &&
+                inert:!svg.querySelector('script,iframe,object,embed,image,img,foreignObject') &&
                 ![...svg.querySelectorAll('*')].some(e=>[...e.attributes].some(a=>/^on/i.test(a.name)||((a.name==='href'||a.name==='xlink:href')&&!a.value.startsWith('#')))),
                 svgBox:box(svg),svgHTML:svg.outerHTML}; })()
                 """) as? [String: Any] else {
@@ -580,7 +589,7 @@ import BigBangCore
             checks["mermaid." + item.name + ".labelsPreserved"] = item.labels.allSatisfy { labels.contains($0) }
             checks["mermaid." + item.name + ".activeContentAbsent"] = metrics["inert"] as? Bool == true
             if item.math {
-                checks["mermaid." + item.name + ".formulaForeignObjectVisible"] = (metrics["foreignObjects"] as? Int ?? 0) > 0 && metrics["mathVisible"] as? Bool == true
+                checks["mermaid." + item.name + ".formulaPathsVisible"] = metrics["mathVisible"] as? Bool == true
             }
         }
         return (checks, evidence)

@@ -1,9 +1,7 @@
 import {createRenderer, safeLink} from './renderer.mjs';
-import libraries from './libraries.cjs';
 
 const root = document.getElementById('markdown-root');
 const parse = createRenderer();
-window.stickyLibraries = libraries;
 let revision = 0, source = '', diagramQueue = Promise.resolve(), layoutPending = false, settledRevision = -1;
 let restoredSelection = null, documentID, allowsRemoteImages = false;
 const blockTags = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'LI', 'BLOCKQUOTE', 'TR', 'SECTION']);
@@ -85,7 +83,7 @@ function layout() {
 async function renderDiagrams(diagrams, expected, dark, errorTitle) {
   if (expected !== revision) return;
   // A classic local script works under WKWebView's file URL and existing CSP.
-  if (!libraries.diagrams) {
+  if (!window.renderStickyDiagram) {
     await new Promise(resolve => {
       const script = document.createElement('script');
       script.src = 'diagrams.js';
@@ -94,8 +92,6 @@ async function renderDiagrams(diagrams, expected, dark, errorTitle) {
     });
     if (expected !== revision) return;
   }
-  const {mermaid, cleanDiagram} = libraries.diagrams || {};
-  mermaid?.initialize({startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default', suppressErrorRendering: true, htmlLabels: false, maxTextSize: 100000, maxEdges: 1000, secure: ['securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'htmlLabels', 'themeCSS', 'fontFamily', 'dompurifyConfig', 'secure'], flowchart: {htmlLabels: false}});
   function showSource(element) {
     element.classList.add('diagram-error');
     element.title = errorTitle;
@@ -104,16 +100,14 @@ async function renderDiagrams(diagrams, expected, dark, errorTitle) {
     if (expected !== revision) return;
     const diagram = diagrams[index]; if (!diagram.closed) continue;
     const element = root.querySelector(`[data-diagram="${index}"]`); if (!element) continue;
-    if (!mermaid) { showSource(element); continue; }
-    const scratch = document.createElement('div'); scratch.className = 'diagram-scratch'; scratch.style.width = `${root.clientWidth}px`; document.body.append(scratch);
+    if (!window.renderStickyDiagram) { showSource(element); continue; }
     try {
-      const {svg} = await mermaid.render(`sticky-diagram-${expected}-${index}`, diagram.source, scratch);
+      const svg = await window.renderStickyDiagram(`sticky-diagram-${expected}-${index}`, diagram.source, dark);
       if (expected !== revision || !element.isConnected) return;
-      const saved = captureSelection(); element.replaceChildren(cleanDiagram(svg)); element.classList.add('diagram-rendered'); restoreSelection(saved); layout();
+      const saved = captureSelection(); element.replaceChildren(svg); element.classList.add('diagram-rendered'); restoreSelection(saved); layout();
     } catch {
       if (expected === revision) showSource(element);
     }
-    finally { scratch.remove(); }
   }
   layout();
 }
