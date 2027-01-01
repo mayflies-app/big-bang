@@ -154,10 +154,8 @@ struct SettingsTextEditor: NSViewRepresentable {
             let windowFocus = view.windowFocus
             let windowRevision = windowFocus?.revision
             guard windowFocus?.allowsFocus != false else { return }
-            // NSView.window is unsafe_unretained. Even creating a weak capture of
-            // it can abort during NSWindow.dealloc, before any closure guard runs.
-            // Retain only this coordinator for the queued turn; the registered
-            // editor stays weak and attachment/close generations cancel stale work.
+            // Even a weak capture of NSView.window can abort during NSWindow.dealloc.
+            // Resolve the window only after rechecking attachment and focus revisions.
             DispatchQueue.main.async { [self] in
                 guard !focusRetired, focusRevision == request, let view = editor,
                       view.acceptsFocusRequests, view.focusAttachmentRevision == attachment,
@@ -321,8 +319,7 @@ final class SettingsEditingTextView: NSTextView {
     private func handleSubmission(_ event: NSEvent) -> Bool {
         guard let onSubmit, event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
               event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command else { return false }
-        // Consume this shortcut while the IME owns marked text, including an old
-        // committed draft. A later keyDown phase must not submit after composition.
+        // Consume ⌘Enter during composition so keyDown cannot submit the last committed draft.
         guard !event.isARepeat, !hasMarkedText(), !isHandlingInput else { return true }
         onSubmit(self)
         return true

@@ -1,8 +1,7 @@
 import AppKit
 import BigBangCore
 
-/// A navigation index, not a second transcript cache. Closing a leaf removes it.
-/// A closed ancestor remains available only through a descendant's chosen history.
+/// Builds the outline from open notes. Closed turns survive only in their descendants' histories.
 @MainActor final class NoteConversation: ObservableObject {
     struct Row: Identifiable {
         let id: UUID
@@ -25,8 +24,7 @@ import BigBangCore
         if case .branch(let count) = origin.context {
             path = Array((origin.ancestors + [origin.answer]).prefix(count + 1))
         } else {
-            // Deliberately narrowing to an answer or a selection starts a new root.
-            // No prior question may reappear as an apparent ancestor of that material.
+            // A follow-up scoped to just the answer or a selection starts a new conversation.
             path = [origin.isFollowUp ? NoteReading.Answer() : origin.answer]
         }
         child.model.reading.ancestors = path
@@ -62,8 +60,7 @@ import BigBangCore
         note.revealForReading()
     }
 
-    /// Prefer the path currently being read. For a different limb, use the
-    /// window that owns it, or a descendant that still carries the chosen turn.
+    /// Prefer the current branch, then any open note whose history includes this turn.
     func ask(from id: UUID, in model: StickyModel) {
         let others = members.compactMap { $0.window?.model }.filter { $0 !== model }
         for candidate in [model] + others where candidate.hasCompleteResult && !candidate.reading.asking {
@@ -81,8 +78,7 @@ import BigBangCore
         }
     }
 
-    /// Rebuild the connected outline on demand from at most eight windows.
-    /// Local answer IDs never enter a prompt, a cache key, or a persisted setting.
+    /// Answer IDs link branches locally and never enter prompts, cache keys or preferences.
     func rows(for model: StickyModel) -> [Row] {
         var children: [UUID: [NoteReading.Answer]] = [:]
         var parent: [UUID: UUID] = [:]
@@ -122,8 +118,7 @@ import BigBangCore
         while let (id, depth) = stack.popLast() {
             rows.append(Row(id: id, question: titles[id], depth: depth, open: open.contains(id),
                             fork: forks[id], canForkElsewhere: available.contains(id)))
-            // Push newest first so the oldest sibling is visited first,
-            // regardless of which surviving window contributed its path.
+            // Push newest first so siblings still appear oldest first after a parent closes.
             for child in (children[id] ?? []).sorted(by: { $0.created > $1.created }) {
                 stack.append((child.id, depth + 1))
             }

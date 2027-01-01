@@ -77,7 +77,7 @@ struct ProviderFailure: Decodable, Error {
 enum ProtocolStreamDecoder {
     static func events(from event: SSEEvent, mode: APIMode,
                        onUsage: (ModelUsage) -> Void = { _ in }) throws -> [StreamEvent] {
-        // Preserve empty SSE keepalives; they carry no protocol JSON or completion evidence.
+        // Neither a keepalive nor [DONE] proves the model finished successfully.
         if event.data.isEmpty { return [] }
         if event.data.first != UInt8(ascii: "{"),
            String(data: event.data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" { return [] }

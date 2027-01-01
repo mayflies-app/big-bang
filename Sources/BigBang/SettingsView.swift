@@ -56,8 +56,7 @@ final class RecorderButton: NSButton {
     private func updateTitlePresentation() {
         titleLabel.stringValue = title
         titleLabel.font = NSFont.systemFont(ofSize: recording ? 10 : 12, weight: .medium)
-        // A concrete color and native label avoid custom attributed-string measurement
-        // in draw(_:), the call site identified by the recorded CoreText exceptions.
+        // Let the native label measure text to avoid CoreText exceptions in draw(_:).
         titleLabel.textColor = palette.nativeText
     }
     var onRecord: ((Shortcut) -> Void)?
@@ -326,8 +325,7 @@ private final class RecorderTitleLabel: NSTextField {
         }
         .frame(minWidth: 680, minHeight: 570)
         .background {
-            // Continue the surfaces beneath the native titlebar without moving its controls
-            // or the content out of the titlebar's safe area.
+            // Only the background should extend under the title bar.
             HStack(spacing: 0) {
                 palette.sidebar.frame(width: 150)
                 palette.border.frame(width: 1)
@@ -621,8 +619,7 @@ private final class RecorderTitleLabel: NSTextField {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
             }
         }
-        // Invalidate on the edit itself, before a subsequent Test click, and
-        // avoid retaining another copy of the key for SwiftUI value comparison.
+        // Invalidate on edit without retaining a second copy of the key for comparison.
         .onReceive(editor.$draft.removeDuplicates().dropFirst()) { _ in resetTest() }
         .onReceive(editor.$apiKeyInput.dropFirst()) { _ in resetTest() }
         .onReceive(editor.$hasKey.removeDuplicates().dropFirst()) { _ in resetTest() }

@@ -250,7 +250,7 @@ public struct APIEndpoint: Equatable, Sendable {
 }
 
 public struct ModelRequest {
-    /// An empty key is optional for some services. A supplied token must fit in a single Bearer header.
+    /// Reject whitespace and control characters in a Bearer token. The endpoint may allow an empty key.
     public static func validateAPIKey(_ key: String) throws {
         guard key.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.union(.controlCharacters)) == nil else {
             throw AppError(.validationAPIKey)
@@ -258,7 +258,7 @@ public struct ModelRequest {
     }
 
     public let text: String
-    /// The single user message for this request, also used to determine cache eligibility.
+    /// Cleaned input for a single user message. Verified follow-ups send their message history instead.
     public let modelText: String
     public let instructions: String
     public let configuration: Configuration

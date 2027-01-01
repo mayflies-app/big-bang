@@ -53,8 +53,7 @@ public struct SelectionCopyObservation {
     public let customData: [String: Data]
 }
 
-/// The copy probe temporarily owns the clipboard between these synchronous events.
-/// `ended` follows restoration or the decision to preserve an external clipboard write.
+/// Each `began` before the clipboard snapshot has a matching `ended`, even if restoration fails.
 public enum SelectionClipboardPhase: Sendable, Equatable {
     case began
     case ended
@@ -107,18 +106,16 @@ typealias ClipboardSnapshot = [[ClipboardRepresentation]]
         }.value
     }
 
-    /// Start the read on the hotkey press, before constructing a nonactivating note.
-    /// Only AX discovery runs ahead of capture. Posting Copy always needs fresh checks.
+    /// Start the AX read before creating the note. Posting Copy still requires fresh checks.
     public func prepare(expectedWorkspacePID pid: Int32) {
         guard environment.isTrusted, environment.frontmostPID == pid else { return }
         environment.prepare(pid: pid)
     }
 
-    /// Kept only for the lifetime of a single hotkey, including credential lookup.
+    /// Recheck focus and selection after asynchronous credential lookup.
     public func sourceIsCurrent() async -> Bool { await environment.sourceIsCurrent() }
 
-    /// Stop listening immediately when a note is closed or taken over while
-    /// an independent credential lookup is still in flight.
+    /// Stop observing when the note closes or the user takes over, even during credential lookup.
     public func endObservation() { environment.endObservation() }
 
     public static var isTrusted: Bool { SystemSelectionEnvironment().isTrusted }

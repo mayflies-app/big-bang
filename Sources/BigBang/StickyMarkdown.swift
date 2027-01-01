@@ -12,8 +12,7 @@ struct StickyReadingPosition {
     let offset: CGFloat?
 }
 
-/// One selectable document. Its vertical scrolling belongs to the native host.
-/// All Markdown, formula and diagram dependencies ship in the application.
+/// The native host owns vertical scrolling for this selectable document.
 struct StickyMarkdownView: NSViewRepresentable {
     var text: String
     var dark: Bool
@@ -280,13 +279,11 @@ struct StickyMarkdownView: NSViewRepresentable {
             }
         }
     }
-    /// Read live DOM selection for hotkeys rather than relying on delayed IPC messages.
     func selectionSnapshot() async throws -> String {
         try await documentSelection().text
     }
 
-    /// An unmapped range (e.g. only an image) also yields an empty string.
-    /// Check the DOM range in the same evaluation before defaulting to all text.
+    /// Read text and range state together. An image-only selection also returns empty text.
     func documentSelection() async throws -> (text: String, collapsed: Bool) {
         // A newly rendered tab can report a collapsed DOM range while its
         // saved selection is still waiting for the native host to settle.

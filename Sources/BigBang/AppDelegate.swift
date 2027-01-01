@@ -26,8 +26,7 @@ import UniformTypeIdentifiers
         let configuration: Configuration
         let credentialRevision: UUID
 
-        /// The user can deliberately switch the note to another preset while
-        /// capturing. A settings refresh must not silently rewrite its instructions.
+        /// A preset chosen during capture can auto-submit only if its settings still match the snapshot.
         func reviewHint(invoked: Preset, selected: Preset, current: Self) -> L10n.Key? {
             let latest = current.configuration
             guard credentialRevision == current.credentialRevision,
@@ -35,8 +34,7 @@ import UniformTypeIdentifiers
                   configuration.apiMode == latest.apiMode, configuration.model.utf8.elementsEqual(latest.model.utf8)
             else { return .inputServiceChanged }
 
-            // A switch to Direct Input during AX capture must still wait for an
-            // explicit submission. This check also runs after credential lookup.
+            // Switching to Direct Input always requires explicit submission.
             guard !selected.directInput else { return .inputPresetChanged }
             let original = selected.id == invoked.id ? invoked : configuration.presets.first { $0.id == selected.id }
             guard let original, let saved = latest.presets.first(where: { $0.id == selected.id }),
@@ -344,8 +342,7 @@ import UniformTypeIdentifiers
             sticky.model.start(configuration: configuration, key: key)
         }, failure: { [weak self] in self?.notify($0) })
     }
-    // A nonactivating panel can own keyboard focus while another application remains frontmost.
-    // Snapshot our focused note first; never ask that other application for a stale selection.
+    // A nonactivating note can own the selection while another app is frontmost.
     private var focusedSticky: StickyWindow? {
         guard let window = NSApp.keyWindow else { return nil }
         return stickies.values.first { $0.window === window }
@@ -419,7 +416,6 @@ import UniformTypeIdentifiers
         }
         return sticky
     }
-    /// Show the note while the AX worker runs, preserving the source application's keyboard focus.
     func prepareTriggeredSticky(_ preset: Preset, context: TriggerContext, sourceNote: StickyWindow? = nil,
                                         selection: @escaping @MainActor () async throws -> SelectionCapture,
                                         readKey: @escaping () throws -> String,
@@ -428,7 +424,7 @@ import UniformTypeIdentifiers
                                         endObservation: (() -> Void)? = nil,
                                         start: @escaping (StickyWindow, Configuration, String) -> Void) async throws -> StickyWindow {
         let sticky = createTriggeredSticky(preset, capturingSelection: true, readKey: readKey, start: start)
-        // showWindow makes the panel key; orderFront alone leaves copying in the source app.
+        // showWindow would take keyboard focus from the copy source.
         sticky.window?.orderFrontRegardless()
         let capture = Task { @MainActor in try await selection() }
         sticky.cancelCapture = { capture.cancel() }

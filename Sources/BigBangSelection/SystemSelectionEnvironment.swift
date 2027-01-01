@@ -125,9 +125,8 @@ public struct SearchFocus: @unchecked Sendable {
                       current.target.pid == target.pid, current.origin == focus.origin else { return false }
                 return CFEqual(focus.element, current.element)
             }
-            // A source may still be serializing rich clipboard formats. Give it
-            // time to answer before the normal identity and selection checks.
-            // Never retry a mismatched reply or a latched change notification.
+            // The source may still be serializing clipboard formats. Allow more time
+            // for the first focus read after Copy, but reject any mismatch.
             if capture.copyPosted {
                 guard sameFocus(afterCopy: true) else { return false }
                 if check == .target { return true }
@@ -155,8 +154,7 @@ public struct SearchFocus: @unchecked Sendable {
 
     nonisolated static func readSystemFocus(afterCopy: Bool, deadline: ContinuousClock.Instant,
                                              operation: (inout CFTypeRef?) -> AXError) -> (AXError, CFTypeRef?) {
-        // The system-wide timeout is process-wide. Keep its 40 ms ceiling
-        // intact for other notes, search and normal hotkey capture.
+        // Retry transient failures after Copy without increasing the process-wide AX timeout.
         for _ in 0..<(afterCopy ? 5 : 1) {
             guard ContinuousClock.now < deadline else { break }
             var focused: CFTypeRef?
@@ -175,10 +173,8 @@ public struct SearchFocus: @unchecked Sendable {
         if status == .success {
             return snapshot(focused, workspacePID: workspacePID, origin: .system)
         }
-        // Nonactivating panels can hold keyboard focus while NSWorkspace still
-        // names the underlying app. Never replace a valid system focus with that
-        // app's old selection. Only an explicitly unavailable attribute permits
-        // the legacy application lookup; messaging errors fail closed.
+        // A nonactivating panel can own keyboard focus while NSWorkspace names the app behind it.
+        // Fall back to the app only for a missing attribute. An IPC failure leaves focus unknown.
         guard status == .attributeUnsupported || status == .noValue else { return nil }
         let app = AXUIElementCreateApplication(workspacePID)
         let (appStatus, appFocused) = attribute(app, kAXFocusedUIElementAttribute, deadline: deadline)

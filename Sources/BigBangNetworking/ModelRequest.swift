@@ -40,8 +40,7 @@ extension ModelRequest {
         return thinking == .enabled || (thinking != .disabled && effort != .automatic && effort != .none)
     }
 
-    /// Use the transmitted generation fields, including their exact text bytes. The enclosing
-    /// array separates the destination, credential and body. Only its digest survives lookup.
+    /// Includes the API key and exact generation payload. Cache only the digest.
     func resultCacheKeyData() throws -> Data {
         let endpoint = try APIEndpoint(configuration.apiBaseURL)
         return try JSONSerialization.data(withJSONObject: [
@@ -104,21 +103,18 @@ extension ModelRequest {
         return body
     }
 
-    /// Add cache metadata only to the wire representation. Routing and block boundaries
-    /// must not fragment local reuse of the same role-separated conversation.
+    /// Keep provider routing and cache breakpoints out of the local cache key.
     private func addCacheHints(to messages: inout [[String: Any]], body: inout [String: Any],
                                root: Int, model: String) {
         let explicit = Self.supportsExplicitCaching(model)
-        // A short initial selection may grow into a long shared conversation.
-        // Count only the stable prefix, excluding the question being composed.
         let turnPrefix = #"{"question":"#
         var bytes = 0, last = 0
         var boundaries: [(index: Int, cut: Int)] = []
         for (index, message) in messages.enumerated() {
             guard let content = message["content"] as? String else { return }
             defer { bytes += content.utf8.count }
-            // The next user envelope follows a complete assistant answer. Never split
-            // an assistant message or include the changing question in a cache write.
+            // Count whole prior turns, then stop before the next question.
+            // This keeps assistant messages intact even when the initial material is short.
             guard message["role"] as? String == "user", index == 0 || content.hasPrefix(turnPrefix) else { continue }
             let cut = index == 0 ? root : turnPrefix.utf8.count
             guard bytes + cut - last >= Self.longTextBytes else { continue }

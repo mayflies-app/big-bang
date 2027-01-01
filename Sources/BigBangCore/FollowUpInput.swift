@@ -23,7 +23,7 @@ public struct FollowUpInput {
     public let history: [Turn]
     /// A flat, bounded snapshot for exact retry, editing and other presets.
     public let text: String
-    /// The same fields encoded for a single user message when switching presets.
+    /// Cleaned snapshot for a different preset to process as one user message.
     let modelText: String
     public let preset: Preset
     /// The initial user message contains the material once. Later turns append
@@ -52,8 +52,7 @@ public struct FollowUpInput {
                         prefix: messages + [["role": "assistant", "content": answer]], preset: Self.preset(language))
     }
 
-    /// Zero starts again from the originally chosen material. A past answer
-    /// includes exactly the turns up to that answer, never any later siblings.
+    /// Keep the first `count` turns on this branch. Zero keeps only the initial material.
     public func branching(after count: Int, question: String, language: AppLanguage) throws -> Self {
         guard (0...history.count).contains(count) else { throw AppError(.readingNotReady) }
         return try Self(question: question, attachments: attachments, history: Array(history.prefix(count)),
@@ -77,8 +76,7 @@ public struct FollowUpInput {
         let cleaned = NoteInput.modelText(question)
         guard !cleaned.isEmpty else { throw AppError(.followUpEmpty) }
         text = try Self.encode(attachments, history, question).text
-        // Clean individual fields before JSON escaping. Never reinterpret pasted
-        // JSON, change assistant bytes or rebuild previously sent messages.
+        // Clean user fields before JSON escaping. Preserve assistant text and prior messages byte for byte.
         let material = attachments.map { Attachment(field: $0.field, text: NoteInput.modelText($0.text)) }
         let turns = history.map { Turn(question: NoteInput.modelText($0.question), answer: $0.answer) }
         let payload = try Self.encode(material, turns, cleaned)

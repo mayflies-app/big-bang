@@ -119,9 +119,8 @@ public struct CacheStatistics: Codable {
             replay = lookup.key == nil ? nil : ""
         }
 
-        /// Retired requests keep delivering to their readers, but cannot replace
-        /// or evict the last successful result. An oversized live request, in
-        /// contrast, still owns its key until it ends or another request takes over.
+        /// Retired streams still deliver to existing readers but can no longer evict a cached answer.
+        /// Oversized streams drop only the replay buffer, so a successful response still evicts it.
         func retire() {
             lookup.key = nil
             replay = nil
@@ -214,8 +213,7 @@ public struct CacheStatistics: Codable {
         let key = Key(note: config.resultCache == .note ? note : nil,
                       digest: SHA256.hash(data: try request.resultCacheKeyData()))
         var result: String?
-        // A refresh hides the prior entry without extending its expiry, promoting
-        // it in the LRU or pinning it outside the byte budget. Prefer a live join.
+        // Prefer joining a pending refresh. The previous answer still ages and can be evicted.
         if !refresh, let index = entries.firstIndex(where: { $0.key == key }),
            !active.values.contains(where: { $0.lookup.key == key }) {
             let entry = entries.remove(at: index)
@@ -228,7 +226,7 @@ public struct CacheStatistics: Codable {
         return Lookup(result: result, key: key, generation: generation, statisticsSession: statisticsSession, start: start)
     }
 
-    /// Called only on a successful terminal event. Cancellation and partial responses never reach here.
+    /// Record a successful response, including one too large to cache.
     func complete(_ lookup: Lookup, output: String?, usage: ModelUsage? = nil,
                   firstText: ContinuousClock.Instant? = nil) {
         guard lookup.statisticsSession == statisticsSession, lookup.result == nil, output?.isEmpty != true else { return }
@@ -240,8 +238,7 @@ public struct CacheStatistics: Codable {
         guard lookup.generation == generation, let key = lookup.key,
               !entries.contains(where: { $0.key == key && $0.started > lookup.start }) else { return }
         entries.removeAll { $0.key == key || $0.expires <= end }
-        // A successful replacement supersedes the prior answer even if it
-        // cannot itself fit. Failed and cancelled requests never reach here.
+        // Even an oversized success must evict the previous answer.
         guard let output, output.utf8.count <= byteLimit else { scheduleExpiry(); return }
         entries.append(Entry(key: key, output: output, started: lookup.start, expires: end + .seconds(600)))
         var bytes = entries.reduce(0) { $0 + $1.output.utf8.count }

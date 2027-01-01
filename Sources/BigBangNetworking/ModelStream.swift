@@ -62,8 +62,7 @@ private final class ChatUsageTail: @unchecked Sendable {
             for update in events {
                 if case .completed = update, usage == nil, let tail {
                     tail.waiting = true
-                    // Never hold a valid answer open for an optional usage frame. The session
-                    // token suppresses this fallback after delivery, cancellation or restart.
+                    // Bound the wait for optional usage. A session change makes this fallback a no-op.
                     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(400)) {
                         deliver(.completed, nil)
                     }

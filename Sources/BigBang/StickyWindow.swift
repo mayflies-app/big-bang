@@ -12,8 +12,7 @@ import BigBangSelection
     @Published var conversation: NoteConversation?
     @Published var reading = NoteReading() {
         didSet {
-            // Other notes can navigate here or offer to fork from this path.
-            // Refresh their outline on availability changes, never on token deltas.
+            // Refresh other notes' branch lists only when navigation or forking changes.
             if reading.answerID != oldValue.answerID || reading.asking != oldValue.asking {
                 conversation?.objectWillChange.send()
             }
@@ -155,8 +154,7 @@ import BigBangSelection
         availablePresets = presets
         if let current = presets.first(where: { $0.id == preset.id }) { preset = current }
     }
-    /// A question belongs to this input even before a response is cached.
-    /// It is never offered as a global command or a target in another note.
+    /// The follow-up preset belongs only to this note, even before an answer arrives.
     func inputPresets(_ saved: [Preset]) -> [Preset] {
         guard var question = reading.followUp?.preset else { return saved }
         question.name = name(for: question)
@@ -321,9 +319,8 @@ struct StickyView: View {
                     }.padding(.horizontal, 18).padding(.top, showsReadingBar ? 9 : 12)
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { model.contentHeightChanged?($0) }
                 }
-                // Until the panel reaches its height limit, a layout pass can briefly
-                // put new text beyond the old viewport. Keep that pass from inserting
-                // a scroller gutter or moving the text before the panel catches up.
+                // New text can briefly overflow the old frame. Wait for the panel to resize
+                // before reserving space for a scroller.
                 .scrollIndicators(model.contentOverflows ? .automatic : .never)
                 .scrollDisabled(!model.contentOverflows)
                 .modifier(OutputFollowing(follow: $model.autoScroll,
@@ -367,7 +364,6 @@ struct StickyView: View {
     }
 }
 
-/// Keep the editable surface and its footer in the note's existing content column.
 private struct StickyInputView: View {
     @ObservedObject var model: StickyModel
     @ObservedObject private var clipboardAccess = ClipboardAccessGate.shared
@@ -467,8 +463,7 @@ private struct StickyPresetPicker: NSViewRepresentable {
         let editing = model.awaitingInput || model.capturingSelection
         let canReturnToQuestion = model.reading.followUp.map { $0.preset.id != model.preset.id } ?? false
         let enabled = !model.reading.asking && model.selectPreset != nil && (!model.availablePresets.isEmpty || canReturnToQuestion)
-        // Streaming output does not change the popup. Compare Swift values before
-        // bridging menu items, titles and UUIDs through AppKit.
+        // Avoid rebuilding the AppKit menu for every token.
         guard coordinator.presets != model.availablePresets || coordinator.current != model.preset ||
               coordinator.language != model.language || coordinator.editing != editing || button.isEnabled != enabled else { return }
         coordinator.presets = model.availablePresets
@@ -869,8 +864,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         configureReading(configuration: configuration, credentialRevision: credentialRevision)
         updateConfiguration(configuration())
     }
-    /// Editing detaches the web view. Both commands and native checks must
-    /// resolve the currently mounted document, never a previously displayed tab.
+    /// Editing detaches the web view, so look up the mounted document each time.
     var outputView: StickyMarkdownWebView? {
         func find(in root: NSView) -> StickyMarkdownWebView? {
             if let view = root as? StickyMarkdownWebView { return view }
@@ -885,9 +879,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         guard let view = outputView, view.isShowing(documentID: model.reading.revision) else { return nil }
         return view.readingPosition(following: model.autoScroll)
     }
-    /// An explicit branch switch can target an unpinned note underneath a pinned one.
-    /// Bring it to the same level only while it has keyboard focus. Keep the user's
-    /// pin choice and the position of both notes intact.
+    /// Temporarily raise a covered branch while focused without changing its pin setting.
     func revealForReading() {
         guard let window else { return }
         window.makeKeyAndOrderFront(nil)
@@ -975,8 +967,6 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
             // A composer can first intersect a pinned neighbor after layout.
             updateReadingLevel(window)
         }
-        // Publish scrolling only after the panel has its final size. Scrolling is
-        // needed for genuine overflow at the screen/window limit, never for growth.
         let overflows = contentHeight > height - readingHeight - StickyView.headerHeight - 1
         if model.contentOverflows != overflows { model.contentOverflows = overflows }
         outputView?.hostLayoutDidChange(height: contentHeight)
@@ -988,8 +978,7 @@ final class StickyPanel: NSPanel, TextEditorFocusWindow {
         }
         return view
     }
-    /// Reads only the active rendered selection, never the note's original input.
-    /// Production hotkeys take a fresh DOM snapshot to avoid selection IPC races.
+    /// Hotkeys query the focused result directly because WebKit selection events can lag.
     func selectedOutputTextSnapshot() async throws -> String {
         let view = try focusedOutput()
         let revision = model.reading.revision
