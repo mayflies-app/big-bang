@@ -3,6 +3,7 @@ extension L10n {
     public enum Key: String, CaseIterable, Sendable {
         case apiConfiguration = "api.configuration"
         case apiConnection = "api.connection"
+        case apiContentFiltered = "api.contentFiltered"
         case apiDecoding = "api.decoding"
         case apiForbidden = "api.forbidden"
         case apiIncomplete = "api.incomplete"
@@ -16,6 +17,7 @@ extension L10n {
         case apiRedirect = "api.redirect"
         case apiRejected = "api.rejected"
         case apiStatus = "api.status"
+        case apiToolCall = "api.toolCall"
 
         case appIcon = "app.icon"
         case appLanguageName = "app.languageName"

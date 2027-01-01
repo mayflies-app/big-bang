@@ -139,8 +139,31 @@ final class ProtocolStreamDecoderTests: XCTestCase {
         XCTAssertEqual(events.first, .delta("partial result"))
         XCTAssertEqual(events.count, 2)
         guard case .failed(let failure) = events.last else { return XCTFail("Output limit must fail") }
-        let message = failure.message(language: .english)
-        XCTAssertEqual(message, "The response did not finish normally (length). Partial output has been kept.")
+        XCTAssertEqual(failure.message(language: .english), "The answer reached the output limit. Ask for a shorter answer or split the text into sections.")
+    }
+
+    func testChatFinishReasonsAreLocalizedEvenWithoutVisibleText() throws {
+        for (reason, english, chinese) in [
+            ("length", "output limit", "输出上限"),
+            ("content_filter", "content filter", "内容过滤"),
+            ("tool_calls", "tool", "工具"),
+            ("function_call", "tool", "工具")
+        ] {
+            for streaming in [true, false] {
+                let part = streaming ? "delta" : "message"
+                let json = """
+                {"choices":[{"index":0,"\(part)":{"content":null},"finish_reason":"\(reason)"}]}
+                """
+                let events = try streaming ? decode(json) :
+                    ProtocolStreamDecoder.events(fromJSON: Data(json.utf8), mode: .chatCompletions)
+                guard case .failed(let error) = events.last else { return XCTFail(reason) }
+                XCTAssertTrue(error.message(language: .english).contains(english), reason)
+                XCTAssertTrue(error.message(language: .simplifiedChinese).contains(chinese), reason)
+                for language in AppLanguage.allCases {
+                    XCTAssertFalse(error.message(language: language).contains(reason), reason)
+                }
+            }
+        }
     }
 
     func testUnknownFinishReasonAndNonTextContentAreRejected() throws {
@@ -150,6 +173,25 @@ final class ProtocolStreamDecoderTests: XCTestCase {
         ] {
             XCTAssertThrowsError(try decode(json))
         }
+    }
+
+    func testIncompleteResponsesUseOnlyRecognizedReasons() throws {
+        for (reason, key): (String, L10n.Key) in [
+            ("max_output_tokens", .apiOutputLimit), ("content_filter", .apiContentFiltered),
+            ("private-provider-reason", .apiIncomplete)
+        ] {
+            let response = """
+            {"status":"incomplete","incomplete_details":{"reason":"\(reason)"},"output":[
+              {"type":"message","content":[{"type":"output_text","text":"partial"}]}]}
+            """
+            let event = #"{"type":"response.incomplete","response":\#(response)}"#
+            XCTAssertEqual(try decode(event, mode: .responses), [.failed(AppError(key))])
+            XCTAssertEqual(try ProtocolStreamDecoder.events(fromJSON: Data(response.utf8), mode: .responses),
+                           [.delta("partial"), .failed(AppError(key))])
+        }
+        let empty = #"{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}"#
+        XCTAssertEqual(try ProtocolStreamDecoder.events(fromJSON: Data(empty.utf8), mode: .responses),
+                       [.failed(AppError(.apiContentFiltered))])
     }
 
     func testResponsesDecodeOnlyFieldsRelevantToThisEvent() throws {

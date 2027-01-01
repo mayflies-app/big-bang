@@ -1,19 +1,21 @@
 /* api */
-"api.configuration" = "请求失败，请检查 API 基础地址、API 类型、模型名称和密钥。";
-"api.connection" = "请求失败，请检查网络连接、API 基础地址和服务状态后重试。";
+"api.configuration" = "请核对 API 基础地址、API 类型、模型名称和 API 密钥。";
+"api.connection" = "无法连接。请检查网络、API 基础地址和服务状态。";
+"api.contentFiltered" = "服务端的内容过滤规则中止了回答。";
 "api.decoding" = "无法解析响应，请确认服务支持所选的 API 类型。";
 "api.forbidden" = "API 密钥无权访问此服务或模型。";
-"api.incomplete" = "响应未正常完成（%@），已保留部分结果。";
-"api.interrupted" = "连接中断，响应可能不完整。请复制需要保留的内容后重试。";
-"api.keyInvalid" = "API 密钥无效，请在“模型服务”中检查密钥。";
-"api.keyRequired" = "请前往“设置 → 模型服务”保存 API 密钥。";
-"api.modelUnavailable" = "模型不存在或不可用，请修改模型名称。";
+"api.incomplete" = "模型未能完成回答。重试前，请先复制需要保留的内容。";
+"api.interrupted" = "连接中断。重试前，请先复制需要保留的内容。";
+"api.keyInvalid" = "API 密钥无效。请在「设置 → 模型服务」中核对密钥。";
+"api.keyRequired" = "请在「设置 → 模型服务」中输入 API 密钥。";
+"api.modelUnavailable" = "模型不可用。请核对模型名称或改用其他模型。";
 "api.notFound" = "接口或模型不存在，请检查 API 基础地址、API 类型和模型名称。";
-"api.outputLimit" = "模型响应失败或已达到输出上限。请复制需要保留的内容后重试。";
-"api.rateLimit" = "额度不足或请求过于频繁，请稍后重试。";
-"api.redirect" = "服务返回了重定向。请核对最终的 API 基础地址，再重试。";
+"api.outputLimit" = "回答已达到输出上限。请让模型简短回答，或分段处理原文。";
+"api.rateLimit" = "请求过于频繁或额度不足。请稍后重试，或检查剩余额度。";
+"api.redirect" = "已阻止重定向。请填写跳转后的 API 基础地址。";
 "api.rejected" = "服务拒绝了请求，请检查模型名称、API 类型、推理和流式输出设置。";
 "api.status" = "API 请求失败（HTTP %@），请检查服务状态。";
+"api.toolCall" = "模型请求调用大爆炸不支持的工具。请让模型直接用文字回答。";
 
 /* app */
 "app.icon" = "大爆炸应用图标";

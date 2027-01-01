@@ -5,7 +5,7 @@ import BigBangTestSupport
 
 final class RuntimeLocalizationTests: XCTestCase {
     func testLiteralFailuresAreNeverInterpretedAsResourceKeysOrTranslations() {
-        for literal in ["api.keyInvalid", "API 密钥无效，请在“模型服务”中检查密钥。",
+        for literal in ["api.keyInvalid", "API 密钥无效。请在「设置 → 模型服务」中核对密钥。",
                         "The API request failed (HTTP 503). Check the service status."] {
             let error = AppError.literal(literal)
             for language in AppLanguage.allCases {
@@ -21,8 +21,8 @@ final class RuntimeLocalizationTests: XCTestCase {
             for language in AppLanguage.allCases {
                 let failure = try await collectFailure("plain401", mode: mode, language: language, fixture: fixture)
                 XCTAssertEqual(failure, AppError(.apiKeyInvalid))
-                XCTAssertEqual(failure.message(language: .english), "Invalid API key. Check the key in Model Service settings.")
-                XCTAssertEqual(failure.message(language: .simplifiedChinese), "API 密钥无效，请在“模型服务”中检查密钥。")
+                XCTAssertEqual(failure.message(language: .english), "Invalid API key. Check it in Settings → Model Service.")
+                XCTAssertEqual(failure.message(language: .simplifiedChinese), "API 密钥无效。请在「设置 → 模型服务」中核对密钥。")
 
                 let unavailable = try await collectFailure("transport-error-large-503", mode: mode, language: language, fixture: fixture)
                 XCTAssertEqual(unavailable.message(language: .english), "The API request failed (HTTP 503). Check the service status.")
@@ -31,10 +31,10 @@ final class RuntimeLocalizationTests: XCTestCase {
 
                 let incomplete = try await collectFailure("incomplete", mode: mode, language: language, fixture: fixture)
                 if mode == .chatCompletions {
-                    XCTAssertEqual(incomplete.message(language: .simplifiedChinese), "响应未正常完成（length），已保留部分结果。")
-                    XCTAssertEqual(incomplete.message(language: .english), "The response did not finish normally (length). Partial output has been kept.")
+                    XCTAssertEqual(incomplete.message(language: .simplifiedChinese), "回答已达到输出上限。请让模型简短回答，或分段处理原文。")
+                    XCTAssertEqual(incomplete.message(language: .english), "The answer reached the output limit. Ask for a shorter answer or split the text into sections.")
                 } else {
-                    XCTAssertEqual(incomplete, AppError(.apiOutputLimit))
+                    XCTAssertEqual(incomplete, AppError(.apiIncomplete))
                 }
             }
         }

@@ -88,7 +88,7 @@ private final class ChatUsageTail: @unchecked Sendable {
         // Provider messages and arbitrary finish reasons may contain source text or credentials.
         let key: L10n.Key
         switch error {
-        case is ModelProtocolFailure: key = .apiOutputLimit
+        case is ModelProtocolFailure: key = .apiIncomplete
         case let failure as SSETransportFailure:
             switch failure {
             case .invalidEvent: key = .apiDecoding

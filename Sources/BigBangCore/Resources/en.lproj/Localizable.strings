@@ -1,19 +1,21 @@
 /* api */
-"api.configuration" = "Request failed. Check the API base URL, API type, model name and API key.";
-"api.connection" = "Request failed. Check your connection, API base URL and service status, then retry.";
+"api.configuration" = "Check the API base URL, API type, model name and API key.";
+"api.connection" = "Couldn’t connect. Check your network, API base URL and service status.";
+"api.contentFiltered" = "The service’s content filter stopped the response.";
 "api.decoding" = "Can’t read the response. Check that the service supports the selected API type.";
 "api.forbidden" = "This API key can’t access the selected service or model.";
-"api.incomplete" = "The response did not finish normally (%@). Partial output has been kept.";
-"api.interrupted" = "Connection lost. The response may be incomplete. Copy anything you want to keep before retrying.";
-"api.keyInvalid" = "Invalid API key. Check the key in Model Service settings.";
-"api.keyRequired" = "Save your API key in Settings → Model Service.";
-"api.modelUnavailable" = "The model does not exist or is unavailable. Change the model name.";
+"api.incomplete" = "The model didn’t finish answering. Copy any text you want to keep before retrying.";
+"api.interrupted" = "Connection lost. Copy any text you want to keep before retrying.";
+"api.keyInvalid" = "Invalid API key. Check it in Settings → Model Service.";
+"api.keyRequired" = "Enter your API key in Settings → Model Service.";
+"api.modelUnavailable" = "Model unavailable. Check the model name or choose another model.";
 "api.notFound" = "API or model not found. Check the API base URL, API type and model name.";
-"api.outputLimit" = "The model failed or reached its output limit. Copy anything you want to keep before retrying.";
-"api.rateLimit" = "The quota is exhausted or requests are too frequent. Try again later.";
-"api.redirect" = "The service redirected the request. Check the final API base URL before retrying.";
+"api.outputLimit" = "The answer reached the output limit. Ask for a shorter answer or split the text into sections.";
+"api.rateLimit" = "Too many requests or insufficient quota. Wait and retry, or check your quota.";
+"api.redirect" = "Redirect blocked. Enter the service’s final API base URL.";
 "api.rejected" = "The service rejected the request. Check the model name, API type, reasoning and streaming settings.";
 "api.status" = "The API request failed (HTTP %@). Check the service status.";
+"api.toolCall" = "The model requested a tool that Big Bang can’t run. Ask for a text response.";
 
 /* app */
 "app.icon" = "Big Bang app icon";
