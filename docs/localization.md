@@ -1,48 +1,44 @@
 # Localization
 
-## Supported Languages
+**English** · [简体中文](localization.zh-Hans.md)
 
-The app supports Simplified Chinese (`zh-Hans`) and English (`en`). On first launch, it chooses the first supported language in macOS preference order, falling back to English. Language choices always use their own names: **简体中文** and **English**.
+On first launch, Big Bang uses the first Chinese or English entry in macOS language preferences, defaulting to English. The choices always read **简体中文** and **English**. Switching languages updates open windows, menus, errors and accessibility labels immediately. System dialogs follow macOS.
 
-## Runtime Behavior
+## Add UI text
 
-An explicit selection is saved immediately. Existing windows, menus, app-generated notices, errors and accessibility labels update without restarting. macOS-owned permission dialogs use the system language.
+1. Add a case to [L10n.Key](../Sources/BigBangCore/LocalizationKey.swift). Use a stable two-part key such as `general.language`.
+2. Insert the key in sorted order in the [English](../Sources/BigBangCore/Resources/en.lproj/Localizable.strings) and [Simplified Chinese](../Sources/BigBangCore/Resources/zh-Hans.lproj/Localizable.strings) tables. Translate complete phrases with punctuation. Match placeholder types and argument order.
+3. Resolve text at display time with `L10n.string(.generalLanguage, language: language)` or `L10n.format(.appVersion, version, language: language)`. Keep accessibility identifiers and stored values independent of the display language.
 
-Language changes update untouched built-in preset names and prompts. Customized names, prompts, presets, UUIDs, order and shortcuts are preserved. Generated note text remains unchanged.
+For errors such as `AppError(.apiStatus, String(status))`, branch on the key and display `message(language:)`. Map known service errors to keys and use a generic message for unknown codes. Keep raw provider messages out of the UI.
 
-## Adding UI Copy
+The note renderer uses the note’s language for image placeholders and diagram errors. Update both languages in [renderer.mjs](../tools/markdown/renderer.mjs), preserve author-supplied alt text, then [test and rebuild the renderer](../tools/markdown/README.md).
 
-### Resource tables
+## Change defaults and system text
 
-| Table | Purpose |
-| --- | --- |
-| `Resources/{en,zh-Hans}.lproj/InfoPlist.strings` | macOS reads the system keys `CFBundleName`, `CFBundleDisplayName` and `NSAccessibilityUsageDescription`. Keep the display name and permission fallback in `Resources/Info.plist` aligned with English. Preserve the unlocalized bundle identity `BigBang`. |
-| `Sources/BigBangCore/Resources/{en,zh-Hans}.lproj/Localizable.strings` | Current UI, built-in preset names (`builtin.*`), instructions (`prompt.*`) and local preview. Translate `demo.output` as a complete Markdown document. The preview splits it for playback. |
-| `Sources/BigBangCore/Resources/{en,zh-Hans}.lproj/PresetHistory.strings` | Frozen defaults for comparing saved presets during upgrades. Keep the exact text and whitespace for each version and language. Missing history leaves the saved text intact. |
+- Built-in preset names and instructions use `builtin.*` and `prompt.*`. Preserve earlier defaults byte for byte in the [English](../Sources/BigBangCore/Resources/en.lproj/PresetHistory.strings) and [Simplified Chinese](../Sources/BigBangCore/Resources/zh-Hans.lproj/PresetHistory.strings) history tables. [ConfigurationArchive](../Sources/BigBangCore/ConfigurationArchive.swift) compares them during upgrades to protect user edits. Preserve UUIDs, order and shortcuts.
+- Translate `demo.output` as a complete Markdown document. Keep all four paragraphs and the bold opening line.
+- Update bundle names and the Accessibility description in the [English](../Resources/en.lproj/InfoPlist.strings) and [Simplified Chinese](../Resources/zh-Hans.lproj/InfoPlist.strings) system tables. Match the English fallback in [Info.plist](../Resources/Info.plist) and keep the bundle identity `BigBang`.
 
-### Keys and display
+## Verify both languages
 
-1. Use two lower camel case segments, such as `general.language` or `api.status`. Choose a stable feature and purpose. Keep punctuation and placeholders in the translation. Reuse a key when the meaning and grammatical context match.
-2. Add a case to [L10n.Key](../Sources/BigBangCore/LocalizationKey.swift) and insert the key in sorted order in both active tables. Match argument types and order across languages. Use a complete phrase so translators control word order and punctuation.
-3. For labels use `L10n.string(.generalLanguage, language: language)`. For formatted text use `L10n.format(.appVersion, version, language: language)`. Language names always resolve in their own language. Keep API parameters, persisted values and accessibility identifiers separate from display labels.
-4. Pass errors as `AppError(.apiStatus, String(status))` or `AppError(.selectionEmpty)`. Compare the key for control flow and render with `message(language:)` when displaying the error. Preserve unknown messages with `AppError.literal`. Never look up model output, user content or rendered messages as keys.
-
-The shared `LocalizationResources.swift` resolves the requested language, then English, then the key. The packaged app loads `BigBang_BigBangCore.bundle` from its own resources. SwiftPM tests use `Bundle.module`. Xcode builds obtain the same resource bundle through the local `BigBangCore` package product.
-
-## Validation
-
-Run resource and localization unit tests with `./scripts/app.py test`. For a prebuilt bundle, use the common native localization entrypoint:
+Run `./scripts/app.py test` for resource checks. On a visible Mac desktop, run the isolated language-switch test from the repository root.
 
 ```sh
-./scripts/app.py test --native --case localization \
-  --app /Applications/BigBang.app \
-  --output /private/tmp/big-bang-localization --timeout-seconds 90
+./Tests/Tools/acceptance.py localization
 ```
 
-Use a visible macOS desktop and a fresh output directory. The existing product runner writes `manifest.json`, `localization-flow.json`, logs, and bilingual window previews. A native failure, incomplete check, timeout, or failed cleanup makes the run fail; inspect its artifacts before retrying.
+Add `--app dist/dev/BigBang.app` to reuse a current build. In the printed output directory, inspect `localization/manifest.json`, `localization/localization-flow.json` and the window previews. Check both switch directions, saved language, accessibility labels and preservation of custom presets and note content.
 
-The fixture uses isolated preferences and native Settings controls to switch both ways without restarting. It checks existing notes, menus, errors, accessibility labels, formatted text, preset preservation, and saved language selection. It does not read Keychain, contact a model, or change real login items. macOS-owned permission dialogs follow the system language.
+### Test cleanup after interruption
 
-The shared recorder owns a fresh preference suite and `fixture-data` directory for each localization run. It removes both after the owned fixture process ends, including failure, timeout, and interruption, and records cleanup independently in the manifest. The production BigBang process and its settings remain untouched. Progress, reports, logs, and screenshots are retained as evidence.
+The acceptance runner waits for the active case to finish on Ctrl-C. To interrupt the fixture itself, use the native runner directly with a current build and a fresh output directory.
 
-For real cleanup checks, set `MACOS_LOCALIZATION_TEST_MODE=fail` to fail after native English controls, menus, and an existing note are verified. Set it to `hold` to pause at the same point for a deadline or Ctrl-C check. Wait for `localization-progress.json` with `stage: english-visible` before interrupting. These scenarios must return a failure even when cleanup succeeds; use a fresh output directory for each run.
+```sh
+out=$(mktemp -d "$PWD/dist/localization.XXXXXX")
+echo "$out"
+MACOS_LOCALIZATION_TEST_MODE=hold ./scripts/app.py test --native --case localization \
+  --app "$PWD/dist/dev/BigBang.app" --output "$out"
+```
+
+Wait for `localization-progress.json` to report `english-visible`, then press Ctrl-C or let the test time out. Set the mode to `fail` for an immediate failure at that checkpoint. Each run should fail while `manifest.json` reports `localizationFixture.passed` as true to confirm cleanup.

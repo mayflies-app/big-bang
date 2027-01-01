@@ -1,25 +1,24 @@
-# Contributing
+# Contributing to Big Bang
 
-Focused fixes, documentation improvements and reproducible bug reports are welcome. Discuss substantial product changes before implementation.
+**English** · [简体中文](CONTRIBUTING.zh-Hans.md)
 
-## Setup
+## Report a problem
 
-Follow [Development](docs/development.md) to build and run the app. Read [Localization](docs/localization.md) before changing UI copy and [Releasing](docs/releasing.md) for packaging.
+Include the Big Bang and macOS versions, Mac architecture, reproduction steps, expected result and actual result. For selection issues, name the source app and how you invoked the preset (shortcut, menu or search).
 
-## Changes
+Use sample text and remove credentials from screenshots and logs. Report sensitive security issues privately to [nshcr](https://github.com/nshcr).
 
-Preserve accessory-app focus, nonactivating notes, preset UUIDs, original-input retry and cancellation, native input methods, global shortcuts, selection fallback and restoration of every clipboard format. Changing the interface language must preserve customized presets and generated note content. Keep API keys out of settings and logs.
+## Propose a change
 
-Shared scripts, workflows, and declared design and localization helpers are maintained in `macos-app-tooling/templates/macos-app`. This repository declares its repository-relative helper destinations in the `shared` object of `macos-app.json`; app configuration, translations, product behavior and targeted checks belong here. Update shared implementation in macos-app-tooling and synchronize from its root with explicit app checkout arguments after reviewing local and staged changes. Do not commit host-specific paths or assume a workspace layout. See [Shared Maintenance](https://github.com/mayflies-app/macos-app-tooling/tree/main/templates/macos-app#shared-maintenance).
+Discuss substantial product changes before implementation. See [Development](docs/development.md) for setup, [Localization](docs/localization.md) for UI text and [Shared tooling](docs/development.md#shared-tooling) for scripts, workflows and shared Swift helpers.
 
-## Validation
+| Change | What to check |
+| --- | --- |
+| Documentation | Check both languages, links, anchors and referenced paths. Run `git diff --check`. |
+| Code | Reproduce the issue, add regression coverage where needed and run `./scripts/app.py test`. |
+| Native interactions | Run the [affected desktop checks](docs/development.md#product-checks) and keep fresh reports or screenshots. |
+| Packaging | Check the affected [local package or release plan](docs/releasing.md#local-packaging). |
 
-Match validation to the change. For documentation only, check links, referenced paths and `git diff --check`; no app build or product test is needed. For executable changes, run `./scripts/app.py test` and the affected checks in [Development](docs/development.md). Build, package or inspect native UI only when the change affects those behaviors.
+Update each English guide and its `.zh-Hans.md` companion together. Match the steps, commands and limits, use the actual UI labels and link to pages in the reader’s language. [Release notes](docs/releases) keep both languages in one file per version.
 
-Reproduce bugs before fixing them and add regression coverage where existing tests leave a meaningful gap. Use isolated data for native checks and retain fresh logs or screenshots for interaction changes. Fixtures must not call a live model or change login items. Keep generated output, credentials and signing files out of commits.
-
-## Submission
-
-Describe the user-visible problem, resulting behavior and checks performed. Bug reports should include the app version, macOS version, Mac architecture and reproduction steps. Redact personal content and credentials. Report sensitive security issues to [nshcr](https://github.com/nshcr) without posting secrets publicly.
-
-Contributions use the [MIT license](LICENSE). Preserve copyright attribution.
+Summarize the user-visible change and the checks you ran. Leave test output, credentials and signing files out of commits. Contributions use the [MIT license](LICENSE). Preserve copyright attribution.
